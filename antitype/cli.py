@@ -11,6 +11,7 @@ from pathlib import Path
 import subprocess
 import sys
 import threading
+import uuid
 
 from antitype.brain.agent import DEFAULT_PERSONA
 from antitype.config import load_config, load_dotenv_file, resolve_env
@@ -114,7 +115,7 @@ def _cmd_serve(host: str, port: int) -> int:
     return 0
 
 
-def _start_web_background(host: str, port: int) -> None:
+def _start_web_background(host: str, port: int, *, default_room: str | None = None) -> None:
     from antitype.web_server import start_web_server
 
     cfg = load_config()
@@ -122,7 +123,18 @@ def _start_web_background(host: str, port: int) -> None:
     def _runner() -> None:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
-        loop.run_until_complete(start_web_server(cfg, host=host, port=port))
+        try:
+            loop.run_until_complete(
+                start_web_server(cfg, host=host, port=port, default_room=default_room)
+            )
+        except OSError as exc:
+            logger.error(
+                "Could not bind web server on %s:%d (%s). Stop any other antitype process or pass --port.",
+                host,
+                port,
+                exc,
+            )
+            return
         loop.run_forever()
 
     t = threading.Thread(target=_runner, name="antitype-web", daemon=True)
@@ -324,14 +336,18 @@ def _cmd_spawn(
     no_web: bool,
 ) -> int:
     load_dotenv_file()
+    cfg = load_config()
+    active_room = f"{cfg.livekit.room_name}-{uuid.uuid4().hex[:6]}"
 
+    os.environ["ANTITYPE_ROOM"] = active_room
     os.environ["ANTITYPE_MISSION"] = mission
     os.environ["ANTITYPE_NO_HANDS"] = "1" if no_hands else "0"
     os.environ["ANTITYPE_MAX_STEPS"] = str(max_steps)
 
     if not no_web:
-        _start_web_background("127.0.0.1", port)
-        print(f"\nOBS /stage URL:   http://127.0.0.1:{port}/stage")
+        _start_web_background("127.0.0.1", port, default_room=active_room)
+        print(f"\nLiveKit Room:     {active_room}")
+        print(f"OBS /stage URL:   http://127.0.0.1:{port}/stage")
         print(f"Local /phone URL: http://127.0.0.1:{port}/phone")
         print(
             f"iPhone HTTPS tip: cloudflared tunnel --url http://127.0.0.1:{port}  "

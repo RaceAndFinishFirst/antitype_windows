@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 import uuid
 
@@ -22,10 +23,14 @@ def create_web_app(
     cfg: AntitypeConfig,
     *,
     web_root: Path | None = None,
+    default_room: str | None = None,
 ) -> web.Application:
     root = web_root or _default_web_root()
     stage_html = root / "stage" / "index.html"
     phone_html = root / "phone" / "index.html"
+    resolved_default_room = (
+        default_room or os.environ.get("ANTITYPE_ROOM") or cfg.livekit.room_name
+    )
 
     app = web.Application()
 
@@ -44,7 +49,7 @@ def create_web_app(
 
     async def handle_token(request: web.Request) -> web.Response:
         role = request.query.get("role", "stage").strip().lower()
-        room = request.query.get("room", cfg.livekit.room_name).strip() or cfg.livekit.room_name
+        room = request.query.get("room", resolved_default_room).strip() or resolved_default_room
 
         url = resolve_env(cfg.livekit.url_env)
         api_key = resolve_env(cfg.livekit.api_key_env)
@@ -77,6 +82,9 @@ def create_web_app(
             .with_identity(identity)
             .with_name(name)
             .with_grants(grants)
+            .with_room_config(
+                lk_api.RoomConfiguration(agents=[lk_api.RoomAgentDispatch()])
+            )
             .to_jwt()
         )
 
@@ -110,8 +118,9 @@ async def start_web_server(
     host: str = "127.0.0.1",
     port: int = 8787,
     web_root: Path | None = None,
+    default_room: str | None = None,
 ) -> tuple[web.AppRunner, int]:
-    app = create_web_app(cfg, web_root=web_root)
+    app = create_web_app(cfg, web_root=web_root, default_room=default_room)
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     site = web.TCPSite(runner, host, port)

@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Antitype — Stage (OBS)</title>
+  <title>Antitype — Stage</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; }
     html, body {
@@ -11,38 +11,58 @@
       height: 100vh;
       overflow: hidden;
       background: #05070b;
+      display: flex;
+      align-items: center;
+      justify-content: center;
       font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", sans-serif;
       color: #e6f7ff;
     }
-    #avatar {
-      position: fixed;
-      inset: 0;
-      width: 100vw;
-      height: 100vh;
-      object-fit: cover;
-      background: #05070b;
+    #stage {
+      position: relative;
+      width: min(92vw, 960px);
+      aspect-ratio: 16 / 9;
+      border-radius: 14px;
+      overflow: hidden;
+      background: #080c14;
+      box-shadow: 0 24px 80px rgba(0, 0, 0, 0.65);
     }
-    #holo {
-      position: fixed;
-      inset: 0;
+    body.fullscreen #stage {
       width: 100vw;
       height: 100vh;
+      aspect-ratio: auto;
+      border-radius: 0;
+      box-shadow: none;
+    }
+    #avatar {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      opacity: 0;
       pointer-events: none;
     }
+    #holo {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
     #hud {
-      position: fixed;
-      top: 18px;
-      left: 18px;
+      position: absolute;
+      top: 14px;
+      left: 14px;
       display: flex;
       flex-direction: column;
       gap: 4px;
-      padding: 10px 14px;
+      padding: 9px 13px;
       border-radius: 10px;
-      background: rgba(6, 12, 22, 0.58);
-      border: 1px solid rgba(110, 235, 255, 0.28);
+      background: rgba(6, 12, 22, 0.56);
+      border: 1px solid rgba(110, 235, 255, 0.26);
       backdrop-filter: blur(10px);
       -webkit-backdrop-filter: blur(10px);
-      max-width: 420px;
+      max-width: 380px;
       z-index: 10;
     }
     .hud-top {
@@ -51,17 +71,26 @@
       gap: 8px;
       font-size: 11px;
       font-weight: 700;
-      letter-spacing: 0.14em;
+      letter-spacing: 0.13em;
       text-transform: uppercase;
       color: #9bf3ff;
     }
     .dot {
-      width: 8px;
-      height: 8px;
+      width: 7px;
+      height: 7px;
       border-radius: 50%;
       background: #4ef2ff;
-      box-shadow: 0 0 10px #4ef2ff;
+      box-shadow: 0 0 8px #4ef2ff;
       animation: pulse 1.8s ease-in-out infinite;
+    }
+    #maskPill {
+      margin-left: auto;
+      padding: 2px 6px;
+      border-radius: 999px;
+      font-size: 9px;
+      background: rgba(78, 242, 255, 0.14);
+      border: 1px solid rgba(78, 242, 255, 0.35);
+      color: #9bf3ff;
     }
     @keyframes pulse {
       0%, 100% { opacity: 0.45; transform: scale(0.92); }
@@ -69,7 +98,7 @@
     }
     #hudStep {
       font-size: 12px;
-      color: rgba(230, 247, 255, 0.82);
+      color: rgba(230, 247, 255, 0.8);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -77,34 +106,42 @@
   </style>
 </head>
 <body>
-  <video id="avatar" autoplay playsinline muted></video>
-  <audio id="avatarAudio" autoplay></audio>
-  <canvas id="holo"></canvas>
+  <div id="stage">
+    <video id="avatar" autoplay playsinline muted></video>
+    <audio id="avatarAudio" autoplay></audio>
+    <canvas id="holo"></canvas>
 
-  <div id="hud">
-    <div class="hud-top">
-      <span class="dot"></span>
-      <span>AI CLONE</span>
-      <span>·</span>
-      <span id="hudStatus">MISSION: CONNECTING</span>
+    <div id="hud">
+      <div class="hud-top">
+        <span class="dot"></span>
+        <span>AI CLONE</span>
+        <span>·</span>
+        <span id="hudStatus">CONNECTING</span>
+        <span id="maskPill">MASK: INIT</span>
+      </div>
+      <div id="hudStep">Waiting for Antitype avatar stream…</div>
     </div>
-    <div id="hudStep">Waiting for Antitype avatar stream…</div>
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/livekit-client@2/dist/livekit-client.umd.min.js"></script>
   <script type="module">
+    const stageEl = document.getElementById("stage");
     const videoEl = document.getElementById("avatar");
     const audioEl = document.getElementById("avatarAudio");
     const canvas = document.getElementById("holo");
     const hudEl = document.getElementById("hud");
     const hudStatus = document.getElementById("hudStatus");
     const hudStep = document.getElementById("hudStep");
+    const maskPill = document.getElementById("maskPill");
 
     const params = new URLSearchParams(location.search);
     const webcamPreview = params.get("webcam") === "1";
+    if (params.get("fullscreen") === "1") {
+      document.body.classList.add("fullscreen");
+    }
 
-    // --- 60 FPS WebGL Body-Masked Hologram Scan Bar ---
-    const gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true });
+    // --- Single-Pass 60 FPS WebGL Renderer (Video + Body-Only Gaussian Hologram Scan) ---
+    const gl = canvas.getContext("webgl", { alpha: false, antialias: false, powerPreference: "high-performance" });
     let program = null;
     let videoTex = null;
     let maskTex = null;
@@ -135,7 +172,6 @@
         uniform float uCanvasAspect;
         uniform vec2 uMaskTexel;
 
-        // Exact CSS object-fit: cover UV transform so video, mask, and overlay align to the pixel
         vec2 coverUv(vec2 uv) {
           vec2 outUv = uv;
           if (uCanvasAspect > uVideoAspect) {
@@ -148,69 +184,64 @@
           return clamp(outUv, 0.0, 1.0);
         }
 
-        float sampleMask(vec2 uv) {
-          return texture2D(uMask, uv).r;
-        }
-
         void main() {
-          if (uIntensity <= 0.001) {
-            gl_FragColor = vec4(0.0);
+          if (uHasVideo < 0.5) {
+            gl_FragColor = vec4(0.03, 0.05, 0.08, 1.0);
             return;
           }
 
           vec2 uv = coverUv(vUv);
+          vec3 baseCol = texture2D(uVideo, uv).rgb;
 
-          // 5-tap micro-feathered body silhouette + edge contour gradient
+          if (uIntensity <= 0.001) {
+            gl_FragColor = vec4(baseCol, 1.0);
+            return;
+          }
+
+          // Smooth body silhouette mask + contour rim gradient
           float bodyMask = 1.0;
           float rimEdge = 0.0;
           if (uUseMask > 0.5) {
             vec2 d = uMaskTexel * 1.5;
-            float mC = sampleMask(uv);
-            float mL = sampleMask(uv - vec2(d.x, 0.0));
-            float mR = sampleMask(uv + vec2(d.x, 0.0));
-            float mU = sampleMask(uv - vec2(0.0, d.y));
-            float mD = sampleMask(uv + vec2(0.0, d.y));
+            float mC = texture2D(uMask, uv).r;
+            float mL = texture2D(uMask, clamp(uv - vec2(d.x, 0.0), 0.0, 1.0)).r;
+            float mR = texture2D(uMask, clamp(uv + vec2(d.x, 0.0), 0.0, 1.0)).r;
+            float mU = texture2D(uMask, clamp(uv - vec2(0.0, d.y), 0.0, 1.0)).r;
+            float mD = texture2D(uMask, clamp(uv + vec2(0.0, d.y), 0.0, 1.0)).r;
             float mSmooth = mC * 0.4 + (mL + mR + mU + mD) * 0.15;
-            bodyMask = smoothstep(0.28, 0.74, mSmooth);
-            rimEdge = clamp(length(vec2(mR - mL, mD - mU)) * 2.6, 0.0, 1.0);
+            bodyMask = smoothstep(0.32, 0.72, mSmooth);
+            rimEdge = clamp(length(vec2(mR - mL, mD - mU)) * 2.4, 0.0, 1.0);
           }
 
-          if (bodyMask <= 0.002 && rimEdge <= 0.01) {
-            gl_FragColor = vec4(0.0);
-            return;
-          }
+          // Smooth Gaussian profiles (zero hard horizontal box cutoffs)
+          float dist = vUv.y - uScanY;
+          float aura = exp(-dist * dist * 380.0);
+          float core = exp(-dist * dist * 9000.0);
+          float rimBand = exp(-dist * dist * 160.0);
+          float scanline = 0.90 + 0.10 * sin(vUv.y * uRes.y * 0.85 + uTime * 22.0);
 
-          // Bottom-to-top feathered scan bar (vUv.y = 1.0 at bottom, 0.0 at top)
-          float dist = abs(vUv.y - uScanY);
-          float aura = smoothstep(0.11, 0.0, dist);
-          float core = smoothstep(0.016, 0.0, dist);
-          float rimBand = smoothstep(0.16, 0.0, dist);
-          float scanline = 0.84 + 0.16 * sin(vUv.y * uRes.y * 0.72 + uTime * 20.0);
-
-          vec3 cyan = vec3(0.35, 0.95, 1.0);
-          vec3 white = vec3(0.95, 0.99, 1.0);
-          vec3 beamCol = mix(cyan, white, core) * scanline;
-
-          float bandAlpha = aura * uIntensity * bodyMask;
-          float rimAlpha = rimEdge * rimBand * uIntensity * 0.75;
-
-          if (uHasVideo > 0.5) {
-            // Localized +/-3.0px horizontal RGB chromatic aberration strictly inside the body mask
-            float px = 3.0 / max(1.0, uRes.x);
-            float shift = px * aura * bodyMask;
+          // Localized +/-2.5px horizontal RGB chromatic split strictly inside the body mask
+          float shift = (2.5 / max(1.0, uRes.x)) * aura * uIntensity * bodyMask;
+          vec3 col = baseCol;
+          if (shift > 0.00005) {
             float r = texture2D(uVideo, clamp(uv + vec2(shift, 0.0), 0.0, 1.0)).r;
-            float g = texture2D(uVideo, uv).g;
             float b = texture2D(uVideo, clamp(uv - vec2(shift, 0.0), 0.0, 1.0)).b;
-            vec3 chroma = vec3(r, g, b);
-
-            vec3 col = mix(chroma, beamCol, 0.28 + 0.48 * core);
-            col = mix(col, white, clamp(rimEdge * rimBand * 0.85, 0.0, 1.0));
-            float outAlpha = clamp(bandAlpha * 0.52 + rimAlpha * 0.65, 0.0, 0.88);
-            gl_FragColor = vec4(col * outAlpha, outAlpha);
-          } else {
-            float outAlpha = clamp((bandAlpha * 0.24) + (rimAlpha * 0.4), 0.0, 0.6);
-            gl_FragColor = vec4(beamCol * outAlpha, outAlpha);
+            col = vec3(r, baseCol.g, b);
           }
+
+          vec3 cyan = vec3(0.32, 0.94, 1.0);
+          vec3 white = vec3(0.94, 0.99, 1.0);
+
+          // Subtle translucent cyan aura (~14%) + crisp thin core hairline (~38%) strictly on body
+          float bodyEffect = uIntensity * bodyMask;
+          col = mix(col, cyan * scanline, aura * bodyEffect * 0.14);
+          col = mix(col, white, core * bodyEffect * 0.38);
+
+          // Electric cyan/white silhouette rim glow along head & shoulders
+          float rimGlow = rimEdge * rimBand * uIntensity * 0.48;
+          col = mix(col, mix(cyan, white, 0.4), rimGlow);
+
+          gl_FragColor = vec4(col, 1.0);
         }
       `;
 
@@ -267,20 +298,38 @@
       gl.uniform1i(uMaskLoc, 1);
     }
 
-    // --- MediaPipe Selfie Segmentation (smooth float confidence mask + temporal smoothing) ---
+    // --- Lightweight Offscreen MediaPipe Selfie Segmentation (CPU WASM, active ONLY during sweeps) ---
+    const segCanvas = document.createElement("canvas");
+    segCanvas.width = 256;
+    segCanvas.height = 144;
+    const segCtx = segCanvas.getContext("2d", { willReadFrequently: false });
+
     let segmenter = null;
     let bodyMaskEnabled = true;
     let maskReady = false;
+    let invertMask = false;
     let maskW = 256;
-    let maskH = 256;
+    let maskH = 144;
     let smoothBuf = null;
     let uploadBytes = null;
     let lastSegMs = 0;
-    let lastVideoTime = -1;
-    const SEG_INTERVAL_MS = 40; // ~25 Hz decoupled segmentation while WebGL stays 60 FPS
+    const SEG_INTERVAL_MS = 65; // ~15 Hz ONLY during active 0.9s sweeps (0% CPU when idle)
+
+    function updateMaskPill() {
+      if (!bodyMaskEnabled) {
+        maskPill.textContent = "MASK: FULL";
+      } else if (maskReady) {
+        maskPill.textContent = "MASK: BODY";
+      } else {
+        maskPill.textContent = "MASK: LOADING";
+      }
+    }
 
     async function initSegmenter() {
-      if (!bodyMaskEnabled) return;
+      if (!bodyMaskEnabled) {
+        updateMaskPill();
+        return;
+      }
       try {
         const visionMod = await import(
           "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/vision_bundle.mjs"
@@ -290,22 +339,22 @@
         );
         const modelUrl =
           "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite";
-        for (const delegate of ["GPU", "CPU"]) {
-          try {
-            segmenter = await visionMod.ImageSegmenter.createFromOptions(fileset, {
-              baseOptions: { modelAssetPath: modelUrl, delegate },
-              runningMode: "VIDEO",
-              outputCategoryMask: false,
-              outputConfidenceMasks: true,
-            });
-            console.info(`[Antitype] MediaPipe Selfie Segmenter ready (${delegate})`);
-            return;
-          } catch (e) {
-            console.warn(`[Antitype] MediaPipe ${delegate} init failed, trying fallback:`, e);
-          }
+        segmenter = await visionMod.ImageSegmenter.createFromOptions(fileset, {
+          baseOptions: { modelAssetPath: modelUrl, delegate: "CPU" },
+          runningMode: "VIDEO",
+          outputCategoryMask: false,
+          outputConfidenceMasks: true,
+        });
+        const labels = typeof segmenter.getLabels === "function" ? segmenter.getLabels() : [];
+        if (labels.length === 1 && /background/i.test(labels[0])) {
+          invertMask = true;
         }
+        console.info("[Antitype] MediaPipe Selfie Segmenter ready (CPU WASM), labels:", labels);
+        updateMaskPill();
       } catch (err) {
-        console.warn("[Antitype] MediaPipe unavailable; falling back to full-frame scan:", err);
+        console.warn("[Antitype] MediaPipe unavailable; using full-frame scan:", err);
+        bodyMaskEnabled = false;
+        updateMaskPill();
       }
     }
 
@@ -313,13 +362,13 @@
       if (!segmenter || !bodyMaskEnabled || !gl) return;
       if (videoEl.readyState < 2 || videoEl.videoWidth === 0) return;
       if (now - lastSegMs < SEG_INTERVAL_MS) return;
-      if (videoEl.currentTime === lastVideoTime) return;
       lastSegMs = now;
-      lastVideoTime = videoEl.currentTime;
+
+      segCtx.drawImage(videoEl, 0, 0, segCanvas.width, segCanvas.height);
 
       let result = null;
       try {
-        result = segmenter.segmentForVideo(videoEl, now);
+        result = segmenter.segmentForVideo(segCanvas, now);
         const masks = result.confidenceMasks;
         if (!masks || masks.length === 0) return;
         const personMask = masks.length > 1 ? masks[1] : masks[0];
@@ -332,13 +381,14 @@
           smoothBuf = new Float32Array(n);
           uploadBytes = new Uint8Array(n);
           for (let i = 0; i < n; i++) {
-            const v = raw[i];
+            const v = invertMask ? 1.0 - raw[i] : raw[i];
             smoothBuf[i] = v;
             uploadBytes[i] = Math.max(0, Math.min(255, (v * 255) | 0));
           }
         } else {
           for (let i = 0; i < n; i++) {
-            const v = smoothBuf[i] * 0.42 + raw[i] * 0.58;
+            const sample = invertMask ? 1.0 - raw[i] : raw[i];
+            const v = smoothBuf[i] * 0.35 + sample * 0.65;
             smoothBuf[i] = v;
             uploadBytes[i] = Math.max(0, Math.min(255, (v * 255) | 0));
           }
@@ -350,7 +400,10 @@
         gl.bindTexture(gl.TEXTURE_2D, maskTex);
         gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, w, h, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, uploadBytes);
-        maskReady = true;
+        if (!maskReady) {
+          maskReady = true;
+          updateMaskPill();
+        }
       } catch (err) {
         console.warn("[Antitype] Segmentation frame error:", err);
       } finally {
@@ -358,65 +411,53 @@
       }
     }
 
-    // --- Sweep & FPS Guard ---
+    // --- Sweep & Layout ---
     let sweepStartMs = -1;
-    const SWEEP_DUR_MS = 850;
+    const SWEEP_DUR_MS = 900;
     let ambientIntervalMs = 9000;
     let lastAmbientMs = performance.now();
-    let fpsFrames = 0;
-    let fpsWindowStart = performance.now();
-    let lowFpsStreak = 0;
 
     function triggerScan() {
+      // Prime one mask frame immediately before starting the sweep so frame 1 is body-masked
+      updateSegmentation(performance.now());
       sweepStartMs = performance.now();
     }
 
     function resize() {
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.floor(window.innerWidth * dpr);
-      canvas.height = Math.floor(window.innerHeight * dpr);
+      const rect = stageEl.getBoundingClientRect();
+      // Keep dpr=1 for crisp 60 FPS video without 4x Retina fill-rate overhead
+      canvas.width = Math.max(2, Math.floor(rect.width));
+      canvas.height = Math.max(2, Math.floor(rect.height));
       if (gl) gl.viewport(0, 0, canvas.width, canvas.height);
     }
     window.addEventListener("resize", resize);
     window.addEventListener("keydown", (e) => {
-      if (e.code === "Space") triggerScan();
-      if (e.code === "KeyM") {
-        bodyMaskEnabled = !bodyMaskEnabled;
-        console.info("[Antitype] Body-only mask:", bodyMaskEnabled ? "ON" : "OFF (full-frame)");
+      if (e.code === "Space") {
+        e.preventDefault();
         triggerScan();
+      } else if (e.code === "KeyM") {
+        bodyMaskEnabled = !bodyMaskEnabled;
+        updateMaskPill();
+        triggerScan();
+      } else if (e.code === "KeyF") {
+        document.body.classList.toggle("fullscreen");
+        resize();
       }
     });
 
     function renderLoop(now) {
-      // Auto-FPS fallback if segmentation ever drags OBS below 38 FPS for >2s
-      fpsFrames++;
-      if (now - fpsWindowStart >= 1000) {
-        const fps = (fpsFrames * 1000) / (now - fpsWindowStart);
-        fpsFrames = 0;
-        fpsWindowStart = now;
-        if (bodyMaskEnabled && maskReady && fps < 38) {
-          lowFpsStreak++;
-          if (lowFpsStreak >= 2) {
-            console.warn(`[Antitype] Low FPS (${fps.toFixed(1)}); falling back to full-frame scan.`);
-            bodyMaskEnabled = false;
-          }
-        } else {
-          lowFpsStreak = 0;
-        }
-      }
-
       if (now - lastAmbientMs >= ambientIntervalMs) {
         lastAmbientMs = now;
         triggerScan();
       }
 
-      updateSegmentation(now);
+      const sweeping = sweepStartMs >= 0;
+      if (sweeping || !maskReady) {
+        updateSegmentation(now);
+      }
 
       if (gl && program) {
-        gl.clearColor(0, 0, 0, 0);
-        gl.clear(gl.COLOR_BUFFER_BIT);
-
-        let scanY = 1.2;
+        let scanY = 1.25;
         let intensity = 0.0;
         if (sweepStartMs >= 0) {
           const p = (now - sweepStartMs) / SWEEP_DUR_MS;
@@ -429,7 +470,7 @@
         }
 
         const hasVideo = videoEl.readyState >= 2 && videoEl.videoWidth > 0;
-        if (hasVideo && intensity > 0.001) {
+        if (hasVideo) {
           gl.activeTexture(gl.TEXTURE0);
           gl.bindTexture(gl.TEXTURE_2D, videoTex);
           gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, videoEl);
@@ -459,7 +500,7 @@
     // --- Optional Local Webcam Preview (?webcam=1) or LiveKit Stage Connection ---
     async function startWebcamPreview() {
       hudStatus.textContent = "PREVIEW: WEBCAM";
-      hudStep.textContent = "Space = scan · M = toggle body mask";
+      hudStep.textContent = "Space = scan · M = mask · F = fullscreen";
       const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
       videoEl.srcObject = stream;
       await videoEl.play();
@@ -511,15 +552,15 @@
         });
 
         room.on(LivekitClient.RoomEvent.Disconnected, () => {
-          hudStatus.textContent = "MISSION: RECONNECTING";
+          hudStatus.textContent = "RECONNECTING";
           setTimeout(connectStage, 3000);
         });
 
         await room.connect(cfg.url, cfg.token);
-        hudStatus.textContent = "MISSION: READY";
+        hudStatus.textContent = "READY";
         triggerScan();
       } catch (err) {
-        hudStatus.textContent = "MISSION: RETRYING";
+        hudStatus.textContent = "RETRYING";
         hudStep.textContent = String(err);
         setTimeout(connectStage, 3000);
       }

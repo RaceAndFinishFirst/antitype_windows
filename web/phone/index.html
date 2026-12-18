@@ -1,0 +1,284 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Antitype — Phone</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: #05070b;
+      color: #e6f7ff;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif;
+    }
+    #avatar {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      background: radial-gradient(circle at 50% 35%, #102030, #05070b 70%);
+    }
+    #scanBar {
+      position: fixed;
+      left: 0;
+      right: 0;
+      height: 76px;
+      bottom: -90px;
+      pointer-events: none;
+      background: linear-gradient(
+        to top,
+        rgba(78, 242, 255, 0) 0%,
+        rgba(78, 242, 255, 0.22) 45%,
+        rgba(235, 252, 255, 0.42) 50%,
+        rgba(78, 242, 255, 0.22) 55%,
+        rgba(78, 242, 255, 0) 100%
+      );
+      opacity: 0;
+    }
+    #scanBar.sweeping {
+      animation: sweepUp 0.8s cubic-bezier(0.25, 0.8, 0.25, 1) forwards;
+    }
+    @keyframes sweepUp {
+      0% { transform: translateY(0); opacity: 0.95; }
+      100% { transform: translateY(calc(-100vh - 110px)); opacity: 0; }
+    }
+    .top-bar {
+      position: fixed;
+      top: max(14px, env(safe-area-inset-top));
+      left: 16px;
+      right: 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      z-index: 10;
+    }
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 12px;
+      border-radius: 999px;
+      background: rgba(6, 12, 22, 0.62);
+      border: 1px solid rgba(110, 235, 255, 0.3);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.12em;
+      text-transform: uppercase;
+      color: #9bf3ff;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #4ef2ff;
+      box-shadow: 0 0 8px #4ef2ff;
+    }
+    #httpsWarn {
+      display: none;
+      position: fixed;
+      top: max(68px, calc(env(safe-area-inset-top) + 52px));
+      left: 16px;
+      right: 16px;
+      padding: 10px 12px;
+      border-radius: 10px;
+      background: rgba(180, 45, 45, 0.88);
+      font-size: 12px;
+      line-height: 1.4;
+      z-index: 20;
+    }
+    .controls {
+      position: fixed;
+      left: 16px;
+      right: 16px;
+      bottom: max(22px, env(safe-area-inset-bottom));
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      z-index: 10;
+    }
+    .row {
+      display: flex;
+      gap: 10px;
+      justify-content: center;
+    }
+    button {
+      border: none;
+      border-radius: 999px;
+      font-size: 16px;
+      font-weight: 700;
+      padding: 16px 24px;
+      cursor: pointer;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    #callBtn {
+      flex: 1;
+      background: #18c97e;
+      color: #04130c;
+    }
+    #callBtn.live {
+      background: #e5484d;
+      color: #ffffff;
+    }
+    #pttToggle {
+      background: rgba(10, 18, 30, 0.72);
+      border: 1px solid rgba(110, 235, 255, 0.3);
+      color: #cfefff;
+      font-size: 13px;
+      padding: 12px 16px;
+    }
+    #pttBtn {
+      display: none;
+      width: 100%;
+      background: rgba(78, 242, 255, 0.22);
+      border: 1.5px solid #4ef2ff;
+      color: #e6f7ff;
+      padding: 20px;
+      font-size: 17px;
+    }
+    #pttBtn.active {
+      background: #4ef2ff;
+      color: #041218;
+    }
+  </style>
+</head>
+<body>
+  <video id="avatar" autoplay playsinline></video>
+  <audio id="avatarAudio" autoplay></audio>
+  <div id="scanBar"></div>
+
+  <div class="top-bar">
+    <div class="badge"><span class="dot"></span><span>AI CLONE · </span><span id="status">IDLE</span></div>
+    <button id="pttToggle" type="button">Hands-Free</button>
+  </div>
+
+  <div id="httpsWarn">
+    iPhone Safari blocks microphone access on non-HTTPS origins. Serve this page over HTTPS
+    (e.g. <code>cloudflared tunnel --url http://127.0.0.1:8787</code> or <code>tailscale serve</code>).
+  </div>
+
+  <div class="controls">
+    <button id="pttBtn" type="button">Hold to Talk</button>
+    <div class="row">
+      <button id="callBtn" type="button">Call Clone</button>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/livekit-client@2/dist/livekit-client.umd.min.js"></script>
+  <script>
+    const videoEl = document.getElementById("avatar");
+    const audioEl = document.getElementById("avatarAudio");
+    const scanBar = document.getElementById("scanBar");
+    const statusEl = document.getElementById("status");
+    const callBtn = document.getElementById("callBtn");
+    const pttToggle = document.getElementById("pttToggle");
+    const pttBtn = document.getElementById("pttBtn");
+    const httpsWarn = document.getElementById("httpsWarn");
+
+    if (!window.isSecureContext && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") {
+      httpsWarn.style.display = "block";
+    }
+
+    let room = null;
+    let pttMode = false;
+
+    function triggerScan() {
+      scanBar.classList.remove("sweeping");
+      void scanBar.offsetWidth;
+      scanBar.classList.add("sweeping");
+    }
+
+    function updatePttUI() {
+      pttToggle.textContent = pttMode ? "Push-to-Talk" : "Hands-Free";
+      pttBtn.style.display = room && pttMode ? "block" : "none";
+    }
+
+    pttToggle.addEventListener("click", async () => {
+      pttMode = !pttMode;
+      updatePttUI();
+      if (room) {
+        await room.localParticipant.setMicrophoneEnabled(!pttMode);
+      }
+    });
+
+    async function setPttSpeaking(active) {
+      if (!room || !pttMode) return;
+      pttBtn.classList.toggle("active", active);
+      pttBtn.textContent = active ? "Listening…" : "Hold to Talk";
+      await room.localParticipant.setMicrophoneEnabled(active);
+    }
+
+    pttBtn.addEventListener("pointerdown", (e) => {
+      e.preventDefault();
+      setPttSpeaking(true);
+    });
+    pttBtn.addEventListener("pointerup", () => setPttSpeaking(false));
+    pttBtn.addEventListener("pointercancel", () => setPttSpeaking(false));
+    pttBtn.addEventListener("pointerleave", () => setPttSpeaking(false));
+
+    callBtn.addEventListener("click", async () => {
+      if (room) {
+        await room.disconnect();
+        room = null;
+        callBtn.textContent = "Call Clone";
+        callBtn.classList.remove("live");
+        statusEl.textContent = "IDLE";
+        updatePttUI();
+        return;
+      }
+
+      try {
+        statusEl.textContent = "CONNECTING";
+        const resp = await fetch("/api/token?role=phone");
+        const cfg = await resp.json();
+        if (cfg.ui && cfg.ui.allow_interruptions === false) {
+          pttMode = true;
+        }
+
+        const lkRoom = new LivekitClient.Room({ adaptiveStream: true, dynacast: true });
+        lkRoom.on(LivekitClient.RoomEvent.TrackSubscribed, (track) => {
+          if (track.kind === LivekitClient.Track.Kind.Video) {
+            track.attach(videoEl);
+            triggerScan();
+          } else if (track.kind === LivekitClient.Track.Kind.Audio) {
+            track.attach(audioEl);
+          }
+        });
+        lkRoom.on(LivekitClient.RoomEvent.DataReceived, (_payload, _p, _k, topic) => {
+          if (!topic || topic === "antitype.events") triggerScan();
+        });
+        lkRoom.on(LivekitClient.RoomEvent.Disconnected, () => {
+          room = null;
+          callBtn.textContent = "Call Clone";
+          callBtn.classList.remove("live");
+          statusEl.textContent = "IDLE";
+          updatePttUI();
+        });
+
+        await lkRoom.connect(cfg.url, cfg.token);
+        // Unlock iOS Safari mic & audio playback inside user gesture
+        await lkRoom.localParticipant.setMicrophoneEnabled(!pttMode);
+        room = lkRoom;
+        callBtn.textContent = "Hang Up";
+        callBtn.classList.add("live");
+        statusEl.textContent = "LIVE";
+        updatePttUI();
+        triggerScan();
+      } catch (err) {
+        statusEl.textContent = "ERROR";
+        alert("Call failed: " + err);
+      }
+    });
+
+    setInterval(() => {
+      if (room) triggerScan();
+    }, 9000);
+  </script>
+</body>
+</html>

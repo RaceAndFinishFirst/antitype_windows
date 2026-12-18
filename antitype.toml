@@ -1,0 +1,41 @@
+[livekit]
+url_env = "LIVEKIT_URL"          # Public LiveKit Cloud wss:// URL (EU region)
+api_key_env = "LIVEKIT_API_KEY"
+api_secret_env = "LIVEKIT_API_SECRET"
+room_name = "antitype-demo"
+
+[anthropic]
+api_key_env = "ANTHROPIC_API_KEY"
+model = "claude-sonnet-5-5"
+brain_effort = "low"
+hands_effort = "medium"
+computer_toolset = "computer_toolset_20260801"
+
+[voice]
+model = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16"
+ref_audio = "data/voice_ref.wav"
+ref_text_path = "data/voice_ref.txt"
+streaming_interval = 0.32
+sample_rate = 24000
+max_tokens = 1024
+
+[stt]
+model = "mlx-community/whisper-large-v3-turbo"
+vad_silence_ms = 350
+
+[avatar]
+provider = "anam"
+api_key_env = "ANAM_API_KEY"
+avatar_id = "6cc28442-cccd-42a8-b6e4-24b7210a09c5"  # Stock Anam avatar (Gabriel | table); swap to custom desk avatar later
+resume_false_interruption = false
+allow_interruptions = true       # Set false (push-to-talk / turn-based) if Gate C fails
+
+[ui]
+hologram_ambient_interval_sec = 9.0
+body_masked_scan = true
+show_hud = true
+
+[safety]
+kill_switch = "cmd+shift+escape"
+allow_shell_tool = false
+blocked_apps = ["1Password", "Keychain Access"]

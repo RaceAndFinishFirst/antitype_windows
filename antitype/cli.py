@@ -1,0 +1,391 @@
+"""Antitype CLI: `antitype onboard`, `antitype test-voice`, `antitype serve`, `antitype spawn`."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import logging
+import os
+from pathlib import Path
+import subprocess
+import sys
+import threading
+
+from antitype.brain.agent import DEFAULT_PERSONA
+from antitype.config import load_config, load_dotenv_file, resolve_env
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger("antitype.cli")
+
+
+def _cmd_onboard() -> int:
+    cfg = load_config()
+    print("=== Antitype Onboarding Check ===")
+
+    ref_audio = Path(cfg.voice.ref_audio)
+    ref_text = Path(cfg.voice.ref_text_path)
+    print(f"Voice WAV ({ref_audio}): {'OK' if ref_audio.is_file() else 'MISSING'}")
+    print(f"Voice TXT ({ref_text}): {'OK' if ref_text.is_file() else 'MISSING'}")
+
+    persona_path = Path("data/persona.md")
+    if not persona_path.is_file():
+        persona_path.parent.mkdir(parents=True, exist_ok=True)
+        persona_path.write_text(DEFAULT_PERSONA, encoding="utf-8")
+        print(f"Persona ({persona_path}): CREATED default")
+    else:
+        print(f"Persona ({persona_path}): OK")
+
+    for env_key in (
+        cfg.livekit.url_env,
+        cfg.livekit.api_key_env,
+        cfg.livekit.api_secret_env,
+        cfg.anthropic.api_key_env,
+        cfg.avatar.api_key_env,
+    ):
+        val = os.environ.get(env_key, "").strip()
+        print(f"Env {env_key}: {'SET' if val else 'MISSING'}")
+
+    avatar_id = os.environ.get("ANAM_AVATAR_ID", cfg.avatar.avatar_id).strip()
+    print(f"Anam avatar_id: {avatar_id or 'MISSING'}")
+
+    try:
+        from antitype.hands.desktop import MacDesktopController
+
+        perms = MacDesktopController.permission_status()
+        print(f"macOS Accessibility:     {'GRANTED' if perms['accessibility'] else 'NOT GRANTED'}")
+        print(f"macOS Screen Recording:  {'GRANTED' if perms['screen_recording'] else 'NOT GRANTED'}")
+        if not perms["accessibility"] or not perms["screen_recording"]:
+            print(
+                "\nAction needed for Gate E (desktop control & Cmd+Shift+Esc kill-switch):\n"
+                "  System Settings -> Privacy & Security -> enable your Terminal/IDE under:\n"
+                "    1. Screen & System Audio Recording\n"
+                "    2. Accessibility\n"
+                "    3. Input Monitoring (for global Cmd+Shift+Esc kill-switch)"
+            )
+    except Exception as exc:
+        print(f"macOS permissions check skipped ({exc})")
+
+    return 0
+
+
+def _cmd_test_voice() -> int:
+    cfg = load_config()
+    ref_text = Path(cfg.voice.ref_text_path).read_text(encoding="utf-8").strip()
+    cmd = [
+        sys.executable,
+        "spikes/gate_a_tts.py",
+        "--model",
+        cfg.voice.model,
+        "--ref-audio",
+        cfg.voice.ref_audio,
+        "--ref-text",
+        ref_text,
+        "--streaming-interval",
+        str(cfg.voice.streaming_interval),
+        "--max-tokens",
+        str(cfg.voice.max_tokens),
+    ]
+    return subprocess.call(cmd)
+
+
+def _cmd_serve(host: str, port: int) -> int:
+    from antitype.web_server import start_web_server
+
+    cfg = load_config()
+
+    async def _run() -> None:
+        runner, actual_port = await start_web_server(cfg, host=host, port=port)
+        print(f"OBS /stage URL:   http://{host}:{actual_port}/stage")
+        print(f"Local /phone URL: http://{host}:{actual_port}/phone")
+        print(
+            f"iPhone HTTPS tip: cloudflared tunnel --url http://{host}:{actual_port}  "
+            f"(or: tailscale serve https / http://{host}:{actual_port})"
+        )
+        try:
+            await asyncio.Event().wait()
+        finally:
+            await runner.cleanup()
+
+    try:
+        asyncio.run(_run())
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+def _start_web_background(host: str, port: int) -> None:
+    from antitype.web_server import start_web_server
+
+    cfg = load_config()
+
+    def _runner() -> None:
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        loop.run_until_complete(start_web_server(cfg, host=host, port=port))
+        loop.run_forever()
+
+    t = threading.Thread(target=_runner, name="antitype-web", daemon=True)
+    t.start()
+
+
+_ACTIVE_ROOM_LOCK = threading.Lock()
+_ACTIVE_ROOM: str | None = None
+
+
+def _is_viewer_or_caller(identity: str) -> bool:
+    return bool(identity) and not identity.startswith("agent-") and identity != "anam-avatar-agent"
+
+
+async def _spawn_entrypoint(ctx) -> None:
+    global _ACTIVE_ROOM
+    from livekit.agents import AgentSession, stt
+    from livekit.agents._exceptions import APIStatusError
+    from livekit.agents.voice import room_io
+    from livekit.agents.voice.turn import InterruptionOptions, TurnHandlingOptions
+    from livekit.plugins import anam, silero
+
+    from antitype.brain import AntitypeAgent, build_brain_llm, load_persona
+    from antitype.bus import InMemoryMissionBus
+    from antitype.hands import ComputerUseWorker, MacDesktopController, QuartzKillSwitch
+    from antitype.stt import MlxWhisperSTT
+    from antitype.voice import QwenLiveKitTTS, wrap_livekit_tts
+
+    room_name = getattr(getattr(ctx, "room", None), "name", "unknown")
+    with _ACTIVE_ROOM_LOCK:
+        if _ACTIVE_ROOM is not None:
+            logger.warning(
+                "Skipping duplicate room %r — active session already running in %r "
+                "(Anam free tier allows 1 concurrent session; close other Console / /stage tabs).",
+                room_name,
+                _ACTIVE_ROOM,
+            )
+            return
+        _ACTIVE_ROOM = room_name
+
+    mission = os.environ.get("ANTITYPE_MISSION", "Assist on the desktop")
+    no_hands = os.environ.get("ANTITYPE_NO_HANDS", "0") == "1"
+    max_steps = int(os.environ.get("ANTITYPE_MAX_STEPS", "25"))
+
+    cfg = load_config()
+    anam_api_key = resolve_env(cfg.avatar.api_key_env)
+    avatar_id = os.environ.get("ANAM_AVATAR_ID", cfg.avatar.avatar_id).strip()
+    if not avatar_id:
+        with _ACTIVE_ROOM_LOCK:
+            _ACTIVE_ROOM = None
+        raise RuntimeError("Missing Anam avatar_id in antitype.toml or ANAM_AVATAR_ID.")
+
+    await ctx.connect()
+    bus = InMemoryMissionBus(mission=mission, status="running", last_step="Starting mission")
+
+    desktop = MacDesktopController(blocked_apps=cfg.safety.blocked_apps)
+    killswitch = QuartzKillSwitch(on_trigger=lambda: (desktop.halt(), bus.halt()))
+    killswitch.start()
+
+    async def _forward_bus_events() -> None:
+        async for ev in bus.events():
+            try:
+                payload = json.dumps(ev).encode("utf-8")
+                await ctx.room.local_participant.publish_data(
+                    payload, reliable=True, topic="antitype.events"
+                )
+            except Exception:
+                logger.debug("Data-channel publish skipped", exc_info=True)
+
+    forward_task = asyncio.create_task(_forward_bus_events())
+    hands_task: asyncio.Task[None] | None = None
+    session: AgentSession | None = None
+    done_ev = asyncio.Event()
+    grace_task: asyncio.Task[None] | None = None
+
+    try:
+        whisper_stt = MlxWhisperSTT.from_config(cfg.stt)
+        qwen_tts = QwenLiveKitTTS.from_config(cfg.voice)
+        await whisper_stt.warmup()
+        await qwen_tts.warmup()
+
+        vad = silero.VAD.load(min_silence_duration=cfg.stt.vad_silence_ms / 1000.0)
+        session = AgentSession(
+            stt=stt.StreamAdapter(stt=whisper_stt, vad=vad),
+            vad=vad,
+            llm=build_brain_llm(cfg.anthropic),
+            tts=wrap_livekit_tts(qwen_tts),
+            turn_handling=TurnHandlingOptions(
+                interruption=InterruptionOptions(
+                    enabled=cfg.avatar.allow_interruptions,
+                    resume_false_interruption=cfg.avatar.resume_false_interruption,
+                    min_duration=0.35,
+                )
+            ),
+        )
+
+        @session.on("agent_state_changed")
+        def _on_agent_state(ev: object) -> None:
+            if getattr(ev, "new_state", None) == "speaking":
+                asyncio.create_task(bus.emit("speaking_start"))
+
+        avatar = anam.AvatarSession(
+            persona_config=anam.PersonaConfig(name="Antitype", avatarId=avatar_id),
+            api_key=anam_api_key,
+        )
+        try:
+            await avatar.start(session, room=ctx.room)
+        except APIStatusError as exc:
+            if exc.status_code == 429:
+                logger.error(
+                    "Anam 429 Concurrent session limit reached — close any other open LiveKit Console "
+                    "or /stage tab and wait ~10s before reconnecting."
+                )
+                return
+            raise
+
+        await session.start(
+            room=ctx.room,
+            agent=AntitypeAgent(bus=bus, instructions=load_persona()),
+            room_options=room_io.RoomOptions(close_on_disconnect=False),
+        )
+
+        @ctx.room.on("participant_connected")
+        def _on_participant_connected(participant: object) -> None:
+            nonlocal grace_task
+            ident = getattr(participant, "identity", "")
+            if grace_task is not None and not grace_task.done() and _is_viewer_or_caller(ident):
+                grace_task.cancel()
+                grace_task = None
+            if ident.startswith("phone-"):
+                logger.info("Linking RoomIO audio input to iPhone caller %r", ident)
+                if session is not None and session.room_io is not None:
+                    session.room_io.set_participant(ident)
+                asyncio.create_task(bus.emit("call_connected", {"caller": ident}))
+
+        @ctx.room.on("participant_disconnected")
+        def _on_participant_disconnected(_participant: object) -> None:
+            nonlocal grace_task
+            remaining = [
+                p.identity
+                for p in ctx.room.remote_participants.values()
+                if _is_viewer_or_caller(p.identity)
+            ]
+            if not remaining and grace_task is None:
+                async def _grace_shutdown() -> None:
+                    await asyncio.sleep(5.0)
+                    still_none = not any(
+                        _is_viewer_or_caller(p.identity)
+                        for p in ctx.room.remote_participants.values()
+                    )
+                    if still_none:
+                        logger.info("All viewers/callers left room %r; closing session cleanly.", room_name)
+                        done_ev.set()
+
+                grace_task = asyncio.create_task(_grace_shutdown())
+
+        @ctx.room.on("disconnected")
+        def _on_room_disconnected() -> None:
+            done_ev.set()
+
+        await bus.emit("spawn", {"mission": mission})
+
+        # Finish the 1-sentence intro cleanly before keyboard noise starts
+        await session.say(
+            "Hey, I'm on it at your desk. Call or interrupt me anytime if you want to redirect.",
+            allow_interruptions=False,
+        )
+
+        if not no_hands:
+            worker = ComputerUseWorker(cfg=cfg.anthropic, desktop=desktop, bus=bus)
+            hands_task = asyncio.create_task(
+                worker.run(max_steps=max_steps, stay_alive_for_redirects=True)
+            )
+
+        await done_ev.wait()
+    finally:
+        if grace_task is not None and not grace_task.done():
+            grace_task.cancel()
+        if hands_task is not None and not hands_task.done():
+            hands_task.cancel()
+        forward_task.cancel()
+        if session is not None and hasattr(session, "aclose"):
+            try:
+                await session.aclose()
+            except Exception:
+                logger.debug("session.aclose() skipped", exc_info=True)
+        killswitch.stop()
+        with _ACTIVE_ROOM_LOCK:
+            if _ACTIVE_ROOM == room_name:
+                _ACTIVE_ROOM = None
+
+
+def _cmd_spawn(
+    mission: str,
+    *,
+    no_hands: bool,
+    max_steps: int,
+    port: int,
+    no_web: bool,
+) -> int:
+    load_dotenv_file()
+
+    os.environ["ANTITYPE_MISSION"] = mission
+    os.environ["ANTITYPE_NO_HANDS"] = "1" if no_hands else "0"
+    os.environ["ANTITYPE_MAX_STEPS"] = str(max_steps)
+
+    if not no_web:
+        _start_web_background("127.0.0.1", port)
+        print(f"\nOBS /stage URL:   http://127.0.0.1:{port}/stage")
+        print(f"Local /phone URL: http://127.0.0.1:{port}/phone")
+        print(
+            f"iPhone HTTPS tip: cloudflared tunnel --url http://127.0.0.1:{port}  "
+            f"(or: tailscale serve https / http://127.0.0.1:{port})\n"
+        )
+
+    # Register all LiveKit plugins on the main thread before JobExecutorType.THREAD runs.
+    from livekit.agents import AgentServer, JobExecutorType, cli
+    from livekit.plugins import anam as _anam, anthropic as _anthropic, silero as _silero  # noqa: F401
+    import antitype.brain as _brain  # noqa: F401
+
+    server = AgentServer(job_executor_type=JobExecutorType.THREAD)
+    server.rtc_session()(_spawn_entrypoint)
+
+    sys.argv = [sys.argv[0], "dev"]
+    cli.run_app(server)
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(prog="antitype", description="Antitype digital clone runtime.")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("onboard", help="Verify voice files, persona, env vars, and macOS permissions.")
+    sub.add_parser("test-voice", help="Run Gate A warm local Qwen3-TTS benchmark.")
+
+    serve_p = sub.add_parser("serve", help="Serve /stage (OBS), /phone (iPhone), and /api/token.")
+    serve_p.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1).")
+    serve_p.add_argument("--port", type=int, default=8787, help="Bind port (default: 8787).")
+
+    spawn_p = sub.add_parser("spawn", help="Boot Voice Brain + Anam Avatar + macOS Computer-Use Worker.")
+    spawn_p.add_argument("--mission", required=True, help="Natural-language desktop mission.")
+    spawn_p.add_argument("--no-hands", action="store_true", help="Disable desktop worker (voice/avatar only).")
+    spawn_p.add_argument("--max-steps", type=int, default=25, help="Max computer-use steps (default: 25).")
+    spawn_p.add_argument("--port", type=int, default=8787, help="Local web server port (default: 8787).")
+    spawn_p.add_argument("--no-web", action="store_true", help="Do not start local /stage & /phone server.")
+
+    args = parser.parse_args()
+    if args.command == "onboard":
+        return _cmd_onboard()
+    if args.command == "test-voice":
+        return _cmd_test_voice()
+    if args.command == "serve":
+        return _cmd_serve(args.host, args.port)
+    if args.command == "spawn":
+        return _cmd_spawn(
+            args.mission,
+            no_hands=args.no_hands,
+            max_steps=args.max_steps,
+            port=args.port,
+            no_web=args.no_web,
+        )
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

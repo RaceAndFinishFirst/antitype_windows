@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Antitype — Stage (OBS)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: #05070b;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", sans-serif;
+      color: #e6f7ff;
+    }
+    #avatar {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      object-fit: cover;
+      background: #05070b;
+    }
+    #holo {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      pointer-events: none;
+    }
+    #hud {
+      position: fixed;
+      top: 18px;
+      left: 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: rgba(6, 12, 22, 0.58);
+      border: 1px solid rgba(110, 235, 255, 0.28);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+      max-width: 420px;
+      z-index: 10;
+    }
+    .hud-top {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      color: #9bf3ff;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #4ef2ff;
+      box-shadow: 0 0 10px #4ef2ff;
+      animation: pulse 1.8s ease-in-out infinite;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 0.45; transform: scale(0.92); }
+      50% { opacity: 1.0; transform: scale(1.12); }
+    }
+    #hudStep {
+      font-size: 12px;
+      color: rgba(230, 247, 255, 0.82);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+  </style>
+</head>
+<body>
+  <video id="avatar" autoplay playsinline muted></video>
+  <audio id="avatarAudio" autoplay></audio>
+  <canvas id="holo"></canvas>
+
+  <div id="hud">
+    <div class="hud-top">
+      <span class="dot"></span>
+      <span>AI CLONE</span>
+      <span>·</span>
+      <span id="hudStatus">MISSION: CONNECTING</span>
+    </div>
+    <div id="hudStep">Waiting for Antitype avatar stream…</div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/livekit-client@2/dist/livekit-client.umd.min.js"></script>
+  <script>
+    const videoEl = document.getElementById("avatar");
+    const audioEl = document.getElementById("avatarAudio");
+    const canvas = document.getElementById("holo");
+    const hudEl = document.getElementById("hud");
+    const hudStatus = document.getElementById("hudStatus");
+    const hudStep = document.getElementById("hudStep");
+
+    // --- 60 FPS WebGL Hologram Scan Bar (feathered cyan/white glow + 2.5px RGB offset) ---
+    const gl = canvas.getContext("webgl", { alpha: true, premultipliedAlpha: true });
+    let program = null;
+    let videoTex = null;
+    let uScanY = null;
+    let uIntensity = null;
+    let uRes = null;
+    let uTime = null;
+    let uHasVideo = null;
+
+    function initWebGL() {
+      if (!gl) return;
+      const vsSrc = `
+        attribute vec2 aPos;
+        varying vec2 vUv;
+        void main() {
+          vUv = vec2((aPos.x + 1.0) * 0.5, 1.0 - (aPos.y + 1.0) * 0.5);
+          gl_Position = vec4(aPos, 0.0, 1.0);
+        }
+      `;
+      const fsSrc = `
+        precision mediump float;
+        varying vec2 vUv;
+        uniform sampler2D uVideo;
+        uniform float uScanY;
+        uniform float uIntensity;
+        uniform vec2 uRes;
+        uniform float uTime;
+        uniform float uHasVideo;
+
+        void main() {
+          if (uIntensity <= 0.001) {
+            gl_FragColor = vec4(0.0);
+            return;
+          }
+          // Bottom-to-top feathered band (vUv.y = 1.0 at bottom, 0.0 at top)
+          float dist = abs(vUv.y - uScanY);
+          float band = smoothstep(0.095, 0.0, dist);
+          float core = smoothstep(0.018, 0.0, dist);
+          float scanline = 0.85 + 0.15 * sin(vUv.y * uRes.y * 0.65 + uTime * 18.0);
+          float alpha = band * uIntensity;
+
+          if (uHasVideo > 0.5) {
+            float px = 2.5 / max(1.0, uRes.x);
+            float r = texture2D(uVideo, vUv + vec2(px * band, 0.0)).r;
+            float g = texture2D(uVideo, vUv).g;
+            float b = texture2D(uVideo, vUv - vec2(px * band, 0.0)).b;
+            vec3 chroma = vec3(r, g, b);
+            vec3 cyan = vec3(0.42, 0.96, 1.0);
+            vec3 white = vec3(0.95, 0.99, 1.0);
+            vec3 glow = mix(cyan, white, core) * scanline;
+            vec3 col = mix(chroma, glow, 0.22 + 0.35 * core);
+            gl_FragColor = vec4(col, alpha * 0.42);
+          } else {
+            vec3 cyan = vec3(0.42, 0.96, 1.0);
+            gl_FragColor = vec4(cyan * scanline, alpha * 0.22);
+          }
+        }
+      `;
+
+      function compile(type, src) {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        return s;
+      }
+      program = gl.createProgram();
+      gl.attachShader(program, compile(gl.VERTEX_SHADER, vsSrc));
+      gl.attachShader(program, compile(gl.FRAGMENT_SHADER, fsSrc));
+      gl.linkProgram(program);
+      gl.useProgram(program);
+
+      const buf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+      const loc = gl.getAttribLocation(program, "aPos");
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+      videoTex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, videoTex);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+      uScanY = gl.getUniformLocation(program, "uScanY");
+      uIntensity = gl.getUniformLocation(program, "uIntensity");
+      uRes = gl.getUniformLocation(program, "uRes");
+      uTime = gl.getUniformLocation(program, "uTime");
+      uHasVideo = gl.getUniformLocation(program, "uHasVideo");
+    }
+
+    let sweepStartMs = -1;
+    const SWEEP_DUR_MS = 800;
+    let ambientIntervalMs = 9000;
+    let lastAmbientMs = performance.now();
+
+    function triggerScan() {
+      sweepStartMs = performance.now();
+    }
+
+    function resize() {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(window.innerWidth * dpr);
+      canvas.height = Math.floor(window.innerHeight * dpr);
+      if (gl) gl.viewport(0, 0, canvas.width, canvas.height);
+    }
+    window.addEventListener("resize", resize);
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Space") triggerScan();
+    });
+
+    function renderLoop(now) {
+      if (now - lastAmbientMs >= ambientIntervalMs) {
+        lastAmbientMs = now;
+        triggerScan();
+      }
+      if (gl && program) {
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+
+        let scanY = 1.2;
+        let intensity = 0.0;
+        if (sweepStartMs >= 0) {
+          const p = (now - sweepStartMs) / SWEEP_DUR_MS;
+          if (p >= 1.0) {
+            sweepStartMs = -1;
+          } else {
+            // Sweep bottom (1.12) -> top (-0.12)
+            scanY = 1.12 - p * 1.24;
+            intensity = Math.sin(p * Math.PI);
+          }
+        }
+
+        const hasVideo = videoEl.readyState >= 2 && videoEl.videoWidth > 0;
+        if (hasVideo && intensity > 0.001) {
+          gl.bindTexture(gl.TEXTURE_2D, videoTex);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, videoEl);
+        }
+
+        gl.uniform1f(uScanY, scanY);
+        gl.uniform1f(uIntensity, intensity);
+        gl.uniform2f(uRes, canvas.width, canvas.height);
+        gl.uniform1f(uTime, now * 0.001);
+        gl.uniform1f(uHasVideo, hasVideo ? 1.0 : 0.0);
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      }
+      requestAnimationFrame(renderLoop);
+    }
+
+    initWebGL();
+    resize();
+    requestAnimationFrame(renderLoop);
+
+    // --- LiveKit Watch-Only Stage Connection ---
+    async function connectStage() {
+      try {
+        const resp = await fetch("/api/token?role=stage");
+        const cfg = await resp.json();
+        if (cfg.ui) {
+          ambientIntervalMs = (cfg.ui.hologram_ambient_interval_sec || 9.0) * 1000;
+          hudEl.style.display = cfg.ui.show_hud === false ? "none" : "flex";
+        }
+
+        const room = new LivekitClient.Room({ adaptiveStream: true, dynacast: true });
+
+        room.on(LivekitClient.RoomEvent.TrackSubscribed, (track) => {
+          if (track.kind === LivekitClient.Track.Kind.Video) {
+            track.attach(videoEl);
+            hudStatus.textContent = "MISSION: ACTIVE";
+            triggerScan();
+          } else if (track.kind === LivekitClient.Track.Kind.Audio) {
+            track.attach(audioEl);
+          }
+        });
+
+        room.on(LivekitClient.RoomEvent.DataReceived, (payload, _p, _k, topic) => {
+          if (topic && topic !== "antitype.events") return;
+          try {
+            const ev = JSON.parse(new TextDecoder().decode(payload));
+            triggerScan();
+            if (ev.kind === "mission_redirect" && ev.payload?.instruction) {
+              hudStatus.textContent = "MISSION: REDIRECT";
+              hudStep.textContent = ev.payload.instruction;
+            } else if (ev.kind === "mission_step" && ev.payload?.summary) {
+              hudStatus.textContent = "MISSION: ACTIVE";
+              hudStep.textContent = ev.payload.summary;
+            } else if (ev.kind === "call_connected") {
+              hudStatus.textContent = "CALL: LIVE";
+            } else if (ev.kind === "spawn" && ev.payload?.mission) {
+              hudStatus.textContent = "MISSION: ACTIVE";
+              hudStep.textContent = ev.payload.mission;
+            }
+          } catch (_) {}
+        });
+
+        room.on(LivekitClient.RoomEvent.Disconnected, () => {
+          hudStatus.textContent = "MISSION: RECONNECTING";
+          setTimeout(connectStage, 3000);
+        });
+
+        await room.connect(cfg.url, cfg.token);
+        hudStatus.textContent = "MISSION: READY";
+        triggerScan();
+      } catch (err) {
+        hudStatus.textContent = "MISSION: RETRYING";
+        hudStep.textContent = String(err);
+        setTimeout(connectStage, 3000);
+      }
+    }
+
+    connectStage();
+  </script>
+</body>
+</html>

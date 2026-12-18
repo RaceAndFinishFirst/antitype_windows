@@ -1,0 +1,55 @@
+# Antitype
+
+Live, interactive digital clone runtime for Apple Silicon (M1 Max, 64 GB, macOS). Combines local zero-shot voice cloning, local speech-to-text, cloud real-time avatar lip-sync, and native macOS computer use behind a single LiveKit Cloud room.
+
+## Stack (v1.2)
+- **Voice & STT (100% local MLX):** `Qwen3-TTS-12Hz-1.7B-Base-bf16` (24 kHz mono unpaced streaming) + `mlx-whisper` (`whisper-large-v3-turbo`) + Silero VAD, serialized on a single MLX GPU worker thread.
+- **Brain & Hands:** Anthropic `claude-sonnet-5-5` (`effort="low"` conversational brain with `MissionBus` tools; `effort="medium"` async macOS computer-use worker using `computer_toolset_20260801`).
+- **Avatar & Transport:** `livekit-agents` + `livekit-plugins-anam` over LiveKit Cloud (EU).
+- **Desktop Control & Safety:** Native macOS `Quartz` (`CGEvent`) + `AppKit` + `screencapture`, `blocked_apps` guard, and an independent OS-thread `Cmd+Shift+Esc` Quartz `CGEventTap` kill-switch.
+- **Stage & Phone UI:** `/stage` (OBS Browser Source with 60 FPS WebGL hologram scan bar + `AI CLONE` HUD) and `/phone` (iPhone Safari HTTPS call client with Push-to-Talk fallback).
+
+## Prerequisites
+- macOS on Apple Silicon + [`uv`](https://docs.astral.sh/uv/) (Python 3.12 auto-managed by `uv`)
+- API keys for **LiveKit Cloud**, **Anam**, and **Anthropic**
+- For desktop control & kill-switch: enable your Terminal in **System Settings → Privacy & Security** under **Screen & System Audio Recording**, **Accessibility**, and **Input Monitoring**.
+
+## Quickstart
+```bash
+# 1. Install all extras (voice + LiveKit/Anam/Anthropic + macOS Quartz)
+uv sync --extra avatar --extra desktop
+
+# 2. Configure credentials
+cp .env.example .env
+# Fill in LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET, ANTHROPIC_API_KEY, ANAM_API_KEY
+# Optionally set [avatar].avatar_id in antitype.toml (or ANAM_AVATAR_ID in .env)
+
+# 3. Add a 10-15s mono >=24 kHz voice sample + exact literal transcript:
+#    data/voice_ref.wav  and  data/voice_ref.txt
+
+# 4. Verify setup & macOS permissions
+uv run antitype onboard
+
+# 5. Benchmark local voice cloning (Gate A)
+uv run antitype test-voice
+
+# 6. Spawn the full clone (Voice Brain + Anam Avatar + Desktop Worker + Web Server)
+uv run antitype spawn --mission "Open TextEdit and draft a short coffee-break summary"
+```
+
+## OBS `/stage` & iPhone `/phone` Setup
+- **OBS Browser Source:** `http://127.0.0.1:8787/stage` — enable **"Control audio via OBS"** and exclude browser audio from macOS desktop audio capture to prevent doubled audio. Layer native OBS **macOS Screen Capture** as a corner PiP.
+- **iPhone Safari (`/phone`):** iOS Safari requires HTTPS for `getUserMedia()`. Expose port `8787` with `cloudflared tunnel --url http://127.0.0.1:8787` (or `tailscale serve https / http://127.0.0.1:8787`), open `<https-url>/phone`, and tap **Call Clone**.
+
+## Safety
+- Press **`Cmd+Shift+Esc`** anywhere on macOS to immediately halt all desktop input (runs on an independent Quartz OS thread outside `asyncio`).
+- Apps listed in `[safety].blocked_apps` in `antitype.toml` (e.g. `1Password`, `Keychain Access`) are refused automatically.
+
+## Validation Spikes
+- `spikes/gate_a_tts.py` — Local `Qwen3-TTS` TTFA & RTF benchmark
+- `spikes/gate_b_avatar.py` — `Qwen3-TTS` → Anam → LiveKit Cloud lip-sync check
+- `spikes/gate_c_interrupt.py` — 10-second utterance interruption (`≤ 1.2 s` gate)
+- `spikes/gate_d_convo.py` — Continuous 5-turn + 2-interruption conversation
+- `spikes/gate_e_hands.py` — Standalone macOS computer-use + live redirect + kill-switch test
+
+See [BRIEF.md](BRIEF.md) and [PLAN.md](PLAN.md) for the full architecture and gate criteria.

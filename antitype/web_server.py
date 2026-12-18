@@ -1,0 +1,122 @@
+"""Lightweight aiohttp server for /stage (OBS), /phone (iPhone HTTPS), and /api/token."""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+import uuid
+
+from aiohttp import web
+from livekit import api as lk_api
+
+from antitype.config import AntitypeConfig, resolve_env
+
+logger = logging.getLogger(__name__)
+
+
+def _default_web_root() -> Path:
+    return Path(__file__).resolve().parent.parent / "web"
+
+
+def create_web_app(
+    cfg: AntitypeConfig,
+    *,
+    web_root: Path | None = None,
+) -> web.Application:
+    root = web_root or _default_web_root()
+    stage_html = root / "stage" / "index.html"
+    phone_html = root / "phone" / "index.html"
+
+    app = web.Application()
+
+    async def handle_index(_request: web.Request) -> web.StreamResponse:
+        raise web.HTTPFound("/stage")
+
+    async def handle_stage(_request: web.Request) -> web.StreamResponse:
+        if not stage_html.is_file():
+            raise web.HTTPNotFound(text="web/stage/index.html not found")
+        return web.FileResponse(stage_html)
+
+    async def handle_phone(_request: web.Request) -> web.StreamResponse:
+        if not phone_html.is_file():
+            raise web.HTTPNotFound(text="web/phone/index.html not found")
+        return web.FileResponse(phone_html)
+
+    async def handle_token(request: web.Request) -> web.Response:
+        role = request.query.get("role", "stage").strip().lower()
+        room = request.query.get("room", cfg.livekit.room_name).strip() or cfg.livekit.room_name
+
+        url = resolve_env(cfg.livekit.url_env)
+        api_key = resolve_env(cfg.livekit.api_key_env)
+        api_secret = resolve_env(cfg.livekit.api_secret_env)
+
+        suffix = uuid.uuid4().hex[:6]
+        if role == "phone":
+            identity = f"phone-{suffix}"
+            name = "iPhone Caller"
+            grants = lk_api.VideoGrants(
+                room_join=True,
+                room=room,
+                can_publish=True,
+                can_subscribe=True,
+                can_publish_data=True,
+            )
+        else:
+            identity = f"stage-{suffix}"
+            name = "OBS Stage"
+            grants = lk_api.VideoGrants(
+                room_join=True,
+                room=room,
+                can_publish=False,
+                can_subscribe=True,
+                can_publish_data=False,
+            )
+
+        jwt_token = (
+            lk_api.AccessToken(api_key, api_secret)
+            .with_identity(identity)
+            .with_name(name)
+            .with_grants(grants)
+            .to_jwt()
+        )
+
+        return web.json_response(
+            {
+                "url": url,
+                "token": jwt_token,
+                "room": room,
+                "identity": identity,
+                "ui": {
+                    "hologram_ambient_interval_sec": cfg.ui.hologram_ambient_interval_sec,
+                    "body_masked_scan": cfg.ui.body_masked_scan,
+                    "show_hud": cfg.ui.show_hud,
+                    "allow_interruptions": cfg.avatar.allow_interruptions,
+                },
+            }
+        )
+
+    app.router.add_get("/", handle_index)
+    app.router.add_get("/stage", handle_stage)
+    app.router.add_get("/stage/", handle_stage)
+    app.router.add_get("/phone", handle_phone)
+    app.router.add_get("/phone/", handle_phone)
+    app.router.add_get("/api/token", handle_token)
+    return app
+
+
+async def start_web_server(
+    cfg: AntitypeConfig,
+    *,
+    host: str = "127.0.0.1",
+    port: int = 8787,
+    web_root: Path | None = None,
+) -> tuple[web.AppRunner, int]:
+    app = create_web_app(cfg, web_root=web_root)
+    runner = web.AppRunner(app, access_log=None)
+    await runner.setup()
+    site = web.TCPSite(runner, host, port)
+    await site.start()
+    sockets = site._server.sockets if site._server else []
+    actual_port = sockets[0].getsockname()[1] if sockets else port
+    logger.info("Antitype web server listening on http://%s:%d", host, actual_port)
+    return runner, actual_port

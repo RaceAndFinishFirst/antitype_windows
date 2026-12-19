@@ -30,10 +30,14 @@ cp .env.example .env
 # 4. Verify setup & macOS permissions
 uv run antitype onboard
 
-# 5. Benchmark local voice cloning (Gate A)
+# 5. (Optional) Snap a live webcam photo to create a custom Anam avatar on the fly
+uv run antitype snap-avatar --list-cameras
+uv run antitype snap-avatar --camera 0
+
+# 6. Benchmark local voice cloning (Gate A)
 uv run antitype test-voice
 
-# 6. Spawn the full clone (Voice Brain + Anam Avatar + Desktop Worker + Web Server)
+# 7. Spawn the full clone (add --snap-avatar to snap a fresh webcam avatar right at startup)
 uv run antitype spawn --mission "Open TextEdit and draft a short coffee-break summary"
 ```
 

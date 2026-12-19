@@ -327,6 +327,45 @@ async def _spawn_entrypoint(ctx) -> None:
                 _ACTIVE_ROOM = None
 
 
+def _cmd_snap_avatar(
+    *,
+    list_only: bool,
+    camera: str,
+    image: Path | None,
+    countdown: int,
+    name: str,
+    save: bool,
+    keep_previous: bool,
+) -> int:
+    from antitype.avatar_snap import list_cameras, snap_and_register_avatar
+
+    if list_only:
+        cams = list_cameras()
+        if not cams:
+            print("No AVFoundation webcams detected.")
+            return 1
+        print("Available macOS webcams:")
+        for idx, cam_name in cams:
+            print(f"  [{idx}] {cam_name}")
+        return 0
+
+    cfg = load_config()
+    api_key = resolve_env(cfg.avatar.api_key_env)
+    avatar_id = snap_and_register_avatar(
+        api_key=api_key,
+        camera=camera,
+        countdown=countdown,
+        image_path=image,
+        display_name=name,
+        save_to_config=save,
+        keep_previous=keep_previous,
+    )
+    print(f"\nNew Anam avatar ready: {avatar_id}")
+    if save:
+        print("Updated [avatar].avatar_id in antitype.toml.")
+    return 0
+
+
 def _cmd_spawn(
     mission: str,
     *,
@@ -334,9 +373,25 @@ def _cmd_spawn(
     max_steps: int,
     port: int,
     no_web: bool,
+    snap_avatar: bool = False,
+    camera: str = "0",
+    countdown: int = 3,
 ) -> int:
     load_dotenv_file()
     cfg = load_config()
+
+    if snap_avatar:
+        from antitype.avatar_snap import snap_and_register_avatar
+
+        api_key = resolve_env(cfg.avatar.api_key_env)
+        new_avatar_id = snap_and_register_avatar(
+            api_key=api_key,
+            camera=camera,
+            countdown=countdown,
+            save_to_config=True,
+        )
+        os.environ["ANAM_AVATAR_ID"] = new_avatar_id
+
     active_room = f"{cfg.livekit.room_name}-{uuid.uuid4().hex[:6]}"
 
     os.environ["ANTITYPE_ROOM"] = active_room
@@ -378,12 +433,27 @@ def main() -> int:
     serve_p.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1).")
     serve_p.add_argument("--port", type=int, default=8787, help="Bind port (default: 8787).")
 
+    snap_p = sub.add_parser(
+        "snap-avatar",
+        help="Capture a webcam frame and create a live one-shot Anam avatar via API.",
+    )
+    snap_p.add_argument("--list-cameras", action="store_true", help="List available macOS webcams and exit.")
+    snap_p.add_argument("--camera", default="0", help="AVFoundation camera index (default: 0).")
+    snap_p.add_argument("--image", type=Path, default=None, help="Upload an existing image instead of snapping webcam.")
+    snap_p.add_argument("--countdown", type=int, default=3, help="Countdown seconds before capture (default: 3).")
+    snap_p.add_argument("--name", default="Antitype Clone", help="Anam avatar displayName.")
+    snap_p.add_argument("--no-save", action="store_true", help="Do not update [avatar].avatar_id in antitype.toml.")
+    snap_p.add_argument("--keep-previous", action="store_true", help="Keep previous snapshot avatar in Anam.")
+
     spawn_p = sub.add_parser("spawn", help="Boot Voice Brain + Anam Avatar + macOS Computer-Use Worker.")
     spawn_p.add_argument("--mission", required=True, help="Natural-language desktop mission.")
     spawn_p.add_argument("--no-hands", action="store_true", help="Disable desktop worker (voice/avatar only).")
     spawn_p.add_argument("--max-steps", type=int, default=25, help="Max computer-use steps (default: 25).")
     spawn_p.add_argument("--port", type=int, default=8787, help="Local web server port (default: 8787).")
     spawn_p.add_argument("--no-web", action="store_true", help="Do not start local /stage & /phone server.")
+    spawn_p.add_argument("--snap-avatar", action="store_true", help="Snap a fresh webcam photo & create Anam avatar on the fly.")
+    spawn_p.add_argument("--camera", default="0", help="AVFoundation camera index for --snap-avatar (default: 0).")
+    spawn_p.add_argument("--countdown", type=int, default=3, help="Countdown seconds for --snap-avatar (default: 3).")
 
     args = parser.parse_args()
     if args.command == "onboard":
@@ -392,6 +462,16 @@ def main() -> int:
         return _cmd_test_voice()
     if args.command == "serve":
         return _cmd_serve(args.host, args.port)
+    if args.command == "snap-avatar":
+        return _cmd_snap_avatar(
+            list_only=args.list_cameras,
+            camera=args.camera,
+            image=args.image,
+            countdown=args.countdown,
+            name=args.name,
+            save=not args.no_save,
+            keep_previous=args.keep_previous,
+        )
     if args.command == "spawn":
         return _cmd_spawn(
             args.mission,
@@ -399,6 +479,9 @@ def main() -> int:
             max_steps=args.max_steps,
             port=args.port,
             no_web=args.no_web,
+            snap_avatar=args.snap_avatar,
+            camera=args.camera,
+            countdown=args.countdown,
         )
     return 1
 

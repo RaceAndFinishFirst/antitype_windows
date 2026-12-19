@@ -91,17 +91,21 @@ def _cmd_test_voice() -> int:
 
 
 def _cmd_serve(host: str, port: int) -> int:
-    from antitype.web_server import start_web_server
+    from antitype.web_server import resolve_web_auth_token, start_web_server
 
+    load_dotenv_file()
     cfg = load_config()
+    auth_token = resolve_web_auth_token()
 
     async def _run() -> None:
-        runner, actual_port = await start_web_server(cfg, host=host, port=port)
-        print(f"OBS /stage URL:   http://{host}:{actual_port}/stage")
-        print(f"Local /phone URL: http://{host}:{actual_port}/phone")
+        runner, actual_port = await start_web_server(
+            cfg, host=host, port=port, auth_token=auth_token
+        )
+        print(f"OBS /stage URL:   http://{host}:{actual_port}/stage?k={auth_token}")
+        print(f"Local /phone URL: http://{host}:{actual_port}/phone?k={auth_token}")
         print(
-            f"iPhone HTTPS tip: cloudflared tunnel --url http://{host}:{actual_port}  "
-            f"(or: tailscale serve https / http://{host}:{actual_port})"
+            f"iPhone HTTPS tip: tailscale serve https / http://{host}:{actual_port}  (private, recommended)\n"
+            f"                  or: cloudflared tunnel --url http://{host}:{actual_port}  (public URL; requires ?k= token)"
         )
         try:
             await asyncio.Event().wait()
@@ -115,7 +119,13 @@ def _cmd_serve(host: str, port: int) -> int:
     return 0
 
 
-def _start_web_background(host: str, port: int, *, default_room: str | None = None) -> None:
+def _start_web_background(
+    host: str,
+    port: int,
+    *,
+    default_room: str | None = None,
+    auth_token: str | None = None,
+) -> None:
     from antitype.web_server import start_web_server
 
     cfg = load_config()
@@ -125,7 +135,13 @@ def _start_web_background(host: str, port: int, *, default_room: str | None = No
         asyncio.set_event_loop(loop)
         try:
             loop.run_until_complete(
-                start_web_server(cfg, host=host, port=port, default_room=default_room)
+                start_web_server(
+                    cfg,
+                    host=host,
+                    port=port,
+                    default_room=default_room,
+                    auth_token=auth_token,
+                )
             )
         except OSError as exc:
             logger.error(
@@ -471,13 +487,18 @@ def _cmd_spawn(
     os.environ["ANTITYPE_GREETING"] = greeting
 
     if not no_web:
-        _start_web_background("127.0.0.1", port, default_room=active_room)
+        from antitype.web_server import resolve_web_auth_token
+
+        auth_token = resolve_web_auth_token()
+        _start_web_background(
+            "127.0.0.1", port, default_room=active_room, auth_token=auth_token
+        )
         print(f"\nLiveKit Room:     {active_room}")
-        print(f"OBS /stage URL:   http://127.0.0.1:{port}/stage")
-        print(f"Local /phone URL: http://127.0.0.1:{port}/phone")
+        print(f"OBS /stage URL:   http://127.0.0.1:{port}/stage?k={auth_token}")
+        print(f"Local /phone URL: http://127.0.0.1:{port}/phone?k={auth_token}")
         print(
-            f"iPhone HTTPS tip: cloudflared tunnel --url http://127.0.0.1:{port}  "
-            f"(or: tailscale serve https / http://127.0.0.1:{port})\n"
+            f"iPhone HTTPS tip: tailscale serve https / http://127.0.0.1:{port}  (private, recommended)\n"
+            f"                  or: cloudflared tunnel --url http://127.0.0.1:{port}  (public URL; requires ?k= token)\n"
         )
 
     # Register all LiveKit plugins on the main thread before JobExecutorType.THREAD runs.

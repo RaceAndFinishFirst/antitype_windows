@@ -42,10 +42,11 @@ uv run antitype spawn --task "Open TextEdit and draft a short coffee-break summa
 ```
 
 ## OBS `/stage` & iPhone `/phone` Setup
-- **OBS Browser Source:** `http://127.0.0.1:8787/stage` — enable **"Control audio via OBS"** and exclude browser audio from macOS desktop audio capture to prevent doubled audio. Layer native OBS **macOS Screen Capture** as a corner PiP.
-- **iPhone Safari (`/phone`):** iOS Safari requires HTTPS for `getUserMedia()`. Expose port `8787` with `cloudflared tunnel --url http://127.0.0.1:8787` (or `tailscale serve https / http://127.0.0.1:8787`), open `<https-url>/phone`, and tap **Call Clone**.
+- **OBS Browser Source:** Copy the authenticated `http://127.0.0.1:8787/stage?k=<token>` URL printed by `antitype spawn` (or set `ANTITYPE_WEB_TOKEN` in `.env` for a stable OBS URL across restarts). Enable **"Control audio via OBS"** and exclude browser audio from macOS desktop audio capture to prevent doubled audio. Layer native OBS **macOS Screen Capture** as a corner PiP.
+- **iPhone Safari (`/phone`):** iOS Safari requires HTTPS for `getUserMedia()`. Expose port `8787` privately to your own devices with `tailscale serve https / http://127.0.0.1:8787` (recommended), or use `cloudflared tunnel --url http://127.0.0.1:8787` (keep the `?k=<token>` URL private and stop the tunnel after your session). Open `<https-url>/phone?k=<token>` and tap **Call Clone**.
 
 ## Safety
+- `/api/token` requires the per-session bearer/query token (`?k=<token>` or `ANTITYPE_WEB_TOKEN`) and is locked to the active LiveKit room. Never share tunnel URLs with `?k=` publicly while desktop control is enabled.
 - Press **`Cmd+Shift+Esc`** anywhere on macOS to immediately halt all desktop input (runs on an independent Quartz OS thread outside `asyncio`).
 - Apps listed in `[safety].blocked_apps` in `antitype.toml` (e.g. `1Password`, `Keychain Access`) are refused automatically.
 

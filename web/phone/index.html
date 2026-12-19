@@ -235,7 +235,20 @@
 
       try {
         statusEl.textContent = "CONNECTING";
-        const resp = await fetch("/api/token?role=phone");
+        const authKey = new URLSearchParams(location.search).get("k") || "";
+        const resp = await fetch("/api/token?role=phone", {
+          headers: authKey ? { Authorization: "Bearer " + authKey } : {},
+        });
+        if (resp.status === 401) {
+          statusEl.textContent = "UNAUTHORIZED";
+          httpsWarn.textContent =
+            "Unauthorized — open the full /phone?k=... URL printed by antitype spawn.";
+          httpsWarn.style.display = "block";
+          return;
+        }
+        if (!resp.ok) {
+          throw new Error("Token request failed (" + resp.status + ")");
+        }
         const cfg = await resp.json();
         if (cfg.ui && cfg.ui.allow_interruptions === false) {
           pttMode = true;

@@ -519,7 +519,17 @@
 
     async function connectStage() {
       try {
-        const resp = await fetch("/api/token?role=stage");
+        const authKey = new URLSearchParams(location.search).get("k") || "";
+        const resp = await fetch("/api/token?role=stage", {
+          headers: authKey ? { Authorization: "Bearer " + authKey } : {},
+        });
+        if (resp.status === 401) {
+          setHud("Unauthorized", "Missing or invalid ?k= token — copy URL from terminal", false);
+          return;
+        }
+        if (!resp.ok) {
+          throw new Error("Token request failed (" + resp.status + ")");
+        }
         const cfg = await resp.json();
         if (cfg.ui) {
           ambientIntervalMs = (cfg.ui.hologram_ambient_interval_sec || 5.0) * 1000;

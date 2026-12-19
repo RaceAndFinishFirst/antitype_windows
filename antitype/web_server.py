@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path
+import secrets
 import uuid
 
 from aiohttp import web
@@ -19,11 +20,24 @@ def _default_web_root() -> Path:
     return Path(__file__).resolve().parent.parent / "web"
 
 
+def resolve_web_auth_token(token: str | None = None) -> str:
+    val = (token if token is not None else os.environ.get("ANTITYPE_WEB_TOKEN", "")).strip()
+    return val or secrets.token_urlsafe(24)
+
+
+def _extract_request_token(request: web.Request) -> str:
+    auth_header = request.headers.get("Authorization", "").strip()
+    if auth_header.lower().startswith("bearer "):
+        return auth_header[7:].strip()
+    return request.query.get("k", "").strip()
+
+
 def create_web_app(
     cfg: AntitypeConfig,
     *,
     web_root: Path | None = None,
     default_room: str | None = None,
+    auth_token: str | None = None,
 ) -> web.Application:
     root = web_root or _default_web_root()
     stage_html = root / "stage" / "index.html"
@@ -31,11 +45,14 @@ def create_web_app(
     resolved_default_room = (
         default_room or os.environ.get("ANTITYPE_ROOM") or cfg.livekit.room_name
     )
+    resolved_token = resolve_web_auth_token(auth_token)
 
     app = web.Application()
+    app["auth_token"] = resolved_token
 
-    async def handle_index(_request: web.Request) -> web.StreamResponse:
-        raise web.HTTPFound("/stage")
+    async def handle_index(request: web.Request) -> web.StreamResponse:
+        target = f"/stage?{request.query_string}" if request.query_string else "/stage"
+        raise web.HTTPFound(target)
 
     async def handle_stage(_request: web.Request) -> web.StreamResponse:
         if not stage_html.is_file():
@@ -48,8 +65,16 @@ def create_web_app(
         return web.FileResponse(phone_html)
 
     async def handle_token(request: web.Request) -> web.Response:
+        provided = _extract_request_token(request)
+        if not (provided and secrets.compare_digest(provided, resolved_token)):
+            return web.json_response(
+                {"error": "unauthorized"},
+                status=401,
+                headers={"Cache-Control": "no-store"},
+            )
+
         role = request.query.get("role", "stage").strip().lower()
-        room = request.query.get("room", resolved_default_room).strip() or resolved_default_room
+        room = resolved_default_room
 
         url = resolve_env(cfg.livekit.url_env)
         api_key = resolve_env(cfg.livekit.api_key_env)
@@ -100,7 +125,8 @@ def create_web_app(
                     "show_hud": cfg.ui.show_hud,
                     "allow_interruptions": cfg.avatar.allow_interruptions,
                 },
-            }
+            },
+            headers={"Cache-Control": "no-store"},
         )
 
     app.router.add_get("/", handle_index)
@@ -119,8 +145,14 @@ async def start_web_server(
     port: int = 8787,
     web_root: Path | None = None,
     default_room: str | None = None,
+    auth_token: str | None = None,
 ) -> tuple[web.AppRunner, int]:
-    app = create_web_app(cfg, web_root=web_root, default_room=default_room)
+    app = create_web_app(
+        cfg,
+        web_root=web_root,
+        default_room=default_room,
+        auth_token=auth_token,
+    )
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     site = web.TCPSite(runner, host, port)

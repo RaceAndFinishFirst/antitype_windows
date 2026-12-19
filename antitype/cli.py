@@ -243,7 +243,11 @@ async def _spawn_entrypoint(ctx) -> None:
                 asyncio.create_task(bus.emit("speaking_start"))
 
         avatar = anam.AvatarSession(
-            persona_config=anam.PersonaConfig(name="Antitype", avatarId=avatar_id),
+            persona_config=anam.PersonaConfig(
+                name="Antitype",
+                avatarId=avatar_id,
+                avatarModel=cfg.avatar.avatar_model or None,
+            ),
             api_key=anam_api_key,
         )
         try:

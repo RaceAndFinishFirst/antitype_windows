@@ -46,6 +46,7 @@ class AvatarConfig:
     provider: str = "anam"
     api_key_env: str = "ANAM_API_KEY"
     avatar_id: str = ""
+    avatar_model: str = "cara-4.1-express"
     resume_false_interruption: bool = False
     allow_interruptions: bool = True
 

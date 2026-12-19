@@ -23,6 +23,43 @@ from antitype.mlx_worker import get_mlx_executor
 logger = logging.getLogger(__name__)
 
 
+def _trim_leading_silence(
+    arr: np.ndarray,
+    sample_rate: int,
+    *,
+    threshold: float = 0.004,
+    lead_ms: float = 10.0,
+) -> tuple[np.ndarray, bool]:
+    above = np.flatnonzero(np.abs(arr) >= threshold)
+    if above.size == 0:
+        return arr[:0], False
+    start = max(0, int(above[0]) - int(sample_rate * lead_ms / 1000.0))
+    return arr[start:], True
+
+
+def _trim_trailing_silence(
+    arr: np.ndarray,
+    sample_rate: int,
+    *,
+    threshold: float = 0.005,
+    tail_ms: float = 15.0,
+    fade_ms: float = 8.0,
+) -> np.ndarray:
+    above = np.flatnonzero(np.abs(arr) >= threshold)
+    if above.size == 0:
+        return arr[:0]
+    end = min(arr.size, int(above[-1]) + 1 + int(sample_rate * tail_ms / 1000.0))
+    trimmed = arr[:end].copy()
+    fade_n = min(trimmed.size, int(sample_rate * fade_ms / 1000.0))
+    if fade_n > 1:
+        trimmed[-fade_n:] *= np.linspace(1.0, 0.0, fade_n, dtype=np.float32)
+    return trimmed
+
+
+def _to_pcm16(arr: np.ndarray) -> bytes:
+    return (np.clip(arr, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
+
+
 class QwenVoiceSynthesizer:
     """Zero-shot local Qwen3-TTS-12Hz-Base synthesizer yielding unpaced 24 kHz mono PCM16."""
 
@@ -128,6 +165,8 @@ class QwenVoiceSynthesizer:
             return
 
         cancelled = False
+        started_speech = False
+        pending: np.ndarray | None = None
         try:
             # Never pass `voice`/speaker to Qwen3-TTS Base checkpoints.
             stream = self._model.generate(
@@ -152,8 +191,18 @@ class QwenVoiceSynthesizer:
                 if cancel is not None and cancel.is_set():
                     cancelled = True
                     break
-                pcm16 = (np.clip(arr, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
-                yield pcm16
+                if not started_speech:
+                    arr, started_speech = _trim_leading_silence(arr, self.sample_rate)
+                    if not started_speech or arr.size == 0:
+                        continue
+                if pending is not None:
+                    yield _to_pcm16(pending)
+                pending = arr
+
+            if not cancelled and pending is not None and pending.size > 0:
+                tail = _trim_trailing_silence(pending, self.sample_rate)
+                if tail.size > 0:
+                    yield _to_pcm16(tail)
         finally:
             if cancelled:
                 self._reset_decoder()

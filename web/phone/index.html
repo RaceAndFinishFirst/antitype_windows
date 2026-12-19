@@ -146,6 +146,41 @@
       background: #4ef2ff;
       color: #041218;
     }
+    #handsControls {
+      display: none;
+    }
+    #pauseBtn, #haltBtn {
+      flex: 1;
+      padding: 13px 16px;
+      font-size: 14px;
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      transition: background 140ms ease, border-color 140ms ease, opacity 140ms ease;
+    }
+    #pauseBtn {
+      background: rgba(14, 22, 34, 0.72);
+      border: 1px solid rgba(251, 191, 36, 0.45);
+      color: #fde68a;
+    }
+    #pauseBtn.paused {
+      background: rgba(24, 201, 126, 0.24);
+      border-color: rgba(52, 211, 153, 0.75);
+      color: #a7f3d0;
+    }
+    #haltBtn {
+      background: rgba(40, 12, 16, 0.72);
+      border: 1px solid rgba(248, 113, 113, 0.55);
+      color: #fecaca;
+    }
+    #haltBtn.armed {
+      background: #e5484d;
+      border-color: #ff8a8e;
+      color: #ffffff;
+    }
+    #pauseBtn:disabled, #haltBtn:disabled {
+      opacity: 0.42;
+      cursor: default;
+    }
   </style>
 </head>
 <body>
@@ -164,6 +199,10 @@
 
   <div class="controls">
     <button id="pttBtn" type="button">Hold to Talk</button>
+    <div id="handsControls" class="row">
+      <button id="pauseBtn" type="button">Pause Hands</button>
+      <button id="haltBtn" type="button">Halt</button>
+    </div>
     <div class="row">
       <button id="callBtn" type="button">Call Clone</button>
     </div>
@@ -177,6 +216,9 @@
     const callBtn = document.getElementById("callBtn");
     const pttToggle = document.getElementById("pttToggle");
     const pttBtn = document.getElementById("pttBtn");
+    const handsControls = document.getElementById("handsControls");
+    const pauseBtn = document.getElementById("pauseBtn");
+    const haltBtn = document.getElementById("haltBtn");
     const httpsWarn = document.getElementById("httpsWarn");
 
     if (!window.isSecureContext && location.hostname !== "localhost" && location.hostname !== "127.0.0.1") {
@@ -188,6 +230,9 @@
     let ambientTimer = null;
     let ambientIntervalMs = 5000;
     let micQueue = Promise.resolve();
+    let handsState = "running";
+    let syncedState = false;
+    let haltArmedTimer = null;
 
     function triggerScan() {
       scanBar.classList.remove("sweeping");
@@ -250,14 +295,115 @@
     pttBtn.addEventListener("pointerup", () => setPttSpeaking(false));
     pttBtn.addEventListener("pointercancel", () => setPttSpeaking(false));
 
+    function disarmHalt() {
+      if (haltArmedTimer !== null) {
+        clearTimeout(haltArmedTimer);
+        haltArmedTimer = null;
+      }
+      haltBtn.classList.remove("armed");
+      haltBtn.textContent = handsState === "halted" ? "Halted" : "Halt";
+    }
+
+    function applyTaskStatus(nextStatus) {
+      if (!nextStatus) return;
+      syncedState = true;
+      handsState = nextStatus;
+      if (nextStatus === "paused") {
+        statusEl.textContent = "PAUSED";
+      } else if (nextStatus === "halted") {
+        statusEl.textContent = "HALTED";
+      } else if (nextStatus === "done") {
+        statusEl.textContent = "DONE";
+      } else if (nextStatus === "running" || nextStatus === "idle") {
+        statusEl.textContent = "LIVE";
+      }
+    }
+
+    function updateHandsUI() {
+      handsControls.style.display = room ? "flex" : "none";
+      const isHalted = handsState === "halted";
+      const isPaused = handsState === "paused";
+      const isDone = handsState === "done";
+      pauseBtn.disabled = !room || isHalted || isDone;
+      pauseBtn.classList.toggle("paused", isPaused);
+      pauseBtn.textContent = isPaused ? "Resume Hands" : "Pause Hands";
+      haltBtn.disabled = !room || isHalted;
+      if (isHalted) {
+        disarmHalt();
+      } else if (haltArmedTimer === null && !haltBtn.classList.contains("armed")) {
+        haltBtn.textContent = "Halt";
+      }
+    }
+
+    async function sendControl(action) {
+      if (!room) return false;
+      try {
+        const bytes = new TextEncoder().encode(JSON.stringify({ action }));
+        await room.localParticipant.publishData(bytes, {
+          reliable: true,
+          topic: "antitype.control",
+        });
+        return true;
+      } catch (err) {
+        console.error("Failed to send remote control:", action, err);
+        return false;
+      }
+    }
+
+    pauseBtn.addEventListener("click", async () => {
+      if (!room || handsState === "halted" || handsState === "done") return;
+      const prevHandsState = handsState;
+      const prevStatusText = statusEl.textContent;
+      const action = handsState === "paused" ? "resume" : "pause";
+      handsState = action === "pause" ? "paused" : "running";
+      statusEl.textContent = action === "pause" ? "PAUSED" : "LIVE";
+      updateHandsUI();
+      const ok = await sendControl(action);
+      if (!ok) {
+        handsState = prevHandsState;
+        statusEl.textContent = prevStatusText;
+        updateHandsUI();
+      }
+    });
+
+    haltBtn.addEventListener("click", async () => {
+      if (!room || handsState === "halted") return;
+      if (haltArmedTimer === null && !haltBtn.classList.contains("armed")) {
+        haltBtn.classList.add("armed");
+        haltBtn.textContent = "Tap again to Halt";
+        haltArmedTimer = setTimeout(disarmHalt, 3000);
+        return;
+      }
+      if (haltArmedTimer !== null) {
+        clearTimeout(haltArmedTimer);
+        haltArmedTimer = null;
+      }
+      haltBtn.disabled = true;
+      haltBtn.textContent = "Halting…";
+      const ok = await sendControl("halt");
+      if (ok) {
+        handsState = "halted";
+        statusEl.textContent = "HALTED";
+        updateHandsUI();
+      } else {
+        haltBtn.disabled = false;
+        haltBtn.classList.add("armed");
+        haltBtn.textContent = "Send failed — Retry";
+      }
+    });
+
     function resetCallUI() {
       room = null;
+      handsState = "running";
+      syncedState = false;
+      disarmHalt();
       stopAmbient();
       videoEl.srcObject = null;
       callBtn.textContent = "Call Clone";
       callBtn.classList.remove("live");
       statusEl.textContent = "IDLE";
       updatePttUI();
+      updateHandsUI();
     }
 
     callBtn.addEventListener("click", async () => {
@@ -314,23 +460,36 @@
           try {
             const ev = JSON.parse(new TextDecoder().decode(payload));
             if (ev.kind === "task_redirect") {
+              if (handsState !== "halted") {
+                syncedState = true;
+                handsState = "running";
+              }
               statusEl.textContent = "REDIRECTING";
               triggerScan();
             } else if (ev.kind === "task_paused") {
-              statusEl.textContent = "PAUSED";
+              if (handsState !== "halted") applyTaskStatus("paused");
             } else if (ev.kind === "task_resumed" || ev.kind === "task_step") {
-              statusEl.textContent = "LIVE";
+              if (handsState !== "halted") applyTaskStatus("running");
             } else if (ev.kind === "task_done") {
-              statusEl.textContent = "DONE";
+              if (handsState !== "halted") applyTaskStatus("done");
             } else if (ev.kind === "task_blocked") {
+              syncedState = true;
               statusEl.textContent = "BLOCKED";
             } else if (ev.kind === "task_halted") {
-              statusEl.textContent = "HALTED";
+              applyTaskStatus("halted");
+            } else if (
+              (ev.kind === "task_state" || ev.kind === "call_connected") &&
+              ev.payload?.status
+            ) {
+              applyTaskStatus(ev.payload.status);
             }
+            updateHandsUI();
           } catch (_) {}
         });
         lkRoom.on(LivekitClient.RoomEvent.Disconnected, resetCallUI);
 
+        syncedState = false;
+        handsState = "running";
         await lkRoom.connect(cfg.url, cfg.token);
         room = lkRoom;
         // Unlock iOS Safari mic & audio playback inside user gesture
@@ -338,8 +497,12 @@
         await queueMicEnabled(!pttMode);
         callBtn.textContent = "Hang Up";
         callBtn.classList.add("live");
-        statusEl.textContent = "LIVE";
+        if (!syncedState) {
+          statusEl.textContent = "LIVE";
+          handsState = "running";
+        }
         updatePttUI();
+        updateHandsUI();
         triggerScan();
         startAmbient();
       } catch (err) {

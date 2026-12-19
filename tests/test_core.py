@@ -21,6 +21,7 @@ from antitype.brain.agent import (
     run_proactive_updates,
 )
 from antitype.bus import InMemoryTaskBus
+from antitype.cli import handle_remote_control
 from antitype.config import load_config, load_dotenv_file
 from antitype.hands.worker import (
     _is_search_launcher_hotkey,
@@ -352,6 +353,130 @@ class WebServerAuthTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(r_stage_mic.status, 200)
             stage_mic_body = json.loads(r_stage_mic.body)
             self.assertTrue(_jwt_claims(stage_mic_body["token"])["video"]["canPublish"])
+
+
+class RemoteControlTests(unittest.IsolatedAsyncioTestCase):
+    async def test_remote_pause_resume_halt_and_sender_auth(self) -> None:
+        class _FakeDesktop:
+            def __init__(self) -> None:
+                self.halt_calls = 0
+
+            def halt(self) -> None:
+                self.halt_calls += 1
+
+        bus = InMemoryTaskBus(task="Draft note", status="running")
+        desktop = _FakeDesktop()
+        events: list[dict] = []
+
+        async def _collect() -> None:
+            async for ev in bus.events():
+                events.append(ev)
+
+        collector = asyncio.create_task(_collect())
+        await asyncio.sleep(0.01)
+
+        try:
+            # Unauthorized senders & malformed payloads are ignored
+            self.assertIsNone(
+                handle_remote_control(
+                    b'{"action":"halt"}',
+                    sender_identity="anam-avatar-agent",
+                    bus=bus,
+                    desktop=desktop,
+                )
+            )
+            self.assertIsNone(
+                handle_remote_control(
+                    b'{"action":"halt"}',
+                    sender_identity="agent-123",
+                    bus=bus,
+                    desktop=desktop,
+                )
+            )
+            self.assertIsNone(
+                handle_remote_control(
+                    b"not-json",
+                    sender_identity="phone-abc",
+                    bus=bus,
+                    desktop=desktop,
+                )
+            )
+            self.assertEqual(desktop.halt_calls, 0)
+            self.assertEqual(bus.get_status().status, "running")
+
+            # Pause -> Resume from authenticated phone participant
+            self.assertEqual(
+                handle_remote_control(
+                    b'{"action":"pause"}',
+                    sender_identity="phone-abc",
+                    bus=bus,
+                    desktop=desktop,
+                ),
+                "paused",
+            )
+            self.assertEqual(bus.get_status().status, "paused")
+            self.assertEqual(
+                handle_remote_control(
+                    b'{"action":"resume"}',
+                    sender_identity="phone-abc",
+                    bus=bus,
+                    desktop=desktop,
+                ),
+                "resumed",
+            )
+            self.assertEqual(bus.get_status().status, "running")
+
+            # Pause is ignored while worker is standing by in "done"
+            bus.mark_done("Done: Drafted note.")
+            self.assertIsNone(
+                handle_remote_control(
+                    b'{"action":"pause"}',
+                    sender_identity="phone-abc",
+                    bus=bus,
+                    desktop=desktop,
+                )
+            )
+            self.assertEqual(bus.get_status().status, "done")
+
+            # Halt transitions once; duplicate halt still calls desktop.halt() but emits no 2nd event
+            self.assertEqual(
+                handle_remote_control(
+                    b'{"action":"halt"}',
+                    sender_identity="phone-abc",
+                    bus=bus,
+                    desktop=desktop,
+                ),
+                "halted",
+            )
+            self.assertEqual(
+                handle_remote_control(
+                    b'{"action":"halt"}',
+                    sender_identity="phone-abc",
+                    bus=bus,
+                    desktop=desktop,
+                ),
+                None,
+            )
+            self.assertEqual(desktop.halt_calls, 2)
+            self.assertEqual(bus.get_status().status, "halted")
+
+            # Cannot resume after halt
+            self.assertIsNone(
+                handle_remote_control(
+                    b'{"action":"resume"}',
+                    sender_identity="phone-abc",
+                    bus=bus,
+                    desktop=desktop,
+                )
+            )
+            await asyncio.sleep(0.03)
+            self.assertEqual(
+                [e["kind"] for e in events],
+                ["task_paused", "task_resumed", "task_done", "task_halted"],
+            )
+        finally:
+            collector.cancel()
+            await asyncio.gather(collector, return_exceptions=True)
 
 
 if __name__ == "__main__":

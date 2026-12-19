@@ -666,7 +666,8 @@
             } else if (ev.kind === "task_step" && ev.payload?.summary) {
               setHud("Active", ev.payload.summary, true);
             } else if (ev.kind === "task_paused") {
-              setHud("Paused", "Paused by voice", false);
+              const reason = ev.payload?.source ? "Paused from remote" : "Paused by voice";
+              setHud("Paused", reason, false);
             } else if (ev.kind === "task_resumed") {
               setHud("Active", "Resuming task…", true);
             } else if (ev.kind === "task_done") {

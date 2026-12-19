@@ -12,6 +12,7 @@ from pathlib import Path
 import subprocess
 import sys
 import threading
+from typing import Any
 import uuid
 
 from antitype.brain.agent import DEFAULT_PERSONA
@@ -176,6 +177,51 @@ def _is_viewer_or_caller(identity: str) -> bool:
     return bool(identity) and not identity.startswith("agent-") and identity != "anam-avatar-agent"
 
 
+def handle_remote_control(
+    payload: bytes,
+    *,
+    sender_identity: str,
+    bus: Any,
+    desktop: Any,
+) -> str | None:
+    """Apply an authenticated remote pause/resume/halt command from /phone or /stage."""
+    if not _is_viewer_or_caller(sender_identity):
+        logger.warning("Ignoring remote control from unauthorized sender %r", sender_identity)
+        return None
+    try:
+        msg = json.loads(payload.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        logger.debug("Ignoring malformed remote control packet from %r", sender_identity)
+        return None
+    if not isinstance(msg, dict):
+        return None
+
+    action = str(msg.get("action") or "").strip().lower()
+    status = getattr(bus.get_status(), "status", "")
+    if action == "pause":
+        if status not in ("halted", "paused", "done"):
+            bus.pause()
+            bus.emit("task_paused", {"source": sender_identity})
+            logger.info("[Remote Control] Paused by %r", sender_identity)
+            return "paused"
+        return None
+    if action == "resume":
+        if status == "paused":
+            bus.resume()
+            bus.emit("task_resumed", {"source": sender_identity})
+            logger.info("[Remote Control] Resumed by %r", sender_identity)
+            return "resumed"
+        return None
+    if action == "halt":
+        desktop.halt()
+        if status == "halted":
+            return None
+        bus.halt()
+        logger.warning("[Remote Control] Emergency HALT triggered by %r", sender_identity)
+        return "halted"
+    return None
+
+
 def _make_spawn_entrypoint(cfg: AntitypeConfig, opts: _SpawnOptions):
     async def _spawn_entrypoint(ctx) -> None:
         global _ACTIVE_ROOM
@@ -324,7 +370,24 @@ def _make_spawn_entrypoint(cfg: AntitypeConfig, opts: _SpawnOptions):
                 logger.info("Linking RoomIO audio input to caller %r", ident)
                 if session is not None and session.room_io is not None:
                     session.room_io.set_participant(ident)
-                bus.emit("call_connected", {"caller": ident})
+                bus.emit(
+                    "call_connected",
+                    {"caller": ident, "status": bus.get_status().status},
+                )
+
+            @ctx.room.on("data_received")
+            def _on_data_received(packet: object) -> None:
+                if getattr(packet, "topic", None) != "antitype.control":
+                    return
+                sender = getattr(getattr(packet, "participant", None), "identity", "")
+                raw = getattr(packet, "data", b"")
+                if isinstance(raw, (bytes, bytearray)):
+                    handle_remote_control(
+                        bytes(raw),
+                        sender_identity=sender,
+                        bus=bus,
+                        desktop=desktop,
+                    )
 
             @ctx.room.on("track_published")
             def _on_track_published(publication: object, participant: object) -> None:
@@ -335,9 +398,15 @@ def _make_spawn_entrypoint(cfg: AntitypeConfig, opts: _SpawnOptions):
             def _on_participant_connected(participant: object) -> None:
                 nonlocal grace_task
                 ident = getattr(participant, "identity", "")
-                if grace_task is not None and not grace_task.done() and _is_viewer_or_caller(ident):
-                    grace_task.cancel()
-                    grace_task = None
+                if _is_viewer_or_caller(ident):
+                    if grace_task is not None and not grace_task.done():
+                        grace_task.cancel()
+                        grace_task = None
+                    cur = bus.get_status()
+                    bus.emit(
+                        "task_state",
+                        {"status": cur.status, "summary": cur.last_step},
+                    )
 
             # Handle any caller that already published audio while local MLX models were warming up.
             for existing in ctx.room.remote_participants.values():

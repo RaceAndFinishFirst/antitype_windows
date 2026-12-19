@@ -26,12 +26,12 @@ vad_silence_ms = 350
 [avatar]
 provider = "anam"
 api_key_env = "ANAM_API_KEY"
-avatar_id = "6cc28442-cccd-42a8-b6e4-24b7210a09c5"  # Stock Anam avatar (Gabriel | table); swap to custom desk avatar later
+avatar_id = "060d9771-eb93-41d4-a983-d9ac0e75bf6a"  # Stock Anam avatar (Gabriel | table); swap to custom desk avatar later
 resume_false_interruption = false
 allow_interruptions = true       # Set false (push-to-talk / turn-based) if Gate C fails
 
 [ui]
-hologram_ambient_interval_sec = 9.0
+hologram_ambient_interval_sec = 5.0
 body_masked_scan = true
 show_hud = true
 

@@ -250,9 +250,6 @@
             track.attach(audioEl);
           }
         });
-        lkRoom.on(LivekitClient.RoomEvent.DataReceived, (_payload, _p, _k, topic) => {
-          if (!topic || topic === "antitype.events") triggerScan();
-        });
         lkRoom.on(LivekitClient.RoomEvent.Disconnected, () => {
           room = null;
           callBtn.textContent = "Call Clone";

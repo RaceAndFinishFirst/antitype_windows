@@ -105,13 +105,28 @@
       overflow: hidden;
       text-overflow: ellipsis;
     }
+    #unmuteBtn {
+      display: none;
+      position: absolute;
+      right: 14px;
+      bottom: 14px;
+      z-index: 12;
+      padding: 8px 14px;
+      border-radius: 999px;
+      border: 1px solid rgba(110, 235, 255, 0.45);
+      background: rgba(6, 12, 22, 0.78);
+      color: #9bf3ff;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+    }
   </style>
 </head>
 <body>
   <div id="stage">
-    <video id="avatar" autoplay playsinline muted></video>
-    <audio id="avatarAudio" autoplay></audio>
+    <video id="avatar" autoplay playsinline></video>
     <canvas id="holo"></canvas>
+    <button id="unmuteBtn" type="button">Click to Unmute</button>
 
     <div id="hud">
       <div class="hud-top">
@@ -129,7 +144,7 @@
   <script type="module">
     const stageEl = document.getElementById("stage");
     const videoEl = document.getElementById("avatar");
-    const audioEl = document.getElementById("avatarAudio");
+    const unmuteBtn = document.getElementById("unmuteBtn");
     const canvas = document.getElementById("holo");
     const hudEl = document.getElementById("hud");
     const hudStatus = document.getElementById("hudStatus");
@@ -416,7 +431,7 @@
     // --- Sweep & Layout ---
     let sweepStartMs = -1;
     const SWEEP_DUR_MS = 900;
-    let ambientIntervalMs = 5000;
+    let ambientIntervalMs = 9000;
     let lastAmbientMs = performance.now();
 
     function triggerScan() {
@@ -467,6 +482,14 @@
           }
         }
 
+        // Between sweeps, clear transparent so native hardware-synced <video> shows with 0 ms extra lag
+        if (intensity <= 0.001) {
+          gl.clearColor(0, 0, 0, 0);
+          gl.clear(gl.COLOR_BUFFER_BIT);
+          requestAnimationFrame(renderLoop);
+          return;
+        }
+
         const hasVideo = videoEl.readyState >= 2 && videoEl.videoWidth > 0;
         if (hasVideo) {
           gl.activeTexture(gl.TEXTURE0);
@@ -511,22 +534,42 @@
         const resp = await fetch("/api/token?role=stage");
         const cfg = await resp.json();
         if (cfg.ui) {
-          ambientIntervalMs = (cfg.ui.hologram_ambient_interval_sec || 5.0) * 1000;
+          ambientIntervalMs = (cfg.ui.hologram_ambient_interval_sec || 9.0) * 1000;
           bodyMaskEnabled = cfg.ui.body_masked_scan !== false;
           hudEl.style.display = cfg.ui.show_hud === false ? "none" : "flex";
         }
         initSegmenter();
 
+        // Single combined MediaStream on <video> keeps WebRTC RTCP audio+video lip-sync tightly locked
+        const avStream = new MediaStream();
+        videoEl.srcObject = avStream;
+
+        async function playSynced() {
+          try {
+            videoEl.muted = false;
+            await videoEl.play();
+            unmuteBtn.style.display = "none";
+          } catch (_) {
+            videoEl.muted = true;
+            await videoEl.play().catch(() => {});
+            unmuteBtn.style.display = "block";
+          }
+        }
+        unmuteBtn.onclick = () => playSynced();
+
         const room = new LivekitClient.Room({ adaptiveStream: false, dynacast: false });
 
         room.on(LivekitClient.RoomEvent.TrackSubscribed, (track) => {
           if (track.kind === LivekitClient.Track.Kind.Video) {
-            track.attach(videoEl);
-            videoEl.play().catch(() => {});
+            avStream.getVideoTracks().forEach((t) => avStream.removeTrack(t));
+            avStream.addTrack(track.mediaStreamTrack);
+            playSynced();
             hudStatus.textContent = "MISSION: ACTIVE";
             triggerScan();
           } else if (track.kind === LivekitClient.Track.Kind.Audio) {
-            track.attach(audioEl);
+            avStream.getAudioTracks().forEach((t) => avStream.removeTrack(t));
+            avStream.addTrack(track.mediaStreamTrack);
+            playSynced();
           }
         });
 

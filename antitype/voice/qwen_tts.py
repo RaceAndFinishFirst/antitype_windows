@@ -227,12 +227,22 @@ class _QwenChunkedStream(tts.ChunkedStream):
 
     async def _run(self, output_emitter: tts.AudioEmitter) -> None:
         request_id = uuid.uuid4().hex[:12]
-        output_emitter.initialize(
-            request_id=request_id,
-            sample_rate=self._engine.sample_rate,
-            num_channels=self._engine.num_channels,
-            mime_type="audio/pcm",
-        )
+        # Buffer >= 520 ms (24 kHz mono PCM16 = 24960 bytes) before initializing AudioEmitter
+        # so Anam's 480 ms prefill buffer fills in one burst with zero initial lip-sync skew.
+        prefill_target_bytes = int(self._engine.sample_rate * 2 * 0.52)
+        prefill = bytearray()
+        initialized = False
+
+        def _ensure_initialized() -> None:
+            nonlocal initialized
+            if not initialized:
+                output_emitter.initialize(
+                    request_id=request_id,
+                    sample_rate=self._engine.sample_rate,
+                    num_channels=self._engine.num_channels,
+                    mime_type="audio/pcm",
+                )
+                initialized = True
 
         loop = asyncio.get_running_loop()
         queue: asyncio.Queue[bytes | BaseException | None] = asyncio.Queue()
@@ -260,7 +270,20 @@ class _QwenChunkedStream(tts.ChunkedStream):
                     break
                 if isinstance(item, BaseException):
                     raise item
-                output_emitter.push(item)
+                if not initialized:
+                    prefill.extend(item)
+                    if len(prefill) >= prefill_target_bytes:
+                        _ensure_initialized()
+                        output_emitter.push(bytes(prefill))
+                        prefill.clear()
+                else:
+                    output_emitter.push(item)
+
+            if not initialized:
+                _ensure_initialized()
+                if prefill:
+                    output_emitter.push(bytes(prefill))
+                    prefill.clear()
             output_emitter.flush()
         except asyncio.CancelledError:
             cancel_event.set()

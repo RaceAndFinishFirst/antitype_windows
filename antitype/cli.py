@@ -303,6 +303,26 @@ async def _spawn_entrypoint(ctx) -> None:
 
         await bus.emit("spawn", {"mission": mission})
 
+        # Wait until Anam's video track is published + 1.0s settle so /stage renders
+        # the avatar visibly BEFORE the first spoken word plays.
+        deadline = asyncio.get_running_loop().time() + 6.0
+        while asyncio.get_running_loop().time() < deadline:
+            anam_p = next(
+                (
+                    p
+                    for p in ctx.room.remote_participants.values()
+                    if p.identity == "anam-avatar-agent"
+                ),
+                None,
+            )
+            if anam_p is not None and any(
+                getattr(pub, "kind", None) == 1 or str(getattr(pub, "kind", "")).endswith("VIDEO")
+                for pub in anam_p.track_publications.values()
+            ):
+                break
+            await asyncio.sleep(0.1)
+        await asyncio.sleep(1.0)
+
         # Finish the intro cleanly before keyboard noise starts
         greeting = os.environ.get(
             "ANTITYPE_GREETING",

@@ -166,12 +166,18 @@ async def _spawn_entrypoint(ctx) -> None:
     room_name = getattr(getattr(ctx, "room", None), "name", "unknown")
     with _ACTIVE_ROOM_LOCK:
         if _ACTIVE_ROOM is not None:
-            logger.warning(
-                "Skipping duplicate room %r — active session already running in %r "
-                "(Anam free tier allows 1 concurrent session; close other Console / /stage tabs).",
-                room_name,
-                _ACTIVE_ROOM,
-            )
+            if _ACTIVE_ROOM == room_name:
+                logger.debug(
+                    "Session already active in room %r; ignoring extra dispatch.",
+                    room_name,
+                )
+            else:
+                logger.warning(
+                    "Skipping duplicate room %r — active session already running in %r "
+                    "(Anam free tier allows 1 concurrent session; close other Console / /stage tabs).",
+                    room_name,
+                    _ACTIVE_ROOM,
+                )
             return
         _ACTIVE_ROOM = room_name
 
@@ -325,6 +331,13 @@ async def _spawn_entrypoint(ctx) -> None:
                 await session.aclose()
             except Exception:
                 logger.debug("session.aclose() skipped", exc_info=True)
+        try:
+            from livekit import api as lk_api
+
+            async with lk_api.LiveKitAPI() as lk:
+                await lk.room.delete_room(lk_api.DeleteRoomRequest(room=room_name))
+        except Exception:
+            logger.debug("delete_room cleanup skipped", exc_info=True)
         killswitch.stop()
         with _ACTIVE_ROOM_LOCK:
             if _ACTIVE_ROOM == room_name:

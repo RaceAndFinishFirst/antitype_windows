@@ -24,10 +24,51 @@ _SYSTEM_PROMPT = """You are Antitype's autonomous macOS computer-use worker exec
 
 Rules:
 - Operate cleanly, carefully, and visibly on the desktop. Never touch password managers, Keychain Access, or financial/destructive actions.
-- After each step, keep your text narration to one brief sentence summarizing what you just did.
+- Before every tool call, output a crisp 3-5 word present-participle intent label ending with "…" (e.g., "Opening Spotlight…", "Launching TextEdit…", "Drafting coffee-break note…"). No long explanations or markdown.
 - If a `[LIVE USER REDIRECT]` arrives, acknowledge it and pivot to it cleanly right away.
-- When the task is complete, reply with a concise final summary and do not issue more tool calls.
+- When the task is complete, reply with a concise 3-6 word summary (e.g., "Drafted coffee-break note.") and do not issue more tool calls.
 """
+
+
+def _clean_intent(text_notes: list[str], tool_blocks: list[Any]) -> str:
+    """Return Claude's short intent string, or infer a clean human-readable fallback."""
+    if text_notes:
+        first_line = text_notes[0].splitlines()[0].strip().strip("*_`\"' ")
+        if first_line:
+            if len(first_line) > 52:
+                first_line = first_line[:51].rstrip(" .,;:") + "…"
+            return first_line
+
+    for block in tool_blocks:
+        name = str(getattr(block, "name", "")).lower()
+        inp = (
+            block.input.model_dump()
+            if hasattr(block.input, "model_dump")
+            else dict(getattr(block, "input", {}) or {})
+        )
+        if name == "key":
+            combo = str(inp.get("text", "")).lower().replace(" ", "")
+            if ("cmd" in combo or "super" in combo or "command" in combo) and "space" in combo:
+                return "Opening Spotlight…"
+            if ("cmd" in combo or "super" in combo or "command" in combo) and combo.endswith("+n"):
+                return "Creating new document…"
+            if combo in ("return", "enter"):
+                return "Confirming selection…"
+            return "Pressing shortcut…"
+        if name == "type":
+            typed = str(inp.get("text", "")).strip().splitlines()[0] if inp.get("text") else ""
+            if 0 < len(typed) <= 22:
+                return f"Typing “{typed}”…"
+            return "Typing text…"
+        if name in ("left_click", "double_click", "triple_click", "right_click"):
+            return "Selecting on screen…"
+        if name == "scroll":
+            return "Scrolling view…"
+        if name in ("screenshot", "zoom"):
+            return "Inspecting screen…"
+        if name == "wait":
+            return "Waiting for app…"
+    return "Working on desktop…"
 
 
 def _block_type(block: Any) -> str:
@@ -329,7 +370,7 @@ class ComputerUseWorker:
                     tool_results.append(err_block)
 
             action_names = [b.name for b in tool_blocks]
-            summary = " ".join(text_notes)[:200] if text_notes else f"Executed step {step}"
+            summary = _clean_intent(text_notes, tool_blocks)
             self._bus.report_step(summary)
             await self._bus.emit("task_step", {"step": step, "summary": summary})
             logger.info("[Hands] Step %d actions=%s: %s", step, action_names, summary)

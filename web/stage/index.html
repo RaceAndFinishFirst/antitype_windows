@@ -53,71 +53,67 @@
     }
     #hud {
       position: absolute;
-      top: 14px;
-      left: 14px;
+      top: 16px;
+      left: 16px;
       display: flex;
       flex-direction: column;
-      gap: 4px;
-      padding: 9px 13px;
-      border-radius: 10px;
-      background: rgba(6, 12, 22, 0.56);
-      border: 1px solid rgba(110, 235, 255, 0.26);
-      backdrop-filter: blur(10px);
-      -webkit-backdrop-filter: blur(10px);
-      max-width: 380px;
+      gap: 3px;
+      padding: 9px 14px;
+      border-radius: 12px;
+      background: rgba(12, 13, 16, 0.56);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      backdrop-filter: blur(14px) saturate(140%);
+      -webkit-backdrop-filter: blur(14px) saturate(140%);
+      max-width: 340px;
       z-index: 10;
     }
     .hud-top {
       display: flex;
       align-items: center;
-      gap: 8px;
+      gap: 6px;
       font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.13em;
-      text-transform: uppercase;
-      color: #9bf3ff;
+      font-weight: 500;
+      letter-spacing: 0.01em;
+      color: rgba(255, 255, 255, 0.62);
+    }
+    .hud-label {
+      color: rgba(255, 255, 255, 0.9);
+      font-weight: 600;
     }
     .dot {
-      width: 7px;
-      height: 7px;
+      width: 6px;
+      height: 6px;
       border-radius: 50%;
-      background: #4ef2ff;
-      box-shadow: 0 0 8px #4ef2ff;
-      animation: pulse 1.8s ease-in-out infinite;
+      background: #fbbf24;
+      flex-shrink: 0;
     }
-    #maskPill {
-      margin-left: auto;
-      padding: 2px 6px;
-      border-radius: 999px;
-      font-size: 9px;
-      background: rgba(78, 242, 255, 0.14);
-      border: 1px solid rgba(78, 242, 255, 0.35);
-      color: #9bf3ff;
-    }
-    @keyframes pulse {
-      0%, 100% { opacity: 0.45; transform: scale(0.92); }
-      50% { opacity: 1.0; transform: scale(1.12); }
+    .dot.active {
+      background: #34d399;
     }
     #hudStep {
-      font-size: 12px;
-      color: rgba(230, 247, 255, 0.8);
+      font-size: 13px;
+      font-weight: 500;
+      color: rgba(255, 255, 255, 0.94);
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
+      transition: opacity 180ms ease;
     }
     #unmuteBtn {
       display: none;
       position: absolute;
-      right: 14px;
-      bottom: 14px;
+      right: 16px;
+      bottom: 16px;
       z-index: 12;
-      padding: 8px 14px;
+      padding: 7px 13px;
       border-radius: 999px;
-      border: 1px solid rgba(110, 235, 255, 0.45);
-      background: rgba(6, 12, 22, 0.78);
-      color: #9bf3ff;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(12, 13, 16, 0.72);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      color: rgba(255, 255, 255, 0.92);
       font-size: 12px;
-      font-weight: 600;
+      font-weight: 500;
       cursor: pointer;
     }
   </style>
@@ -126,17 +122,16 @@
   <div id="stage">
     <video id="avatar" autoplay playsinline></video>
     <canvas id="holo"></canvas>
-    <button id="unmuteBtn" type="button">Click to Unmute</button>
+    <button id="unmuteBtn" type="button">Unmute</button>
 
     <div id="hud">
       <div class="hud-top">
-        <span class="dot"></span>
-        <span>AI CLONE</span>
+        <span id="hudDot" class="dot"></span>
+        <span class="hud-label">Clone</span>
         <span>·</span>
-        <span id="hudStatus">CONNECTING</span>
-        <span id="maskPill">MASK: INIT</span>
+        <span id="hudStatus">Connecting</span>
       </div>
-      <div id="hudStep">Waiting for Antitype avatar stream…</div>
+      <div id="hudStep">Starting session…</div>
     </div>
   </div>
 
@@ -147,9 +142,21 @@
     const unmuteBtn = document.getElementById("unmuteBtn");
     const canvas = document.getElementById("holo");
     const hudEl = document.getElementById("hud");
+    const hudDot = document.getElementById("hudDot");
     const hudStatus = document.getElementById("hudStatus");
     const hudStep = document.getElementById("hudStep");
-    const maskPill = document.getElementById("maskPill");
+
+    function setHud(status, stepText, isActive = true) {
+      if (status) hudStatus.textContent = status;
+      hudDot.classList.toggle("active", isActive);
+      if (stepText && hudStep.textContent !== stepText) {
+        hudStep.style.opacity = "0.4";
+        requestAnimationFrame(() => {
+          hudStep.textContent = stepText;
+          hudStep.style.opacity = "1";
+        });
+      }
+    }
 
     const params = new URLSearchParams(location.search);
     const webcamPreview = params.get("webcam") === "1";
@@ -332,21 +339,8 @@
     let lastSegMs = 0;
     const SEG_INTERVAL_MS = 65; // ~15 Hz ONLY during active 0.9s sweeps (0% CPU when idle)
 
-    function updateMaskPill() {
-      if (!bodyMaskEnabled) {
-        maskPill.textContent = "MASK: FULL";
-      } else if (maskReady) {
-        maskPill.textContent = "MASK: BODY";
-      } else {
-        maskPill.textContent = "MASK: LOADING";
-      }
-    }
-
     async function initSegmenter() {
-      if (!bodyMaskEnabled) {
-        updateMaskPill();
-        return;
-      }
+      if (!bodyMaskEnabled) return;
       try {
         const visionMod = await import(
           "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/vision_bundle.mjs"
@@ -367,11 +361,9 @@
           invertMask = true;
         }
         console.info("[Antitype] MediaPipe Selfie Segmenter ready (CPU WASM), labels:", labels);
-        updateMaskPill();
       } catch (err) {
         console.warn("[Antitype] MediaPipe unavailable; using full-frame scan:", err);
         bodyMaskEnabled = false;
-        updateMaskPill();
       }
     }
 
@@ -417,10 +409,7 @@
         gl.bindTexture(gl.TEXTURE_2D, maskTex);
         gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
         gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, w, h, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, uploadBytes);
-        if (!maskReady) {
-          maskReady = true;
-          updateMaskPill();
-        }
+        maskReady = true;
       } catch (err) {
         console.warn("[Antitype] Segmentation frame error:", err);
       } finally {
@@ -520,8 +509,7 @@
 
     // --- Optional Local Webcam Preview (?webcam=1) or LiveKit Stage Connection ---
     async function startWebcamPreview() {
-      hudStatus.textContent = "PREVIEW: WEBCAM";
-      hudStep.textContent = "F = fullscreen";
+      setHud("Preview", "Local camera preview", true);
       const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
       videoEl.srcObject = stream;
       await videoEl.play();
@@ -564,7 +552,7 @@
             avStream.getVideoTracks().forEach((t) => avStream.removeTrack(t));
             avStream.addTrack(track.mediaStreamTrack);
             playSynced();
-            hudStatus.textContent = "TASK: ACTIVE";
+            setHud("Active", null, true);
             triggerScan();
           } else if (track.kind === LivekitClient.Track.Kind.Audio) {
             avStream.getAudioTracks().forEach((t) => avStream.removeTrack(t));
@@ -578,30 +566,26 @@
           try {
             const ev = JSON.parse(new TextDecoder().decode(payload));
             if (ev.kind === "task_redirect" && ev.payload?.instruction) {
-              hudStatus.textContent = "TASK: REDIRECT";
-              hudStep.textContent = ev.payload.instruction;
+              setHud("Redirecting", ev.payload.instruction, false);
             } else if (ev.kind === "task_step" && ev.payload?.summary) {
-              hudStatus.textContent = "TASK: ACTIVE";
-              hudStep.textContent = ev.payload.summary;
+              setHud("Active", ev.payload.summary, true);
             } else if (ev.kind === "call_connected") {
-              hudStatus.textContent = "CALL: LIVE";
+              setHud("Live call", null, true);
             } else if (ev.kind === "spawn" && ev.payload?.task) {
-              hudStatus.textContent = "TASK: ACTIVE";
-              hudStep.textContent = ev.payload.task;
+              setHud("Active", ev.payload.task, true);
             }
           } catch (_) {}
         });
 
         room.on(LivekitClient.RoomEvent.Disconnected, () => {
-          hudStatus.textContent = "RECONNECTING";
+          setHud("Reconnecting", "Reconnecting to session…", false);
           setTimeout(connectStage, 3000);
         });
 
         await room.connect(cfg.url, cfg.token);
-        hudStatus.textContent = "READY";
+        setHud("Ready", "Waiting for avatar…", false);
       } catch (err) {
-        hudStatus.textContent = "RETRYING";
-        hudStep.textContent = String(err);
+        setHud("Retrying", String(err), false);
         setTimeout(connectStage, 3000);
       }
     }

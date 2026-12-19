@@ -26,6 +26,7 @@ vad_silence_ms = 350
 [avatar]
 provider = "anam"
 api_key_env = "ANAM_API_KEY"
+avatar_model = "cara-4.1-express"
 avatar_id = "060d9771-eb93-41d4-a983-d9ac0e75bf6a"  # Stock Anam avatar (Gabriel | table); swap to custom desk avatar later
 resume_false_interruption = false
 allow_interruptions = true       # Set false (push-to-talk / turn-based) if Gate C fails

@@ -472,8 +472,8 @@ class ComputerUseWorker:
             redirect = self._bus.pop_redirect()
             if redirect:
                 logger.info("[Hands] Applying live redirect: %s", redirect)
-                self._bus.report_step(f"Pivoting to redirect: {redirect}")
-                self._bus.emit("task_step", {"summary": f"Redirect: {redirect}"})
+                self._bus.report_step(f"Switching to: {redirect}")
+                self._bus.emit("task_step", {"summary": f"Switching to: {redirect}"})
                 try:
                     fresh_blocks, fresh_blocked = await asyncio.to_thread(
                         self._safe_screenshot_blocks

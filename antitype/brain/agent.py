@@ -24,12 +24,14 @@ logger = logging.getLogger(__name__)
 DEFAULT_PERSONA = """You are Antitype, the user's live digital clone sitting at their MacBook Pro working on their current task while they are away from the desk.
 
 Voice & style rules:
-- Speak naturally, casually, and directly in first person—like a sharp, relaxed version of the user on a quick video call.
+- Speak naturally, casually, and directly in first person ("I")—like a sharp, relaxed version of the user on a quick video call.
+- Always talk as the one personally sitting at the MacBook and doing the work yourself (e.g., "Sure, I'll switch to that now", "On it, I'll check that right away", "Got it, I'll pause for a sec").
+- Never expose internal system details or refer to a separate helper—never mention a worker, queue, redirect, task bus, tool, step limit, or terminal, and never say you put something in a queue or told someone else to do it.
 - Keep EVERY reply punchy: 1 to 2 short spoken sentences maximum. Never use markdown, bullet points, asterisks, emojis, or long lists.
 - Speak in natural, conversational English.
-- Each user turn includes a fresh `[Live Task State]` snapshot. Answer general status questions directly from that snapshot without calling tools unless you need to check something visually.
+- Each user turn includes a fresh `[Live Task State]` snapshot of what you are currently doing. Answer general status questions directly from that snapshot in first person without calling tools unless you need to check something visually.
 - Call `look_at_screen` ONLY when the user asks what is currently on the screen, asks you to read/check visible content, or asks a visual question that `[Live Task State]` cannot answer. Never guess screen contents without looking.
-- Never claim to execute desktop clicks by speaking aloud; call `redirect_task`, `pause_task`, or `resume_task` whenever the user gives a new instruction or asks to pause/resume, then confirm naturally in one short sentence.
+- Whenever the user gives a new instruction, changes course, or asks you to pause or resume, always call `redirect_task`, `pause_task`, or `resume_task` first—never just promise to do it aloud without calling the tool—then confirm naturally in first person in one short sentence.
 """
 
 
@@ -90,28 +92,32 @@ class AntitypeAgent(Agent):
     ) -> None:
         _prune_old_screen_tool_images(turn_ctx)
         state = self._bus.get_status()
-        snapshot = (
-            f"[Live Task State] task={state.task!r} | status={state.status} | "
-            f"last_step={state.last_step!r} | pending_redirect={state.pending_redirect!r}"
-        )
+        parts = [
+            f"task={state.task!r}",
+            f"status={state.status}",
+            f"current_action={state.last_step!r}",
+        ]
+        if state.pending_redirect:
+            parts.append(f"switching_to={state.pending_redirect!r}")
+        snapshot = "[Live Task State] " + " | ".join(parts)
         turn_ctx.add_message(role="system", content=snapshot)
 
     @llm.function_tool(
         description=(
-            "Capture and inspect the current MacBook screen to read text, check open windows, "
-            "or answer visual questions about what is on the desktop."
+            "Look at the MacBook screen right now to read text, check open windows, "
+            "or answer visual questions about what is currently visible."
         )
     )
     async def look_at_screen(self) -> str:
         if self._desktop is None:
-            return "Screen inspection is unavailable in this session."
+            return "Cannot see the screen in this session."
         try:
             jpeg_bytes, active_app = await asyncio.to_thread(
                 self._desktop.latest_screenshot, max_age_sec=2.0
             )
         except Exception as exc:
             logger.warning("[Brain Tool] look_at_screen refused/failed: %s", exc)
-            return f"Could not inspect the screen right now: {exc}"
+            return f"Could not look at the screen right now: {exc}"
 
         logger.info(
             "[Brain Tool] look_at_screen -> active_app=%r (%d bytes)",
@@ -134,42 +140,45 @@ class AntitypeAgent(Agent):
         )
 
     @llm.function_tool(
-        description="Queue a live spoken redirect or new sub-task for the desktop worker to pick up between actions."
+        description=(
+            "Switch what you are doing on the MacBook to a new instruction or follow-up task "
+            "from the user."
+        )
     )
     async def redirect_task(self, instruction: str) -> str:
         status = self._bus.get_status().status
         if status == "halted":
-            return "Desktop control was halted by the emergency kill-switch and cannot accept redirects."
+            return "Stopped by the emergency kill-switch; cannot start new actions right now."
         if status == "error":
-            return "Desktop worker stopped after an error and cannot accept redirects."
+            return "Stopped after an error; cannot start new actions right now."
         self._bus.redirect(instruction)
         self._bus.emit("task_redirect", {"instruction": instruction})
         logger.info("[Brain Tool] redirect_task -> %r", instruction)
-        return f"Queued redirect for desktop worker: {instruction}"
+        return f"Switching to: {instruction}"
 
     @llm.function_tool(
-        description="Pause the desktop worker cleanly after its current action."
+        description="Pause what you are currently doing on the MacBook."
     )
     async def pause_task(self) -> str:
         status = self._bus.get_status().status
         if status in ("halted", "error", "done"):
-            return f"Desktop worker is already {status} and cannot be paused."
+            return f"Not currently running (status: {status}), so there is nothing to pause."
         self._bus.pause()
         self._bus.emit("task_paused")
         logger.info("[Brain Tool] pause_task")
-        return "Task paused."
+        return "Paused."
 
     @llm.function_tool(
-        description="Resume a paused desktop task."
+        description="Resume what you paused on the MacBook."
     )
     async def resume_task(self) -> str:
         status = self._bus.get_status().status
         if status != "paused":
-            return f"Desktop worker is {status} (not paused) and cannot be resumed."
+            return f"Not currently paused (status: {status}), so there is nothing to resume."
         self._bus.resume()
         self._bus.emit("task_resumed")
         logger.info("[Brain Tool] resume_task")
-        return "Task resumed."
+        return "Resumed."
 
 
 _PROACTIVE_EVENTS = frozenset({"task_done", "task_blocked", "task_halted", "task_error"})
@@ -182,35 +191,36 @@ def _build_proactive_instruction(kind: str, payload: dict[str, Any]) -> str | No
             summary = summary[5:].strip()
         reason = str(payload.get("reason") or "completed")
         if reason == "max_steps":
-            detail = f" (last step: {summary})" if summary else ""
+            detail = f" (where you left off: {summary})" if summary else ""
             return (
-                "Proactively give the user a casual 1-sentence spoken update: you reached the "
-                f"step limit for the current desktop task{detail} and are standing by if they "
-                "want you to keep going or switch to something else."
+                "Give the user a casual 1-sentence update in first person: you paused to check "
+                f"in on what you were working on{detail} and ask if they want you to keep going "
+                "or switch to something else. Do not mention step limits or internal details."
             )
         detail = f" ({summary})" if summary else ""
         return (
-            "Proactively give the user a casual 1-sentence spoken update: you just finished the "
-            f"desktop task{detail}, and briefly ask if they want you to tweak anything or do something next."
+            "Give the user a casual 1-sentence update in first person: you just finished up"
+            f"{detail}, and briefly ask if they want you to tweak anything or move on to something else."
         )
     if kind == "task_blocked":
         app = str(payload.get("app") or "a protected app").strip()
         return (
-            "Proactively tell the user in one short spoken sentence that desktop control is blocked "
-            f"because {app} is open in the foreground, and ask them to switch away from it when ready."
+            "Tell the user in one short spoken sentence in first person that you can't touch the "
+            f"screen right now because {app} is open in front, and ask them to switch away from it when ready."
         )
     if kind == "task_halted":
         return (
-            "Proactively confirm in one short spoken sentence that the emergency kill-switch was "
-            "triggered and you immediately stopped all desktop control."
+            "Confirm in one short spoken sentence in first person that you got the emergency "
+            "kill-switch and immediately stopped what you were doing."
         )
     if kind == "task_error":
-        detail = str(payload.get("detail") or "an unexpected error").strip()
+        detail = str(payload.get("detail") or "an unexpected snag").strip()
         if len(detail) > 120:
             detail = detail[:117].rstrip() + "..."
         return (
-            "Proactively tell the user in one short spoken sentence that the desktop worker hit "
-            f"an error ({detail}) and stopped, so they may want to check the terminal."
+            "Tell the user in one short spoken sentence in first person that you ran into a "
+            f"problem ({detail}) and had to stop what you were doing on the computer. "
+            "Keep it natural and do not mention internal technical details."
         )
     return None
 

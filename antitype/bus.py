@@ -104,7 +104,7 @@ class InMemoryTaskBus:
 
     def mark_failed(self, detail: str) -> None:
         emit_payload: dict[str, Any] | None = None
-        clean = detail.strip() or "Desktop worker encountered an error."
+        clean = detail.strip() or "Encountered an unexpected error."
         with self._lock:
             if self._state.status not in ("halted", "error"):
                 self._state.last_step = f"Error: {clean}"

@@ -17,6 +17,8 @@ from livekit.agents import llm
 
 from antitype.brain.agent import (
     AntitypeAgent,
+    DEFAULT_PERSONA,
+    _build_proactive_instruction,
     _prune_old_screen_tool_images,
     run_proactive_updates,
 )
@@ -294,6 +296,63 @@ class BrainAndWorkerTests(unittest.TestCase):
     def test_brain_agent_omits_redundant_get_task_status_tool(self) -> None:
         agent = AntitypeAgent(bus=InMemoryTaskBus(task="t"))
         self.assertFalse(hasattr(agent, "get_task_status"))
+
+    def test_brain_prompts_and_tools_avoid_internal_worker_or_queue_jargon(self) -> None:
+        bus = InMemoryTaskBus(task="Draft note", status="running", last_step="Typing note")
+        agent = AntitypeAgent(bus=bus)
+
+        # Tool descriptions and return values should never expose worker/queue/redirect jargon
+        forbidden = ("worker", "queue", "queued", "redirect")
+        for tool in agent.tools:
+            info = getattr(tool, "info", None)
+            desc = (getattr(info, "description", "") or "").lower()
+            for word in forbidden:
+                self.assertNotIn(word, desc, f"Tool description leaked {word!r}: {desc}")
+
+        outputs = asyncio.run(self._collect_brain_tool_outputs(agent, bus))
+        for out in outputs:
+            low = out.lower()
+            for word in forbidden:
+                self.assertNotIn(word, low, f"Tool/snapshot output leaked {word!r}: {out}")
+
+        # Proactive instructions should use first-person framing and avoid worker/queue/terminal jargon
+        proactive_cases = [
+            _build_proactive_instruction("task_done", {"summary": "Done: Drafted note."}),
+            _build_proactive_instruction("task_done", {"summary": "Typing note", "reason": "max_steps"}),
+            _build_proactive_instruction("task_blocked", {"app": "1Password"}),
+            _build_proactive_instruction("task_halted", {}),
+            _build_proactive_instruction("task_error", {"detail": "API timeout"}),
+        ]
+        for instr in proactive_cases:
+            self.assertIsNotNone(instr)
+            low = instr.lower()  # type: ignore[union-attr]
+            self.assertIn("first person", low)
+            for word in ("worker", "queue", "terminal"):
+                self.assertNotIn(word, low, f"Proactive instruction leaked {word!r}: {instr}")
+
+        # Keep data/persona.md in sync with DEFAULT_PERSONA
+        persona_file = Path("data/persona.md")
+        self.assertEqual(persona_file.read_text(encoding="utf-8").strip(), DEFAULT_PERSONA.strip())
+
+    async def _collect_brain_tool_outputs(
+        self, agent: AntitypeAgent, bus: InMemoryTaskBus
+    ) -> list[str]:
+        results = [
+            await agent.look_at_screen(),
+            await agent.redirect_task("Open Safari"),
+            await agent.pause_task(),
+            await agent.resume_task(),
+            await agent.resume_task(),
+        ]
+        ctx = llm.ChatContext()
+        await agent.on_user_turn_completed(ctx, llm.ChatMessage(role="user", content=["status?"]))
+        for item in ctx.items:
+            if isinstance(item, llm.ChatMessage):
+                results.append(item.text_content or "")
+        bus.halt()
+        results.append(await agent.redirect_task("Ignored"))
+        results.append(await agent.pause_task())
+        return results
 
     def test_worker_batched_screenshot_pruning_and_cache_breakpoint(self) -> None:
         msgs: list[dict] = [{"role": "user", "content": [{"type": "text", "text": "Task"}]}]

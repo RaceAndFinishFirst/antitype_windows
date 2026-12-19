@@ -416,7 +416,7 @@
     // --- Sweep & Layout ---
     let sweepStartMs = -1;
     const SWEEP_DUR_MS = 900;
-    let ambientIntervalMs = 9000;
+    let ambientIntervalMs = 5000;
     let lastAmbientMs = performance.now();
 
     function triggerScan() {
@@ -434,14 +434,7 @@
     }
     window.addEventListener("resize", resize);
     window.addEventListener("keydown", (e) => {
-      if (e.code === "Space") {
-        e.preventDefault();
-        triggerScan();
-      } else if (e.code === "KeyM") {
-        bodyMaskEnabled = !bodyMaskEnabled;
-        updateMaskPill();
-        triggerScan();
-      } else if (e.code === "KeyF") {
+      if (e.code === "KeyF") {
         document.body.classList.toggle("fullscreen");
         resize();
       }
@@ -502,7 +495,7 @@
     // --- Optional Local Webcam Preview (?webcam=1) or LiveKit Stage Connection ---
     async function startWebcamPreview() {
       hudStatus.textContent = "PREVIEW: WEBCAM";
-      hudStep.textContent = "Space = scan · M = mask · F = fullscreen";
+      hudStep.textContent = "F = fullscreen";
       const stream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
       videoEl.srcObject = stream;
       await videoEl.play();
@@ -515,7 +508,7 @@
         const resp = await fetch("/api/token?role=stage");
         const cfg = await resp.json();
         if (cfg.ui) {
-          ambientIntervalMs = (cfg.ui.hologram_ambient_interval_sec || 9.0) * 1000;
+          ambientIntervalMs = (cfg.ui.hologram_ambient_interval_sec || 5.0) * 1000;
           bodyMaskEnabled = cfg.ui.body_masked_scan !== false;
           hudEl.style.display = cfg.ui.show_hud === false ? "none" : "flex";
         }

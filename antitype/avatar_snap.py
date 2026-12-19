@@ -283,7 +283,7 @@ def snap_and_register_avatar(
         else ""
     )
     if not keep_previous and prev_id and prev_id != new_id:
-        delete_anam_avatar(prev_id, api_key=api_key)
+        delete_anam_avatar(prev_id, api_key=api_key, hard=True)
 
     LAST_SNAP_ID_PATH.parent.mkdir(parents=True, exist_ok=True)
     LAST_SNAP_ID_PATH.write_text(new_id + "\n", encoding="utf-8")

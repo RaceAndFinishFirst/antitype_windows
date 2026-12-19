@@ -362,6 +362,17 @@ async def _spawn_entrypoint(ctx) -> None:
                 await lk.room.delete_room(lk_api.DeleteRoomRequest(room=room_name))
         except Exception:
             logger.debug("delete_room cleanup skipped", exc_info=True)
+        ephemeral_id = os.environ.get("ANTITYPE_EPHEMERAL_AVATAR_ID", "").strip()
+        if ephemeral_id:
+            try:
+                from antitype.avatar_snap import delete_anam_avatar
+
+                await asyncio.sleep(1.0)
+                await asyncio.to_thread(
+                    delete_anam_avatar, ephemeral_id, api_key=anam_api_key, hard=True
+                )
+            except Exception:
+                logger.debug("ephemeral avatar hard-delete skipped", exc_info=True)
         killswitch.stop()
         with _ACTIVE_ROOM_LOCK:
             if _ACTIVE_ROOM == room_name:
@@ -428,6 +439,7 @@ def _cmd_spawn(
     port: int,
     no_web: bool,
     snap_avatar: bool = False,
+    cleanup_avatar: bool = False,
     camera: str = "0",
     countdown: int = 3,
     greeting: str = "I'm the clone. And I'll start with my task on this computer now.",
@@ -435,6 +447,7 @@ def _cmd_spawn(
     load_dotenv_file()
     cfg = load_config()
 
+    os.environ.pop("ANTITYPE_EPHEMERAL_AVATAR_ID", None)
     if snap_avatar:
         from antitype.avatar_snap import snap_and_register_avatar
 
@@ -443,9 +456,11 @@ def _cmd_spawn(
             api_key=api_key,
             camera=camera,
             countdown=countdown,
-            save_to_config=True,
+            save_to_config=not cleanup_avatar,
         )
         os.environ["ANAM_AVATAR_ID"] = new_avatar_id
+        if cleanup_avatar:
+            os.environ["ANTITYPE_EPHEMERAL_AVATAR_ID"] = new_avatar_id
 
     active_room = f"{cfg.livekit.room_name}-{uuid.uuid4().hex[:6]}"
 
@@ -509,6 +524,11 @@ def main() -> int:
     spawn_p.add_argument("--port", type=int, default=8787, help="Local web server port (default: 8787).")
     spawn_p.add_argument("--no-web", action="store_true", help="Do not start local /stage & /phone server.")
     spawn_p.add_argument("--snap-avatar", action="store_true", help="Snap a fresh webcam photo & create Anam avatar on the fly.")
+    spawn_p.add_argument(
+        "--cleanup-avatar",
+        action="store_true",
+        help="With --snap-avatar, hard-delete the ephemeral avatar from Anam on teardown.",
+    )
     spawn_p.add_argument("--camera", default="0", help="AVFoundation camera index for --snap-avatar (default: 0).")
     spawn_p.add_argument("--countdown", type=int, default=3, help="Countdown seconds for --snap-avatar (default: 3).")
     spawn_p.add_argument(
@@ -543,6 +563,7 @@ def main() -> int:
             port=args.port,
             no_web=args.no_web,
             snap_avatar=args.snap_avatar,
+            cleanup_avatar=args.cleanup_avatar,
             camera=args.camera,
             countdown=args.countdown,
             greeting=args.greeting,

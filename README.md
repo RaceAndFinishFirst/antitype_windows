@@ -37,7 +37,7 @@ uv run antitype snap-avatar --camera 0
 # 6. Benchmark local voice cloning (Gate A)
 uv run antitype test-voice
 
-# 7. Spawn the full clone (add --snap-avatar to snap a fresh webcam avatar right at startup)
+# 7. Spawn the full clone (add --snap-avatar [--cleanup-avatar] to snap & optionally auto-delete an ephemeral avatar)
 uv run antitype spawn --task "Open TextEdit and draft a short coffee-break summary"
 ```
 

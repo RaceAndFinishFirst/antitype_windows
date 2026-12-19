@@ -297,9 +297,13 @@ async def _spawn_entrypoint(ctx) -> None:
 
         await bus.emit("spawn", {"mission": mission})
 
-        # Finish the 1-sentence intro cleanly before keyboard noise starts
+        # Finish the intro cleanly before keyboard noise starts
+        greeting = os.environ.get(
+            "ANTITYPE_GREETING",
+            "I'm the clone. And I'll start with my task on this computer now.",
+        )
         await session.say(
-            "Hey, I'm on it at your desk. Call or interrupt me anytime if you want to redirect.",
+            greeting,
             allow_interruptions=False,
         )
 
@@ -389,6 +393,7 @@ def _cmd_spawn(
     snap_avatar: bool = False,
     camera: str = "0",
     countdown: int = 3,
+    greeting: str = "I'm the clone. And I'll start with my task on this computer now.",
 ) -> int:
     load_dotenv_file()
     cfg = load_config()
@@ -411,6 +416,7 @@ def _cmd_spawn(
     os.environ["ANTITYPE_MISSION"] = mission
     os.environ["ANTITYPE_NO_HANDS"] = "1" if no_hands else "0"
     os.environ["ANTITYPE_MAX_STEPS"] = str(max_steps)
+    os.environ["ANTITYPE_GREETING"] = greeting
 
     if not no_web:
         _start_web_background("127.0.0.1", port, default_room=active_room)
@@ -468,6 +474,11 @@ def main() -> int:
     spawn_p.add_argument("--snap-avatar", action="store_true", help="Snap a fresh webcam photo & create Anam avatar on the fly.")
     spawn_p.add_argument("--camera", default="0", help="AVFoundation camera index for --snap-avatar (default: 0).")
     spawn_p.add_argument("--countdown", type=int, default=3, help="Countdown seconds for --snap-avatar (default: 3).")
+    spawn_p.add_argument(
+        "--greeting",
+        default="I'm the clone. And I'll start with my task on this computer now.",
+        help="Opening line spoken by the clone when spawned.",
+    )
 
     args = parser.parse_args()
     if args.command == "onboard":
@@ -497,6 +508,7 @@ def main() -> int:
             snap_avatar=args.snap_avatar,
             camera=args.camera,
             countdown=args.countdown,
+            greeting=args.greeting,
         )
     return 1
 

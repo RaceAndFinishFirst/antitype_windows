@@ -65,10 +65,10 @@ def capture_webcam_photo(
         time.sleep(1.0)
     print("  Hold still — warming up camera white balance (2s)…", flush=True)
 
-    # Discard the first 60 warmup frames (~2.0s) so USB webcam auto-white-balance & exposure settle,
-    # and enforce HD BT.709 color matrix (prevents SD bt470bg green/magenta tint on 1080p feeds).
-    vf_filter = "select=eq(n\\,60),scale=in_color_matrix=bt709:out_color_matrix=bt709,format=yuvj420p"
-    color_flags = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
+    # Capture native Apple CoreVideo bgr0 (matches Photo Booth / OBS color pipeline;
+    # avoids ffmpeg's uyvy422 default which lifts blacks to washed-out purple/green).
+    # Discard the first 60 warmup frames (~2.0s) so USB webcam auto-white-balance settles.
+    vf_filter = "select=eq(n\\,60)"
     attempts = [
         [
             "ffmpeg",
@@ -79,13 +79,33 @@ def capture_webcam_photo(
             "30",
             "-video_size",
             "1920x1080",
+            "-pixel_format",
+            "bgr0",
             "-i",
             f"{camera}:none",
             "-vf",
             vf_filter,
             "-vframes",
             "1",
-            *color_flags,
+            "-q:v",
+            "2",
+            str(output_path),
+        ],
+        [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "avfoundation",
+            "-framerate",
+            "30",
+            "-pixel_format",
+            "bgr0",
+            "-i",
+            f"{camera}:none",
+            "-vf",
+            vf_filter,
+            "-vframes",
+            "1",
             "-q:v",
             "2",
             str(output_path),
@@ -103,7 +123,6 @@ def capture_webcam_photo(
             vf_filter,
             "-vframes",
             "1",
-            *color_flags,
             "-q:v",
             "2",
             str(output_path),

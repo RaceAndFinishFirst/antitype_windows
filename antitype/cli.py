@@ -336,8 +336,14 @@ def _cmd_snap_avatar(
     name: str,
     save: bool,
     keep_previous: bool,
+    preview_only: bool = False,
 ) -> int:
-    from antitype.avatar_snap import list_cameras, snap_and_register_avatar
+    from antitype.avatar_snap import (
+        DEFAULT_SNAP_IMAGE_PATH,
+        capture_webcam_photo,
+        list_cameras,
+        snap_and_register_avatar,
+    )
 
     if list_only:
         cams = list_cameras()
@@ -347,6 +353,13 @@ def _cmd_snap_avatar(
         print("Available macOS webcams:")
         for idx, cam_name in cams:
             print(f"  [{idx}] {cam_name}")
+        return 0
+
+    if preview_only:
+        out = capture_webcam_photo(
+            DEFAULT_SNAP_IMAGE_PATH, camera=camera, countdown=countdown
+        )
+        print(f"\nSaved local preview (not uploaded): {out.resolve()}")
         return 0
 
     cfg = load_config()
@@ -444,6 +457,7 @@ def main() -> int:
     snap_p.add_argument("--name", default="Antitype Clone", help="Anam avatar displayName.")
     snap_p.add_argument("--no-save", action="store_true", help="Do not update [avatar].avatar_id in antitype.toml.")
     snap_p.add_argument("--keep-previous", action="store_true", help="Keep previous snapshot avatar in Anam.")
+    snap_p.add_argument("--preview-only", action="store_true", help="Save local webcam photo without uploading to Anam.")
 
     spawn_p = sub.add_parser("spawn", help="Boot Voice Brain + Anam Avatar + macOS Computer-Use Worker.")
     spawn_p.add_argument("--mission", required=True, help="Natural-language desktop mission.")
@@ -471,6 +485,7 @@ def main() -> int:
             name=args.name,
             save=not args.no_save,
             keep_previous=args.keep_previous,
+            preview_only=args.preview_only,
         )
     if args.command == "spawn":
         return _cmd_spawn(

@@ -63,9 +63,12 @@ def capture_webcam_photo(
     for sec in range(max(0, countdown), 0, -1):
         print(f"  Capturing in {sec}…", flush=True)
         time.sleep(1.0)
-    print("  Snap!", flush=True)
+    print("  Hold still — warming up camera white balance (2s)…", flush=True)
 
-    # Discard the first 14 warmup frames (~0.5s) so auto-exposure & white balance settle.
+    # Discard the first 60 warmup frames (~2.0s) so USB webcam auto-white-balance & exposure settle,
+    # and enforce HD BT.709 color matrix (prevents SD bt470bg green/magenta tint on 1080p feeds).
+    vf_filter = "select=eq(n\\,60),scale=in_color_matrix=bt709:out_color_matrix=bt709,format=yuvj420p"
+    color_flags = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
     attempts = [
         [
             "ffmpeg",
@@ -79,9 +82,10 @@ def capture_webcam_photo(
             "-i",
             f"{camera}:none",
             "-vf",
-            "select=eq(n\\,14)",
+            vf_filter,
             "-vframes",
             "1",
+            *color_flags,
             "-q:v",
             "2",
             str(output_path),
@@ -96,9 +100,10 @@ def capture_webcam_photo(
             "-i",
             f"{camera}:none",
             "-vf",
-            "select=eq(n\\,14)",
+            vf_filter,
             "-vframes",
             "1",
+            *color_flags,
             "-q:v",
             "2",
             str(output_path),

@@ -60,6 +60,23 @@ def _to_pcm16(arr: np.ndarray) -> bytes:
     return (np.clip(arr, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
 
 
+def _trim_ref_silence(
+    arr: np.ndarray,
+    sample_rate: int,
+    *,
+    threshold: float = 0.008,
+    margin_ms: float = 80.0,
+) -> np.ndarray:
+    """Trim excessive leading/trailing silence from reference audio so ICL & decoder primer stay dense."""
+    above = np.flatnonzero(np.abs(arr) >= threshold)
+    if above.size == 0:
+        return arr
+    margin = int(sample_rate * margin_ms / 1000.0)
+    start = max(0, int(above[0]) - margin)
+    end = min(arr.size, int(above[-1]) + 1 + margin)
+    return arr[start:end]
+
+
 class QwenVoiceSynthesizer:
     """Zero-shot local Qwen3-TTS-12Hz-Base synthesizer yielding unpaced 24 kHz mono PCM16."""
 
@@ -74,7 +91,7 @@ class QwenVoiceSynthesizer:
         max_tokens: int = 1024,
         temperature: float = 0.5,
         top_p: float = 0.85,
-        lang_code: str = "auto",
+        lang_code: str = "english",
     ) -> None:
         if not ref_audio_path.is_file():
             raise FileNotFoundError(f"Reference audio not found: {ref_audio_path}")
@@ -126,6 +143,7 @@ class QwenVoiceSynthesizer:
                 sr,
                 self.sample_rate,
             )
+        data = _trim_ref_silence(data, sr)
         self._ref_audio_mx = mx.array(np.ascontiguousarray(data, dtype=np.float32))
         self._install_speaker_embedding_cache()
         logger.info("Loaded %s in %.2fs", self.model_id, time.perf_counter() - t0)
@@ -365,9 +383,9 @@ class _QwenChunkedStream(tts.ChunkedStream):
 
 
 def wrap_livekit_tts(
-    qwen_tts: QwenLiveKitTTS, *, min_sentence_len: int = 30
+    qwen_tts: QwenLiveKitTTS, *, min_sentence_len: int = 120
 ) -> tts.StreamAdapter:
-    """Wrap QwenLiveKitTTS so tiny fillers merge while sentence 1 starts streaming early."""
+    """Wrap QwenLiveKitTTS so short 1-2 sentence replies synthesize in one consistent voice call."""
     return tts.StreamAdapter(
         tts=qwen_tts,
         sentence_tokenizer=tokenize.basic.SentenceTokenizer(

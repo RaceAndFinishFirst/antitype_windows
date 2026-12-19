@@ -258,7 +258,10 @@ def _make_spawn_entrypoint(cfg: AntitypeConfig, opts: _SpawnOptions):
             await qwen_tts.warmup()
 
             vad_silence_s = cfg.stt.vad_silence_ms / 1000.0
-            vad = silero.VAD.load(min_silence_duration=vad_silence_s)
+            vad = silero.VAD.load(
+                min_silence_duration=vad_silence_s,
+                min_speech_duration=0.15,
+            )
             session = AgentSession(
                 stt=stt.StreamAdapter(stt=whisper_stt, vad=vad),
                 vad=vad,
@@ -266,6 +269,7 @@ def _make_spawn_entrypoint(cfg: AntitypeConfig, opts: _SpawnOptions):
                 tts=wrap_livekit_tts(qwen_tts),
                 turn_handling=TurnHandlingOptions(
                     endpointing=EndpointingOptions(min_delay=vad_silence_s),
+                    preemptive_generation={"enabled": False},
                     interruption=InterruptionOptions(
                         enabled=cfg.avatar.allow_interruptions,
                         resume_false_interruption=cfg.avatar.resume_false_interruption,

@@ -32,6 +32,36 @@ logger = logging.getLogger(__name__)
 TARGET_SAMPLE_RATE = 16000
 _NO_SPEECH_THRESHOLD = 0.6
 _LOGPROB_THRESHOLD = -1.0
+_MIN_AUDIO_RMS = 0.003
+_PHANTOM_HALLUCINATIONS = frozenset(
+    {
+        "thank you",
+        "thank you.",
+        "thanks",
+        "thanks.",
+        "thanks for watching",
+        "thanks for watching.",
+        "you",
+        "you.",
+        "bye",
+        "bye.",
+    }
+)
+
+
+def _is_phantom_hallucination(
+    text: str, *, no_speech_prob: float, avg_logprob: float
+) -> bool:
+    norm = text.strip().lower()
+    if not norm:
+        return True
+    if no_speech_prob > _NO_SPEECH_THRESHOLD and avg_logprob < _LOGPROB_THRESHOLD:
+        return True
+    if norm in _PHANTOM_HALLUCINATIONS and (
+        no_speech_prob > 0.20 or avg_logprob < -0.55
+    ):
+        return True
+    return False
 
 
 def _audio_buffer_to_16k_f32(buffer: AudioBuffer) -> np.ndarray:
@@ -61,7 +91,7 @@ class MlxWhisperSTT(stt.STT):
         self,
         *,
         model_id: str = "mlx-community/whisper-large-v3-turbo",
-        language: str | None = None,
+        language: str | None = "en",
         executor: ThreadPoolExecutor | None = None,
     ) -> None:
         super().__init__(
@@ -80,7 +110,7 @@ class MlxWhisperSTT(stt.STT):
         cls,
         cfg: SttConfig,
         *,
-        language: str | None = None,
+        language: str | None = "en",
         executor: ThreadPoolExecutor | None = None,
     ) -> MlxWhisperSTT:
         return cls(model_id=cfg.model, language=language, executor=executor)
@@ -107,12 +137,20 @@ class MlxWhisperSTT(stt.STT):
                 ),
             )
             detected_lang = str(result.language or language or "en")
-            if (
-                result.no_speech_prob > _NO_SPEECH_THRESHOLD
-                and result.avg_logprob < _LOGPROB_THRESHOLD
+            text = str(result.text or "").strip()
+            if _is_phantom_hallucination(
+                text,
+                no_speech_prob=float(result.no_speech_prob),
+                avg_logprob=float(result.avg_logprob),
             ):
+                logger.debug(
+                    "Filtered Whisper hallucination %r (no_speech=%.2f, avg_logprob=%.2f)",
+                    text,
+                    result.no_speech_prob,
+                    result.avg_logprob,
+                )
                 return "", detected_lang
-            return str(result.text or "").strip(), detected_lang
+            return text, detected_lang
 
         kwargs: dict[str, object] = {
             "path_or_hf_repo": self.model_id,
@@ -149,7 +187,7 @@ class MlxWhisperSTT(stt.STT):
     ) -> stt.SpeechEvent:
         audio_16k = _audio_buffer_to_16k_f32(buffer)
         request_id = uuid.uuid4().hex[:12]
-        if audio_16k.size < TARGET_SAMPLE_RATE // 10:
+        if audio_16k.size < TARGET_SAMPLE_RATE // 10 or float(np.sqrt(np.mean(audio_16k ** 2))) < _MIN_AUDIO_RMS:
             return stt.SpeechEvent(
                 type=stt.SpeechEventType.FINAL_TRANSCRIPT,
                 request_id=request_id,

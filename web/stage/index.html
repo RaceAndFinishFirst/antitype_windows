@@ -564,7 +564,7 @@
             avStream.getVideoTracks().forEach((t) => avStream.removeTrack(t));
             avStream.addTrack(track.mediaStreamTrack);
             playSynced();
-            hudStatus.textContent = "MISSION: ACTIVE";
+            hudStatus.textContent = "TASK: ACTIVE";
             triggerScan();
           } else if (track.kind === LivekitClient.Track.Kind.Audio) {
             avStream.getAudioTracks().forEach((t) => avStream.removeTrack(t));
@@ -577,17 +577,17 @@
           if (topic && topic !== "antitype.events") return;
           try {
             const ev = JSON.parse(new TextDecoder().decode(payload));
-            if (ev.kind === "mission_redirect" && ev.payload?.instruction) {
-              hudStatus.textContent = "MISSION: REDIRECT";
+            if (ev.kind === "task_redirect" && ev.payload?.instruction) {
+              hudStatus.textContent = "TASK: REDIRECT";
               hudStep.textContent = ev.payload.instruction;
-            } else if (ev.kind === "mission_step" && ev.payload?.summary) {
-              hudStatus.textContent = "MISSION: ACTIVE";
+            } else if (ev.kind === "task_step" && ev.payload?.summary) {
+              hudStatus.textContent = "TASK: ACTIVE";
               hudStep.textContent = ev.payload.summary;
             } else if (ev.kind === "call_connected") {
               hudStatus.textContent = "CALL: LIVE";
-            } else if (ev.kind === "spawn" && ev.payload?.mission) {
-              hudStatus.textContent = "MISSION: ACTIVE";
-              hudStep.textContent = ev.payload.mission;
+            } else if (ev.kind === "spawn" && ev.payload?.task) {
+              hudStatus.textContent = "TASK: ACTIVE";
+              hudStep.textContent = ev.payload.task;
             }
           } catch (_) {}
         });

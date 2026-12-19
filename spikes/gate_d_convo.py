@@ -15,7 +15,7 @@ from livekit.agents.voice.turn import InterruptionOptions, TurnHandlingOptions
 from livekit.plugins import anam, silero
 
 from antitype.brain import AntitypeAgent, build_brain_llm, load_persona
-from antitype.bus import InMemoryMissionBus
+from antitype.bus import InMemoryTaskBus
 from antitype.config import load_config, load_dotenv_file, resolve_env
 from antitype.stt import MlxWhisperSTT
 from antitype.voice import QwenLiveKitTTS, wrap_livekit_tts
@@ -41,8 +41,8 @@ async def entrypoint(ctx: JobContext) -> None:
 
     await ctx.connect()
 
-    bus = InMemoryMissionBus(
-        mission="Organize the desktop notes and draft a quick summary",
+    bus = InMemoryTaskBus(
+        task="Organize the desktop notes and draft a quick summary",
         status="running",
         last_step="Reviewing open notes on the desktop",
     )

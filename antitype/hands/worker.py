@@ -1,4 +1,4 @@
-"""Async macOS Computer-Use Worker powered by claude-sonnet-5-5 and MissionBus."""
+"""Async macOS Computer-Use Worker powered by claude-sonnet-5-5 and TaskBus."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from typing import Any
 
 import anthropic
 
-from antitype.bus import InMemoryMissionBus
+from antitype.bus import InMemoryTaskBus
 from antitype.config import AnthropicConfig, resolve_env
 from antitype.hands.desktop import (
     BlockedAppError,
@@ -20,13 +20,13 @@ from antitype.hands.desktop import (
 
 logger = logging.getLogger(__name__)
 
-_SYSTEM_PROMPT = """You are Antitype's autonomous macOS computer-use worker executing a mission on the user's MacBook Pro.
+_SYSTEM_PROMPT = """You are Antitype's autonomous macOS computer-use worker executing a task on the user's MacBook Pro.
 
 Rules:
 - Operate cleanly, carefully, and visibly on the desktop. Never touch password managers, Keychain Access, or financial/destructive actions.
 - After each step, keep your text narration to one brief sentence summarizing what you just did.
 - If a `[LIVE USER REDIRECT]` arrives, acknowledge it and pivot to it cleanly right away.
-- When the mission is complete, reply with a concise final summary and do not issue more tool calls.
+- When the task is complete, reply with a concise final summary and do not issue more tool calls.
 """
 
 
@@ -86,14 +86,14 @@ def _image_block(jpeg_bytes: bytes) -> dict[str, Any]:
 
 
 class ComputerUseWorker:
-    """Async desktop-control loop coordinated with the Voice Brain via MissionBus."""
+    """Async desktop-control loop coordinated with the Voice Brain via TaskBus."""
 
     def __init__(
         self,
         *,
         cfg: AnthropicConfig,
         desktop: MacDesktopController,
-        bus: InMemoryMissionBus,
+        bus: InMemoryTaskBus,
     ) -> None:
         self._cfg = cfg
         self._desktop = desktop
@@ -183,9 +183,9 @@ class ComputerUseWorker:
         self, *, max_steps: int = 25, stay_alive_for_redirects: bool = False
     ) -> None:
         state = self._bus.get_status()
-        mission = state.mission or "Inspect the desktop and report what is open."
-        logger.info("[Hands] Starting mission: %s", mission)
-        await self._bus.emit("spawn", {"mission": mission})
+        task = state.task or "Inspect the desktop and report what is open."
+        logger.info("[Hands] Starting task: %s", task)
+        await self._bus.emit("spawn", {"task": task})
 
         init_img = await asyncio.to_thread(self._screenshot_block)
 
@@ -207,7 +207,7 @@ class ComputerUseWorker:
             {
                 "role": "user",
                 "content": [
-                    {"type": "text", "text": f"Mission: {mission}"},
+                    {"type": "text", "text": f"Task: {task}"},
                     init_img,
                 ],
             }
@@ -229,7 +229,7 @@ class ComputerUseWorker:
             if redirect:
                 logger.info("[Hands] Applying live redirect: %s", redirect)
                 self._bus.report_step(f"Pivoting to redirect: {redirect}")
-                await self._bus.emit("mission_step", {"summary": f"Redirect: {redirect}"})
+                await self._bus.emit("task_step", {"summary": f"Redirect: {redirect}"})
                 fresh = await asyncio.to_thread(self._screenshot_block)
                 messages.append(
                     {
@@ -331,12 +331,12 @@ class ComputerUseWorker:
             action_names = [b.name for b in tool_blocks]
             summary = " ".join(text_notes)[:200] if text_notes else f"Executed step {step}"
             self._bus.report_step(summary)
-            await self._bus.emit("mission_step", {"step": step, "summary": summary})
+            await self._bus.emit("task_step", {"step": step, "summary": summary})
             logger.info("[Hands] Step %d actions=%s: %s", step, action_names, summary)
 
             if not tool_results:
                 if not stay_alive_for_redirects:
-                    logger.info("[Hands] Mission completed in %d steps.", step)
+                    logger.info("[Hands] Task completed in %d steps.", step)
                     return
                 logger.info(
                     "[Hands] Task complete after %d steps; standing by for live spoken redirects...",

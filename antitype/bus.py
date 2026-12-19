@@ -1,4 +1,4 @@
-"""In-memory thread-safe MissionBus coordinating Brain, Worker, and UI events."""
+"""In-memory thread-safe TaskBus coordinating Brain, Worker, and UI events."""
 
 from __future__ import annotations
 
@@ -9,28 +9,28 @@ import threading
 import time
 from typing import Any, Literal
 
-from antitype.protocols import MissionState
+from antitype.protocols import TaskState
 
 
-class InMemoryMissionBus:
-    """Thread-safe mission state + async event fanout bus."""
+class InMemoryTaskBus:
+    """Thread-safe task state + async event fanout bus."""
 
     def __init__(
         self,
-        mission: str = "",
+        task: str = "",
         status: Literal["idle", "running", "paused", "halted", "done"] = "idle",
         last_step: str = "",
     ) -> None:
         self._lock = threading.Lock()
-        self._state = MissionState(
-            mission=mission,
+        self._state = TaskState(
+            task=task,
             status=status,
             last_step=last_step,
             pending_redirect=None,
         )
         self._subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
 
-    def get_status(self) -> MissionState:
+    def get_status(self) -> TaskState:
         with self._lock:
             return replace(self._state)
 

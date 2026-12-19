@@ -9,8 +9,8 @@ from typing import Any, Literal, Protocol
 
 
 @dataclass
-class MissionState:
-    mission: str
+class TaskState:
+    task: str
     status: Literal["idle", "running", "paused", "halted", "done"]
     last_step: str
     pending_redirect: str | None = None
@@ -37,8 +37,8 @@ class DesktopController(Protocol):
     def halt(self) -> None: ...
 
 
-class MissionBus(Protocol):
-    def get_status(self) -> MissionState: ...
+class TaskBus(Protocol):
+    def get_status(self) -> TaskState: ...
     def redirect(self, instruction: str) -> None: ...
     def pause(self) -> None: ...
     def resume(self) -> None: ...

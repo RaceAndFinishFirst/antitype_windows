@@ -158,7 +158,7 @@ async def _spawn_entrypoint(ctx) -> None:
     from livekit.plugins import anam, silero
 
     from antitype.brain import AntitypeAgent, build_brain_llm, load_persona
-    from antitype.bus import InMemoryMissionBus
+    from antitype.bus import InMemoryTaskBus
     from antitype.hands import ComputerUseWorker, MacDesktopController, QuartzKillSwitch
     from antitype.stt import MlxWhisperSTT
     from antitype.voice import QwenLiveKitTTS, wrap_livekit_tts
@@ -181,7 +181,7 @@ async def _spawn_entrypoint(ctx) -> None:
             return
         _ACTIVE_ROOM = room_name
 
-    mission = os.environ.get("ANTITYPE_MISSION", "Assist on the desktop")
+    task = os.environ.get("ANTITYPE_TASK", "Assist on the desktop")
     no_hands = os.environ.get("ANTITYPE_NO_HANDS", "0") == "1"
     max_steps = int(os.environ.get("ANTITYPE_MAX_STEPS", "25"))
 
@@ -194,7 +194,7 @@ async def _spawn_entrypoint(ctx) -> None:
         raise RuntimeError("Missing Anam avatar_id in antitype.toml or ANAM_AVATAR_ID.")
 
     await ctx.connect()
-    bus = InMemoryMissionBus(mission=mission, status="running", last_step="Starting mission")
+    bus = InMemoryTaskBus(task=task, status="running", last_step="Starting task")
 
     desktop = MacDesktopController(blocked_apps=cfg.safety.blocked_apps)
     killswitch = QuartzKillSwitch(on_trigger=lambda: (desktop.halt(), bus.halt()))
@@ -301,7 +301,7 @@ async def _spawn_entrypoint(ctx) -> None:
         def _on_room_disconnected() -> None:
             done_ev.set()
 
-        await bus.emit("spawn", {"mission": mission})
+        await bus.emit("spawn", {"task": task})
 
         # Wait until Anam's video track is published + 1.0s settle so /stage renders
         # the avatar visibly BEFORE the first spoken word plays.
@@ -417,7 +417,7 @@ def _cmd_snap_avatar(
 
 
 def _cmd_spawn(
-    mission: str,
+    task: str,
     *,
     no_hands: bool,
     max_steps: int,
@@ -446,7 +446,7 @@ def _cmd_spawn(
     active_room = f"{cfg.livekit.room_name}-{uuid.uuid4().hex[:6]}"
 
     os.environ["ANTITYPE_ROOM"] = active_room
-    os.environ["ANTITYPE_MISSION"] = mission
+    os.environ["ANTITYPE_TASK"] = task
     os.environ["ANTITYPE_NO_HANDS"] = "1" if no_hands else "0"
     os.environ["ANTITYPE_MAX_STEPS"] = str(max_steps)
     os.environ["ANTITYPE_GREETING"] = greeting
@@ -499,7 +499,7 @@ def main() -> int:
     snap_p.add_argument("--preview-only", action="store_true", help="Save local webcam photo without uploading to Anam.")
 
     spawn_p = sub.add_parser("spawn", help="Boot Voice Brain + Anam Avatar + macOS Computer-Use Worker.")
-    spawn_p.add_argument("--mission", required=True, help="Natural-language desktop mission.")
+    spawn_p.add_argument("--task", required=True, help="Natural-language desktop task.")
     spawn_p.add_argument("--no-hands", action="store_true", help="Disable desktop worker (voice/avatar only).")
     spawn_p.add_argument("--max-steps", type=int, default=25, help="Max computer-use steps (default: 25).")
     spawn_p.add_argument("--port", type=int, default=8787, help="Local web server port (default: 8787).")
@@ -533,7 +533,7 @@ def main() -> int:
         )
     if args.command == "spawn":
         return _cmd_spawn(
-            args.mission,
+            args.task,
             no_hands=args.no_hands,
             max_steps=args.max_steps,
             port=args.port,

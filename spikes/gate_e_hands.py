@@ -1,7 +1,7 @@
 """Gate E — Safe macOS Computer-Use + Live Redirect + Cmd+Shift+Esc Kill-Switch Spike.
 
 Usage:
-    uv run python spikes/gate_e_hands.py --mission "Open TextEdit and write a 2-line hello note"
+    uv run python spikes/gate_e_hands.py --task "Open TextEdit and write a 2-line hello note"
     # Type a redirect in the terminal mid-run and press Enter to test live redirects.
     # Press Cmd+Shift+Esc anywhere on macOS to test the independent emergency kill-switch.
 """
@@ -13,7 +13,7 @@ import asyncio
 import logging
 import sys
 
-from antitype.bus import InMemoryMissionBus
+from antitype.bus import InMemoryTaskBus
 from antitype.config import load_config
 from antitype.hands import ComputerUseWorker, MacDesktopController, QuartzKillSwitch
 
@@ -26,10 +26,10 @@ def parse_args() -> argparse.Namespace:
         description="Gate E: test macOS computer-use worker, live redirects, and Cmd+Shift+Esc kill-switch."
     )
     parser.add_argument(
-        "--mission",
+        "--task",
         type=str,
         default="Inspect the desktop and describe what is currently open without clicking anything destructive.",
-        help="Safe desktop mission for claude-sonnet-5-5.",
+        help="Safe desktop task for claude-sonnet-5-5.",
     )
     parser.add_argument(
         "--max-steps",
@@ -45,7 +45,7 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-async def _stdin_redirect_loop(bus: InMemoryMissionBus, stop_ev: asyncio.Event) -> None:
+async def _stdin_redirect_loop(bus: InMemoryTaskBus, stop_ev: asyncio.Event) -> None:
     if not sys.stdin.isatty():
         return
     loop = asyncio.get_running_loop()
@@ -72,7 +72,7 @@ async def _run_async(args: argparse.Namespace) -> int:
         desktop.backing_scale,
     )
 
-    bus = InMemoryMissionBus(mission=args.mission, status="running")
+    bus = InMemoryTaskBus(task=args.task, status="running")
 
     def _on_kill() -> None:
         desktop.halt()
@@ -106,7 +106,7 @@ async def _run_async(args: argparse.Namespace) -> int:
         finally:
             stop_ev.set()
             stdin_task.cancel()
-        logger.info("Gate E finished. Final MissionState: %s", bus.get_status())
+        logger.info("Gate E finished. Final TaskState: %s", bus.get_status())
         return 0
     finally:
         killswitch.stop()

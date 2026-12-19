@@ -19,8 +19,8 @@ antitype/
 ├── antitype/
 │   ├── __init__.py
 │   ├── config.py            # Typed loader for antitype.toml + env vars
-│   ├── protocols.py         # VoiceSynthesizer, DesktopController, MissionBus
-│   ├── bus.py               # In-memory MissionBus + LiveKit data-event fanout
+│   ├── protocols.py         # VoiceSynthesizer, DesktopController, TaskBus
+│   ├── bus.py               # In-memory TaskBus + LiveKit data-event fanout
 │   ├── mlx_worker.py        # Shared single-thread MLX GPU executor (TTS + STT)
 │   ├── web_server.py        # Local aiohttp server for /stage, /phone, /api/token
 │   ├── voice/qwen_tts.py    # LiveKit tts.TTS adapter + single-thread MLX worker
@@ -60,8 +60,8 @@ import threading
 from typing import Any, Literal, Protocol
 
 @dataclass
-class MissionState:
-    mission: str
+class TaskState:
+    task: str
     status: Literal["idle", "running", "paused", "halted", "done"]
     last_step: str
     pending_redirect: str | None = None
@@ -81,8 +81,8 @@ class DesktopController(Protocol):
     def active_app(self) -> str: ...
     def halt(self) -> None: ...
 
-class MissionBus(Protocol):
-    def get_status(self) -> MissionState: ...
+class TaskBus(Protocol):
+    def get_status(self) -> TaskState: ...
     def redirect(self, instruction: str) -> None: ...
     def pause(self) -> None: ...
     def resume(self) -> None: ...
@@ -96,7 +96,7 @@ class MissionBus(Protocol):
 
 - **Single Process, Dual Loops:** LiveKit `AgentSession` + Brain and Computer-Use Worker run as concurrent `asyncio` tasks.
 - **MLX Worker Thread:** All `Qwen3-TTS` / `mlx-whisper` Metal calls run on a dedicated single-thread executor so MLX never blocks `asyncio` and cancels cleanly via `threading.Event`.
-- **Non-Blocking Redirects:** Brain exposes `get_mission_status`, `redirect_mission`, `pause_mission`, `resume_mission` via `MissionBus`; Worker polls `pop_redirect()` between action turns.
+- **Non-Blocking Redirects:** Brain exposes `get_task_status`, `redirect_task`, `pause_task`, `resume_task` via `TaskBus`; Worker polls `pop_redirect()` between action turns.
 - **Independent Kill-Switch:** `Cmd+Shift+Esc` runs in a dedicated OS thread (`Quartz` `CGEventTap` + `CFRunLoop`) calling `DesktopController.halt()` directly outside `asyncio`.
 - **Client-Side Visuals:** `/stage` and `/phone` render 60 FPS WebGL hologram + HUD from LiveKit data messages; OBS captures macOS desktop natively (no desktop WebRTC).
 
@@ -122,15 +122,15 @@ class MissionBus(Protocol):
 
 ### Gate D — Continuous Conversation (Hard Gate Before Desktop)
 - **Targets:** `antitype/bus.py`, `antitype/stt/whisper_stt.py`, `antitype/brain/agent.py`, `spikes/gate_d_convo.py`
-- **Checklist:** Wire local `mlx-whisper` + Silero VAD + `claude-sonnet-5-5` (`effort="low"`, `persona.md` <1,500 tokens, punchy 1–2 sentence reply bias) + 4 `MissionBus` control tools.
+- **Checklist:** Wire local `mlx-whisper` + Silero VAD + `claude-sonnet-5-5` (`effort="low"`, `persona.md` <1,500 tokens, punchy 1–2 sentence reply bias) + 4 `TaskBus` control tools.
 - **Pass:** 5 conversational turns + 2 interruptions in one session with zero deadlocks, zero audio duplication, zero accumulating A/V drift.
 - **Fail / Fallback:** Fix queue flushing / MLX thread isolation before starting Gate E.
 
 ### Gate E — Computer Use + Kill-Switch
 - **Targets:** `antitype/hands/desktop.py`, `antitype/hands/killswitch.py`, `antitype/hands/worker.py`, `antitype/cli.py` (install `desktop` extra)
 - **Checklist:** `claude-sonnet-5-5` (`effort="medium"`, `computer_toolset_20260801`, explicit prompt caching on system prompt + sliding screenshots). Normalize screenshot coords via `NSScreen.mainScreen().backingScaleFactor()` before `CGEvent`. Enforce `blocked_apps` (`1Password`, `Keychain Access`) and independent `Cmd+Shift+Esc` Quartz kill-switch. Wire `antitype onboard | test-voice | spawn`.
-- **Pass:** Safe desktop mission completes; live spoken redirect applies cleanly between turns; `Cmd+Shift+Esc` halts all input immediately.
-- **Fail / Fallback:** Restrict mission scope or tighten Retina coordinate scaling.
+- **Pass:** Safe desktop task completes; live spoken redirect applies cleanly between turns; `Cmd+Shift+Esc` halts all input immediately.
+- **Fail / Fallback:** Restrict task scope or tighten Retina coordinate scaling.
 
 ### Gate F — Demo Recording & Web UI
 - **Targets:** `web/stage/index.html`, `web/phone/index.html`

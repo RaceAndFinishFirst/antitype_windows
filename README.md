@@ -4,7 +4,7 @@ Live, interactive digital clone runtime for Apple Silicon (M1 Max, 64 GB, macOS)
 
 ## Stack (v1.2)
 - **Voice & STT (100% local MLX):** `Qwen3-TTS-12Hz-1.7B-Base-bf16` (24 kHz mono unpaced streaming) + `mlx-whisper` (`whisper-large-v3-turbo`) + Silero VAD, serialized on a single MLX GPU worker thread.
-- **Brain & Hands:** Anthropic `claude-sonnet-5-5` (`effort="low"` conversational brain with `MissionBus` tools; `effort="medium"` async macOS computer-use worker using `computer_toolset_20260801`).
+- **Brain & Hands:** Anthropic `claude-sonnet-5-5` (`effort="low"` conversational brain with `TaskBus` tools; `effort="medium"` async macOS computer-use worker using `computer_toolset_20260801`).
 - **Avatar & Transport:** `livekit-agents` + `livekit-plugins-anam` over LiveKit Cloud (EU).
 - **Desktop Control & Safety:** Native macOS `Quartz` (`CGEvent`) + `AppKit` + `screencapture`, `blocked_apps` guard, and an independent OS-thread `Cmd+Shift+Esc` Quartz `CGEventTap` kill-switch.
 - **Stage & Phone UI:** `/stage` (OBS Browser Source with 60 FPS WebGL hologram scan bar + `AI CLONE` HUD) and `/phone` (iPhone Safari HTTPS call client with Push-to-Talk fallback).
@@ -38,7 +38,7 @@ uv run antitype snap-avatar --camera 0
 uv run antitype test-voice
 
 # 7. Spawn the full clone (add --snap-avatar to snap a fresh webcam avatar right at startup)
-uv run antitype spawn --mission "Open TextEdit and draft a short coffee-break summary"
+uv run antitype spawn --task "Open TextEdit and draft a short coffee-break summary"
 ```
 
 ## OBS `/stage` & iPhone `/phone` Setup

@@ -7,7 +7,8 @@ import base64
 import json
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING
+import time
+from typing import TYPE_CHECKING, Any
 
 from livekit.agents import Agent, llm
 from livekit.plugins import anthropic as lk_anthropic
@@ -158,3 +159,118 @@ class AntitypeAgent(Agent):
         self._bus.emit("task_resumed")
         logger.info("[Brain Tool] resume_task")
         return "Task resumed."
+
+
+_PROACTIVE_EVENTS = frozenset({"task_done", "task_blocked", "task_halted"})
+
+
+def _build_proactive_instruction(kind: str, payload: dict[str, Any]) -> str | None:
+    if kind == "task_done":
+        summary = str(payload.get("summary") or "").strip()
+        if summary.lower().startswith("done:"):
+            summary = summary[5:].strip()
+        reason = str(payload.get("reason") or "completed")
+        if reason == "max_steps":
+            detail = f" (last step: {summary})" if summary else ""
+            return (
+                "Proactively give the user a casual 1-sentence spoken update: you reached the "
+                f"step limit for the current desktop task{detail} and are standing by if they "
+                "want you to keep going or switch to something else."
+            )
+        detail = f" ({summary})" if summary else ""
+        return (
+            "Proactively give the user a casual 1-sentence spoken update: you just finished the "
+            f"desktop task{detail}, and briefly ask if they want you to tweak anything or do something next."
+        )
+    if kind == "task_blocked":
+        app = str(payload.get("app") or "a protected app").strip()
+        return (
+            "Proactively tell the user in one short spoken sentence that desktop control is blocked "
+            f"because {app} is open in the foreground, and ask them to switch away from it when ready."
+        )
+    if kind == "task_halted":
+        return (
+            "Proactively confirm in one short spoken sentence that the emergency kill-switch was "
+            "triggered and you immediately stopped all desktop control."
+        )
+    return None
+
+
+async def run_proactive_updates(
+    *,
+    bus: InMemoryTaskBus,
+    session: Any,
+    allow_interruptions: bool = True,
+    stop_event: asyncio.Event | None = None,
+    idle_wait_timeout_sec: float = 12.0,
+    idle_poll_sec: float = 0.15,
+    blocked_cooldown_sec: float = 10.0,
+) -> None:
+    """Listen for terminal/blocked TaskBus events and speak short proactive updates when idle."""
+    last_blocked_ts = 0.0
+
+    async for ev in bus.events():
+        if stop_event is not None and stop_event.is_set():
+            return
+        kind = str(ev.get("kind") or "")
+        if kind not in _PROACTIVE_EVENTS:
+            continue
+        payload = ev.get("payload")
+        if not isinstance(payload, dict):
+            payload = {}
+
+        if kind == "task_blocked":
+            now = time.monotonic()
+            if (now - last_blocked_ts) < blocked_cooldown_sec:
+                continue
+
+        instruction = _build_proactive_instruction(kind, payload)
+        if not instruction:
+            continue
+
+        # Wait until neither the user nor the agent is actively speaking/thinking.
+        deadline = time.monotonic() + idle_wait_timeout_sec
+        ready = False
+        while True:
+            if stop_event is not None and stop_event.is_set():
+                return
+            agent_state = getattr(session, "agent_state", "listening")
+            user_state = getattr(session, "user_state", "listening")
+            if agent_state in ("listening", "idle") and user_state != "speaking":
+                await asyncio.sleep(min(idle_poll_sec, 0.15))
+                if stop_event is not None and stop_event.is_set():
+                    return
+                agent_state = getattr(session, "agent_state", "listening")
+                user_state = getattr(session, "user_state", "listening")
+                if agent_state in ("listening", "idle") and user_state != "speaking":
+                    ready = True
+                    break
+            if time.monotonic() >= deadline:
+                break
+            await asyncio.sleep(idle_poll_sec)
+
+        if not ready:
+            logger.debug("[Proactive] Skipping %s (session stayed busy).", kind)
+            continue
+
+        # Drop stale announcements if state already changed while waiting for idle.
+        cur = bus.get_status()
+        if kind == "task_done" and (cur.status != "done" or cur.pending_redirect):
+            logger.debug("[Proactive] Skipping stale task_done (status=%s).", cur.status)
+            continue
+        if kind == "task_blocked" and cur.status in ("halted", "paused", "done"):
+            logger.debug("[Proactive] Skipping stale task_blocked (status=%s).", cur.status)
+            continue
+
+        if kind == "task_blocked":
+            last_blocked_ts = time.monotonic()
+
+        logger.info("[Proactive] Triggering spoken update for %s", kind)
+        try:
+            session.generate_reply(
+                instructions=instruction,
+                tool_choice="none",
+                allow_interruptions=allow_interruptions,
+            )
+        except Exception:
+            logger.debug("[Proactive] generate_reply skipped for %s", kind, exc_info=True)

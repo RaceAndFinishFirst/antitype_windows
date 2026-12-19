@@ -76,6 +76,7 @@ def create_web_app(
             )
 
         role = request.query.get("role", "stage").strip().lower()
+        stage_mic = request.query.get("mic", "").strip() == "1"
         room = resolved_default_room
 
         url = resolve_env(cfg.livekit.url_env)
@@ -95,13 +96,13 @@ def create_web_app(
             )
         else:
             identity = f"stage-{suffix}"
-            name = "OBS Stage"
+            name = "Stage (Mic)" if stage_mic else "OBS Stage"
             grants = lk_api.VideoGrants(
                 room_join=True,
                 room=room,
-                can_publish=False,
+                can_publish=stage_mic,
                 can_subscribe=True,
-                can_publish_data=False,
+                can_publish_data=stage_mic,
             )
 
         jwt_token = (

@@ -300,12 +300,12 @@ class ComputerUseWorker:
             return [{"type": "text", "text": note}]
         return [{"type": "text", "text": "ok"}]
 
-    def _safe_screenshot_blocks(self) -> list[dict[str, Any]]:
+    def _safe_screenshot_blocks(self) -> tuple[list[dict[str, Any]], str | None]:
         try:
-            return self._screenshot_blocks()
+            return (self._screenshot_blocks(), None)
         except BlockedAppError as exc:
             logger.warning("[Hands] Blocked app guard on screenshot: %s", exc)
-            return [{"type": "text", "text": f"Screen capture unavailable: {exc}"}]
+            return ([{"type": "text", "text": f"Screen capture unavailable: {exc}"}], str(exc))
 
     async def _wait_for_redirect_or_halt(self) -> bool:
         """Wait until a redirect arrives (returns True) or the worker is halted (returns False)."""
@@ -340,11 +340,22 @@ class ComputerUseWorker:
     async def _run_loop(
         self, *, task: str, max_steps: int, stay_alive_for_redirects: bool
     ) -> None:
+        last_blocked_app: str | None = None
+
+        def _notify_blocked(detail: str) -> None:
+            nonlocal last_blocked_app
+            app = self._desktop.active_app() or "a blocked app"
+            if last_blocked_app != app:
+                last_blocked_app = app
+                self._bus.emit("task_blocked", {"app": app, "detail": detail})
+
         try:
-            init_blocks = await asyncio.to_thread(self._safe_screenshot_blocks)
+            init_blocks, init_blocked = await asyncio.to_thread(self._safe_screenshot_blocks)
         except DesktopHaltedError:
             logger.warning("[Hands] Halted by kill-switch before initial screenshot.")
             return
+        if init_blocked:
+            _notify_blocked(init_blocked)
 
         # ComputerToolset20260801Param carries only `type`, optional `configs`, and `cache_control`.
         tools: list[dict[str, Any]] = [
@@ -393,10 +404,16 @@ class ComputerUseWorker:
                 self._bus.report_step(f"Pivoting to redirect: {redirect}")
                 self._bus.emit("task_step", {"summary": f"Redirect: {redirect}"})
                 try:
-                    fresh_blocks = await asyncio.to_thread(self._safe_screenshot_blocks)
+                    fresh_blocks, fresh_blocked = await asyncio.to_thread(
+                        self._safe_screenshot_blocks
+                    )
                 except DesktopHaltedError:
                     logger.warning("[Hands] Halted by kill-switch during redirect.")
                     return
+                if fresh_blocked:
+                    _notify_blocked(fresh_blocked)
+                else:
+                    last_blocked_app = None
                 messages.append(
                     {
                         "role": "user",
@@ -415,13 +432,13 @@ class ComputerUseWorker:
             if steps_in_round >= max_steps:
                 if not stay_alive_for_redirects:
                     logger.info("[Hands] Reached max_steps=%d.", max_steps)
-                    self._bus.mark_done()
+                    self._bus.mark_done(reason="max_steps")
                     return
                 logger.info(
                     "[Hands] Reached max_steps=%d for current task; standing by for redirects...",
                     max_steps,
                 )
-                self._bus.mark_done()
+                self._bus.mark_done(reason="max_steps")
                 if not await self._wait_for_redirect_or_halt():
                     return
                 continue
@@ -529,11 +546,13 @@ class ComputerUseWorker:
                     if toolset_name:
                         res_block["toolset_name"] = toolset_name
                     tool_results.append(res_block)
+                    last_blocked_app = None
                 except DesktopHaltedError:
                     logger.warning("[Hands] Action aborted by emergency kill-switch.")
                     return
                 except BlockedAppError as exc:
                     logger.warning("[Hands] Blocked app guard: %s", exc)
+                    _notify_blocked(str(exc))
                     err_block: dict[str, Any] = {
                         "type": "tool_result",
                         "tool_use_id": block.id,

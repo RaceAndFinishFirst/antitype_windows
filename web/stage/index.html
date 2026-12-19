@@ -99,12 +99,19 @@
       text-overflow: ellipsis;
       transition: opacity 180ms ease;
     }
-    #unmuteBtn {
-      display: none;
+    #stageControls {
       position: absolute;
       right: 16px;
       bottom: 16px;
       z-index: 12;
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+    .stage-pill {
+      display: none;
+      align-items: center;
+      gap: 7px;
       padding: 7px 13px;
       border-radius: 999px;
       border: 1px solid rgba(255, 255, 255, 0.16);
@@ -116,13 +123,30 @@
       font-weight: 500;
       cursor: pointer;
     }
+    #micBtn.live {
+      border-color: rgba(52, 211, 153, 0.55);
+      background: rgba(16, 48, 36, 0.78);
+    }
+    #micBtn .mic-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: rgba(255, 255, 255, 0.45);
+    }
+    #micBtn.live .mic-dot {
+      background: #34d399;
+      box-shadow: 0 0 8px #34d399;
+    }
   </style>
 </head>
 <body>
   <div id="stage">
     <video id="avatar" autoplay playsinline></video>
     <canvas id="holo"></canvas>
-    <button id="unmuteBtn" type="button">Unmute</button>
+    <div id="stageControls">
+      <button id="micBtn" class="stage-pill" type="button"><span class="mic-dot"></span><span id="micLabel">Mic Off</span></button>
+      <button id="unmuteBtn" class="stage-pill" type="button">Unmute</button>
+    </div>
 
     <div id="hud">
       <div class="hud-top">
@@ -140,6 +164,8 @@
     const stageEl = document.getElementById("stage");
     const videoEl = document.getElementById("avatar");
     const unmuteBtn = document.getElementById("unmuteBtn");
+    const micBtn = document.getElementById("micBtn");
+    const micLabel = document.getElementById("micLabel");
     const canvas = document.getElementById("holo");
     const hudEl = document.getElementById("hud");
     const hudDot = document.getElementById("hudDot");
@@ -160,8 +186,44 @@
 
     const params = new URLSearchParams(location.search);
     const webcamPreview = params.get("webcam") === "1";
+    const stageMicMode = params.get("mic") === "1";
     if (params.get("fullscreen") === "1") {
       document.body.classList.add("fullscreen");
+    }
+    let activeRoom = null;
+    let micLive = false;
+    let micQueue = Promise.resolve();
+
+    function renderMicBtn() {
+      if (!stageMicMode) return;
+      micBtn.style.display = "inline-flex";
+      micBtn.classList.toggle("live", micLive);
+      micLabel.textContent = micLive ? "Mic Live (M)" : "Talk (M)";
+    }
+
+    function setStageMic(enabled) {
+      if (!stageMicMode || !activeRoom) return;
+      micLive = enabled;
+      renderMicBtn();
+      micQueue = micQueue
+        .then(() => activeRoom.localParticipant.setMicrophoneEnabled(enabled))
+        .catch((err) => {
+          console.warn("[Antitype] Mic toggle failed:", err);
+          micLive = false;
+          renderMicBtn();
+        });
+    }
+
+    if (stageMicMode) {
+      renderMicBtn();
+      micBtn.addEventListener("click", () => {
+        if (videoEl.muted) {
+          videoEl.muted = false;
+          videoEl.play().catch(() => {});
+          unmuteBtn.style.display = "none";
+        }
+        setStageMic(!micLive);
+      });
     }
 
     // --- Single-Pass 60 FPS WebGL Renderer (Video + Body-Only Gaussian Hologram Scan) ---
@@ -473,6 +535,8 @@
       if (e.code === "KeyF") {
         document.body.classList.toggle("fullscreen");
         resize();
+      } else if (stageMicMode && e.code === "KeyM") {
+        setStageMic(!micLive);
       }
     });
 
@@ -540,7 +604,8 @@
     async function connectStage() {
       try {
         const authKey = new URLSearchParams(location.search).get("k") || "";
-        const resp = await fetch("/api/token?role=stage", {
+        const tokenUrl = stageMicMode ? "/api/token?role=stage&mic=1" : "/api/token?role=stage";
+        const resp = await fetch(tokenUrl, {
           headers: authKey ? { Authorization: "Bearer " + authKey } : {},
         });
         if (resp.status === 401) {
@@ -604,6 +669,11 @@
               setHud("Paused", "Paused by voice", false);
             } else if (ev.kind === "task_resumed") {
               setHud("Active", "Resuming task…", true);
+            } else if (ev.kind === "task_done") {
+              setHud("Done", ev.payload?.summary || "Task complete", false);
+            } else if (ev.kind === "task_blocked") {
+              const app = ev.payload?.app ? `Blocked: ${ev.payload.app}` : "Blocked app open";
+              setHud("Blocked", app, false);
             } else if (ev.kind === "task_halted") {
               setHud("Halted", "Stopped by emergency kill-switch", false);
             } else if (ev.kind === "call_connected") {
@@ -618,11 +688,16 @@
         });
 
         room.on(LivekitClient.RoomEvent.Disconnected, () => {
+          activeRoom = null;
+          micLive = false;
+          renderMicBtn();
           setHud("Reconnecting", "Reconnecting to session…", false);
           setTimeout(connectStage, 3000);
         });
 
         await room.connect(cfg.url, cfg.token);
+        activeRoom = room;
+        renderMicBtn();
         setHud("Ready", "Waiting for avatar…", false);
       } catch (err) {
         setHud("Retrying", String(err), false);

@@ -84,19 +84,31 @@ class InMemoryTaskBus:
                 self._state.status = "running"
                 self._notify_waiters_locked()
 
-    def mark_done(self, summary: str | None = None) -> None:
+    def mark_done(self, summary: str | None = None, *, reason: str = "completed") -> None:
+        emit_payload: dict[str, Any] | None = None
         with self._lock:
             if summary is not None:
                 self._state.last_step = summary.strip()
-            if self._state.status not in ("halted", "paused"):
+            if self._state.status not in ("halted", "paused", "done"):
                 self._state.status = "done"
                 self._notify_waiters_locked()
+                emit_payload = {
+                    "task": self._state.task,
+                    "summary": self._state.last_step,
+                    "reason": reason,
+                }
+        if emit_payload is not None:
+            self.emit("task_done", emit_payload)
 
     def halt(self) -> None:
+        should_emit = False
         with self._lock:
-            self._state.status = "halted"
-            self._notify_waiters_locked()
-        self.emit("task_halted")
+            if self._state.status != "halted":
+                self._state.status = "halted"
+                self._notify_waiters_locked()
+                should_emit = True
+        if should_emit:
+            self.emit("task_halted")
 
     def report_step(self, summary: str) -> None:
         with self._lock:

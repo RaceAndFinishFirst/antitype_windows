@@ -320,6 +320,10 @@
               statusEl.textContent = "PAUSED";
             } else if (ev.kind === "task_resumed" || ev.kind === "task_step") {
               statusEl.textContent = "LIVE";
+            } else if (ev.kind === "task_done") {
+              statusEl.textContent = "DONE";
+            } else if (ev.kind === "task_blocked") {
+              statusEl.textContent = "BLOCKED";
             } else if (ev.kind === "task_halted") {
               statusEl.textContent = "HALTED";
             }

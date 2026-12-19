@@ -190,7 +190,12 @@ def _make_spawn_entrypoint(cfg: AntitypeConfig, opts: _SpawnOptions):
         )
         from livekit.plugins import anam, silero
 
-        from antitype.brain import AntitypeAgent, build_brain_llm, load_persona
+        from antitype.brain import (
+            AntitypeAgent,
+            build_brain_llm,
+            load_persona,
+            run_proactive_updates,
+        )
         from antitype.bus import InMemoryTaskBus
         from antitype.hands import ComputerUseWorker, MacDesktopController, QuartzKillSwitch
         from antitype.stt import MlxWhisperSTT
@@ -215,6 +220,7 @@ def _make_spawn_entrypoint(cfg: AntitypeConfig, opts: _SpawnOptions):
             _ACTIVE_ROOM = room_name
 
         forward_task: asyncio.Task[None] | None = None
+        proactive_task: asyncio.Task[None] | None = None
         hands_task: asyncio.Task[None] | None = None
         grace_task: asyncio.Task[None] | None = None
         session: AgentSession | None = None
@@ -308,12 +314,22 @@ def _make_spawn_entrypoint(cfg: AntitypeConfig, opts: _SpawnOptions):
                 room_options=room_io.RoomOptions(close_on_disconnect=False),
             )
 
-            def _attach_phone_caller(ident: str) -> None:
-                if ident.startswith("phone-"):
-                    logger.info("Linking RoomIO audio input to iPhone caller %r", ident)
-                    if session is not None and session.room_io is not None:
-                        session.room_io.set_participant(ident)
-                    bus.emit("call_connected", {"caller": ident})
+            linked_caller: str | None = None
+
+            def _link_audio_caller(ident: str) -> None:
+                nonlocal linked_caller
+                if not _is_viewer_or_caller(ident) or ident == linked_caller:
+                    return
+                linked_caller = ident
+                logger.info("Linking RoomIO audio input to caller %r", ident)
+                if session is not None and session.room_io is not None:
+                    session.room_io.set_participant(ident)
+                bus.emit("call_connected", {"caller": ident})
+
+            @ctx.room.on("track_published")
+            def _on_track_published(publication: object, participant: object) -> None:
+                if getattr(publication, "kind", None) == rtc.TrackKind.KIND_AUDIO:
+                    _link_audio_caller(getattr(participant, "identity", ""))
 
             @ctx.room.on("participant_connected")
             def _on_participant_connected(participant: object) -> None:
@@ -322,11 +338,14 @@ def _make_spawn_entrypoint(cfg: AntitypeConfig, opts: _SpawnOptions):
                 if grace_task is not None and not grace_task.done() and _is_viewer_or_caller(ident):
                     grace_task.cancel()
                     grace_task = None
-                _attach_phone_caller(ident)
 
-            # Handle any /phone caller that joined while local MLX models were warming up.
+            # Handle any caller that already published audio while local MLX models were warming up.
             for existing in ctx.room.remote_participants.values():
-                _attach_phone_caller(getattr(existing, "identity", ""))
+                if any(
+                    getattr(pub, "kind", None) == rtc.TrackKind.KIND_AUDIO
+                    for pub in existing.track_publications.values()
+                ):
+                    _link_audio_caller(getattr(existing, "identity", ""))
 
             @ctx.room.on("participant_disconnected")
             def _on_participant_disconnected(_participant: object) -> None:
@@ -382,6 +401,14 @@ def _make_spawn_entrypoint(cfg: AntitypeConfig, opts: _SpawnOptions):
             )
 
             if not opts.no_hands:
+                proactive_task = asyncio.create_task(
+                    run_proactive_updates(
+                        bus=bus,
+                        session=session,
+                        allow_interruptions=cfg.avatar.allow_interruptions,
+                        stop_event=done_ev,
+                    )
+                )
                 worker = ComputerUseWorker(cfg=cfg.anthropic, desktop=desktop, bus=bus)
                 hands_task = asyncio.create_task(
                     worker.run(max_steps=opts.max_steps, stay_alive_for_redirects=True)
@@ -391,7 +418,7 @@ def _make_spawn_entrypoint(cfg: AntitypeConfig, opts: _SpawnOptions):
         finally:
             pending_tasks = [
                 t
-                for t in (grace_task, hands_task, forward_task)
+                for t in (grace_task, proactive_task, hands_task, forward_task)
                 if t is not None and not t.done()
             ]
             for t in pending_tasks:
@@ -534,6 +561,7 @@ def _cmd_spawn(
         )
         print(f"\nLiveKit Room:     {active_room}")
         print(f"OBS /stage URL:   http://127.0.0.1:{port}/stage?k={auth_token}")
+        print(f"Interactive Mac:  http://127.0.0.1:{port}/stage?k={auth_token}&mic=1")
         print(f"Local /phone URL: http://127.0.0.1:{port}/phone?k={auth_token}")
         print(
             f"iPhone HTTPS tip: tailscale serve https / http://127.0.0.1:{port}  (private, recommended)\n"

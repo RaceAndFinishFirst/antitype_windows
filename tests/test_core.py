@@ -15,7 +15,11 @@ from unittest import mock
 from aiohttp.test_utils import make_mocked_request
 from livekit.agents import llm
 
-from antitype.brain.agent import AntitypeAgent, _prune_old_screen_tool_images
+from antitype.brain.agent import (
+    AntitypeAgent,
+    _prune_old_screen_tool_images,
+    run_proactive_updates,
+)
 from antitype.bus import InMemoryTaskBus
 from antitype.config import load_config, load_dotenv_file
 from antitype.hands.worker import (
@@ -107,11 +111,76 @@ class TaskBusTests(unittest.IsolatedAsyncioTestCase):
         threading.Thread(target=bus.halt).start()
         await asyncio.wait_for(task, timeout=1.0)
         self.assertEqual(bus.get_status().status, "halted")
-        self.assertEqual([e["kind"] for e in received], ["spawn", "task_halted"])
+        self.assertEqual([e["kind"] for e in received], ["spawn", "task_done", "task_halted"])
 
-        # Halted state cannot be resumed
+        # Halted state cannot be resumed or emit duplicate task_halted events
         bus.resume()
         self.assertEqual(bus.get_status().status, "halted")
+
+
+class ProactiveUpdateTests(unittest.IsolatedAsyncioTestCase):
+    async def test_proactive_updates_done_blocked_halted_and_stale_skip(self) -> None:
+        class _FakeSession:
+            def __init__(self) -> None:
+                self.agent_state = "listening"
+                self.user_state = "listening"
+                self.calls: list[dict] = []
+
+            def generate_reply(self, **kwargs) -> None:
+                self.calls.append(kwargs)
+
+        bus = InMemoryTaskBus(task="Draft note", status="running")
+        session = _FakeSession()
+        stop_ev = asyncio.Event()
+        listener = asyncio.create_task(
+            run_proactive_updates(
+                bus=bus,
+                session=session,
+                allow_interruptions=True,
+                stop_event=stop_ev,
+                idle_wait_timeout_sec=1.0,
+                idle_poll_sec=0.01,
+                blocked_cooldown_sec=5.0,
+            )
+        )
+        await asyncio.sleep(0.02)
+
+        try:
+            # 1. Blocked app triggers once; immediate repeat is suppressed by cooldown
+            bus.emit("task_blocked", {"app": "1Password", "detail": "blocked"})
+            bus.emit("task_blocked", {"app": "1Password", "detail": "blocked"})
+            await asyncio.sleep(0.06)
+            self.assertEqual(len(session.calls), 1)
+            self.assertIn("1Password", session.calls[0]["instructions"])
+            self.assertEqual(session.calls[0]["tool_choice"], "none")
+
+            # 2. task_done while user is speaking waits, and is skipped if user redirects
+            session.user_state = "speaking"
+            bus.mark_done("Done: Drafted note.")
+            await asyncio.sleep(0.04)
+            self.assertEqual(len(session.calls), 1)
+            bus.redirect("Also open Safari")
+            session.user_state = "listening"
+            await asyncio.sleep(0.06)
+            self.assertEqual(len(session.calls), 1)  # stale task_done skipped
+
+            # 3. Clean task_done when idle announces naturally
+            bus.pop_redirect()
+            bus.mark_done("Done: Opened Safari.")
+            await asyncio.sleep(0.06)
+            self.assertEqual(len(session.calls), 2)
+            self.assertIn("Opened Safari.", session.calls[1]["instructions"])
+
+            # 4. Duplicate halt() only emits/announces once
+            bus.halt()
+            bus.halt()
+            await asyncio.sleep(0.06)
+            self.assertEqual(len(session.calls), 3)
+            self.assertIn("kill-switch", session.calls[2]["instructions"])
+        finally:
+            stop_ev.set()
+            listener.cancel()
+            await asyncio.gather(listener, return_exceptions=True)
 
 
 class BrainAndWorkerTests(unittest.TestCase):
@@ -265,6 +334,24 @@ class WebServerAuthTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(r_query_ok.status, 200)
             stage_body = json.loads(r_query_ok.body)
             self.assertTrue(stage_body["identity"].startswith("stage-"))
+
+            import base64
+
+            def _jwt_claims(tok: str) -> dict:
+                payload = tok.split(".")[1]
+                payload += "=" * (-len(payload) % 4)
+                return json.loads(base64.urlsafe_b64decode(payload))
+
+            # Plain /stage stays strictly watch-only for OBS
+            self.assertFalse(_jwt_claims(stage_body["token"])["video"]["canPublish"])
+
+            # /stage?mic=1 opts into publishing mic audio
+            r_stage_mic = await handler(
+                make_mocked_request("GET", "/api/token?role=stage&mic=1&k=secret-tok")
+            )
+            self.assertEqual(r_stage_mic.status, 200)
+            stage_mic_body = json.loads(r_stage_mic.body)
+            self.assertTrue(_jwt_claims(stage_mic_body["token"])["video"]["canPublish"])
 
 
 if __name__ == "__main__":

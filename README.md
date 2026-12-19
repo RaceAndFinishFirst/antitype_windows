@@ -3,11 +3,11 @@
 Live, interactive digital clone runtime for Apple Silicon (M1 Max, 64 GB, macOS). Combines local zero-shot voice cloning, local speech-to-text, cloud real-time avatar lip-sync, and native macOS computer use behind a single LiveKit Cloud room.
 
 ## Features
-- **Local Zero-Shot Voice & STT:** 100% local Apple Silicon MLX speech (`Qwen3-TTS` unpaced 24 kHz streaming + `mlx-whisper` + Silero VAD) with barge-in interruption and automatic English/German matching.
+- **Local Zero-Shot Voice & STT:** 100% local Apple Silicon MLX speech (`Qwen3-TTS` unpaced 24 kHz streaming with cached reference speaker embeddings + single-pass `mlx-whisper` + Silero VAD) with barge-in interruption and phantom-hallucination filtering.
 - **Real-Time Avatar & Instant Webcam Snap:** Lip-synced Anam (`cara-4.1-express`) avatar over LiveKit Cloud, plus `antitype snap-avatar` / `--snap-avatar --cleanup-avatar` to mint (and optionally hard-delete on exit) an ephemeral avatar from your webcam.
 - **Conversational Brain with On-Demand Screen Eyes:** `claude-sonnet-5-5` voice brain (`effort="low"`) that tracks live task state, applies non-blocking voice redirects (`redirect_task`, `pause_task`, `resume_task`), and inspects the live desktop on demand via `look_at_screen` (reusing recent frames with zero latency overhead on non-visual turns and pruning old screenshots automatically).
-- **Autonomous macOS Computer Use ("Hands"):** Async `claude-sonnet-5-5` desktop worker (`computer_toolset_20260801`) with smooth ease-in-out cursor glides, interpolated drags, layout-independent Unicode typing (QWERTZ/QWERTY/umlauts), primary-display Retina coordinate normalization, `Active app:` feedback, and visual-verification guardrails before confirming Spotlight/launcher queries.
-- **OBS `/stage` & iPhone `/phone` Clients:** Token-authenticated web server serving `/stage` (60 FPS WebGL hologram scan bar + minimal frosted-glass live intent HUD for OBS) and `/phone` (mobile Safari HTTPS voice/video call UI with Push-to-Talk fallback).
+- **Autonomous macOS Computer Use ("Hands"):** Async `claude-sonnet-5-5` desktop worker (`computer_toolset_20260801`) with in-memory CoreGraphics downscaling, rolling prompt caching, smooth ease-in-out cursor glides, interpolated drags, layout-independent Unicode typing (QWERTZ/QWERTY/umlauts), primary-display Retina coordinate normalization, `Active app:` feedback, and visual-verification guardrails before confirming Spotlight queries.
+- **OBS `/stage`, Interactive `/stage?mic=1`, & iPhone `/phone` Clients:** Token-authenticated web server serving `/stage` (watch-only OBS Browser Source with 60 FPS WebGL hologram scan bar + minimal frosted-glass live intent HUD), `/stage?mic=1` (one-tab Mac browser view with a `Talk (M)` mic toggle), and `/phone` (mobile Safari HTTPS voice/video call UI with Push-to-Talk fallback). Any LiveKit room participant publishing audio (including LiveKit Playground) is linked automatically.
 - **Safety & Privacy Guards:** Independent OS-thread `Cmd+Shift+Esc` Quartz kill-switch, `[safety].blocked_apps` enforcement blocking both desktop input and screen capture when sensitive apps (`1Password`, `Keychain Access`) are frontmost, and room-locked `/api/token` auth.
 
 ## Stack (v1.2)
@@ -32,8 +32,8 @@ cp .env.example .env
 # Fill in LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET, ANTHROPIC_API_KEY, ANAM_API_KEY
 # Optionally set [avatar].avatar_id in antitype.toml (or ANAM_AVATAR_ID in .env)
 
-# 3. Add a 10-15s mono >=24 kHz voice sample + exact literal transcript:
-#    data/voice_ref.wav  and  data/voice_ref.txt
+# 3. Add an 8-12s mono 24 kHz declarative voice sample + exact literal transcript:
+#    data/voice_ref.wav  and  data/voice_ref.txt  (avoid ending on a question)
 
 # 4. Verify setup & macOS permissions
 uv run antitype onboard
@@ -49,16 +49,24 @@ uv run antitype test-voice
 uv run antitype spawn --task "Open TextEdit and draft a short coffee-break summary"
 ```
 
-## OBS `/stage` & iPhone `/phone` Setup
-- **OBS Browser Source:** Copy the authenticated `http://127.0.0.1:8787/stage?k=<token>` URL printed by `antitype spawn` (or set `ANTITYPE_WEB_TOKEN` in `.env` for a stable OBS URL across restarts). Enable **"Control audio via OBS"** and exclude browser audio from macOS desktop audio capture to prevent doubled audio. Layer native OBS **macOS Screen Capture** as a corner PiP.
+## OBS `/stage`, Interactive Mac & iPhone `/phone` Setup
+- **OBS Browser Source (`/stage`):** Copy the authenticated `http://127.0.0.1:8787/stage?k=<token>` URL printed by `antitype spawn` (or set `ANTITYPE_WEB_TOKEN` in `.env` for a stable OBS URL across restarts). Plain `/stage` is watch-only (`can_publish=false`). Enable **"Control audio via OBS"** and exclude browser audio from macOS desktop audio capture to prevent doubled audio. Layer native OBS **macOS Screen Capture** as a corner PiP.
+- **Interactive Mac Browser (`/stage?mic=1`):** Open `http://127.0.0.1:8787/stage?k=<token>&mic=1` on your Mac to watch the avatar/HUD and talk in one tab using the **Talk (M)** pill (or press `M`), with no HTTPS tunnel required.
 - **iPhone Safari (`/phone`):** iOS Safari requires HTTPS for `getUserMedia()`. Expose port `8787` privately to your own devices with `tailscale serve https / http://127.0.0.1:8787` (recommended), or use `cloudflared tunnel --url http://127.0.0.1:8787` (keep the `?k=<token>` URL private and stop the tunnel after your session). Open `<https-url>/phone?k=<token>` and tap **Call Clone**.
+- **Other LiveKit Clients:** Any non-agent participant that publishes microphone audio to the active LiveKit room (such as LiveKit Agents Playground or LiveKit SIP) is automatically linked as the active voice caller.
 
 ## Safety
 - `/api/token` requires the per-session bearer/query token (`?k=<token>` or `ANTITYPE_WEB_TOKEN`) and is locked to the active LiveKit room. Never share tunnel URLs with `?k=` publicly while desktop control is enabled.
 - Press **`Cmd+Shift+Esc`** anywhere on macOS to immediately halt all desktop input (runs on an independent Quartz OS thread outside `asyncio`).
 - Apps listed in `[safety].blocked_apps` in `antitype.toml` (e.g. `1Password`, `Keychain Access`) are refused automatically for both desktop input and screen capture.
 
-## Validation Spikes
+## Tests & Validation Spikes
+Run the fast GPU-free unit test suite (config loading, `InMemoryTaskBus`, brain/worker pruning & caching, and `/api/token` auth/room-locking):
+```bash
+uv run python -m unittest discover -s tests -v
+```
+
+Hardware/live integration spikes:
 - `spikes/gate_a_tts.py` — Local `Qwen3-TTS` TTFA & RTF benchmark
 - `spikes/gate_b_avatar.py` — `Qwen3-TTS` → Anam → LiveKit Cloud lip-sync check
 - `spikes/gate_c_interrupt.py` — 10-second utterance interruption (`≤ 1.2 s` gate)

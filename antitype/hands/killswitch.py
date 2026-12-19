@@ -21,6 +21,7 @@ class QuartzKillSwitch:
         self._on_trigger = on_trigger
         self._thread: threading.Thread | None = None
         self._runloop = None
+        self._tap = None
         self._ready = threading.Event()
         self.active = False
 
@@ -37,6 +38,14 @@ class QuartzKillSwitch:
 
     def _run(self) -> None:
         def _callback(_proxy, event_type, event, _refcon):
+            if event_type in (
+                Quartz.kCGEventTapDisabledByTimeout,
+                Quartz.kCGEventTapDisabledByUserInput,
+            ):
+                if self._tap is not None:
+                    logger.warning("Quartz kill-switch event tap disabled by macOS; re-enabling.")
+                    Quartz.CGEventTapEnable(self._tap, True)
+                return event
             if event_type == Quartz.kCGEventKeyDown:
                 keycode = Quartz.CGEventGetIntegerValueField(
                     event, Quartz.kCGKeyboardEventKeycode
@@ -69,6 +78,7 @@ class QuartzKillSwitch:
             self._ready.set()
             return
 
+        self._tap = tap
         source = Quartz.CFMachPortCreateRunLoopSource(None, tap, 0)
         self._runloop = Quartz.CFRunLoopGetCurrent()
         Quartz.CFRunLoopAddSource(self._runloop, source, Quartz.kCFRunLoopCommonModes)
@@ -79,6 +89,10 @@ class QuartzKillSwitch:
         Quartz.CFRunLoopRun()
 
     def stop(self) -> None:
+        if self._tap is not None:
+            Quartz.CGEventTapEnable(self._tap, False)
+            Quartz.CFMachPortInvalidate(self._tap)
+            self._tap = None
         if self._runloop is not None:
             Quartz.CFRunLoopStop(self._runloop)
             self._runloop = None

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from dataclasses import dataclass
 import json
 import logging
 import os
@@ -14,10 +15,21 @@ import threading
 import uuid
 
 from antitype.brain.agent import DEFAULT_PERSONA
-from antitype.config import load_config, load_dotenv_file, resolve_env
+from antitype.config import AntitypeConfig, load_config, resolve_env
 
-logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger("antitype.cli")
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+@dataclass
+class _SpawnOptions:
+    task: str
+    no_hands: bool
+    max_steps: int
+    greeting: str
+    avatar_id: str
+    ephemeral_avatar_id: str = ""
 
 
 def _cmd_onboard() -> int:
@@ -73,9 +85,10 @@ def _cmd_onboard() -> int:
 def _cmd_test_voice() -> int:
     cfg = load_config()
     ref_text = Path(cfg.voice.ref_text_path).read_text(encoding="utf-8").strip()
+    spike_script = _REPO_ROOT / "spikes" / "gate_a_tts.py"
     cmd = [
         sys.executable,
-        "spikes/gate_a_tts.py",
+        str(spike_script),
         "--model",
         cfg.voice.model,
         "--ref-audio",
@@ -93,7 +106,6 @@ def _cmd_test_voice() -> int:
 def _cmd_serve(host: str, port: int) -> int:
     from antitype.web_server import resolve_web_auth_token, start_web_server
 
-    load_dotenv_file()
     cfg = load_config()
     auth_token = resolve_web_auth_token()
 
@@ -120,6 +132,7 @@ def _cmd_serve(host: str, port: int) -> int:
 
 
 def _start_web_background(
+    cfg: AntitypeConfig,
     host: str,
     port: int,
     *,
@@ -127,8 +140,6 @@ def _start_web_background(
     auth_token: str | None = None,
 ) -> None:
     from antitype.web_server import start_web_server
-
-    cfg = load_config()
 
     def _runner() -> None:
         loop = asyncio.new_event_loop()
@@ -165,234 +176,256 @@ def _is_viewer_or_caller(identity: str) -> bool:
     return bool(identity) and not identity.startswith("agent-") and identity != "anam-avatar-agent"
 
 
-async def _spawn_entrypoint(ctx) -> None:
-    global _ACTIVE_ROOM
-    from livekit.agents import AgentSession, stt
-    from livekit.agents._exceptions import APIStatusError
-    from livekit.agents.voice import room_io
-    from livekit.agents.voice.turn import InterruptionOptions, TurnHandlingOptions
-    from livekit.plugins import anam, silero
+def _make_spawn_entrypoint(cfg: AntitypeConfig, opts: _SpawnOptions):
+    async def _spawn_entrypoint(ctx) -> None:
+        global _ACTIVE_ROOM
+        from livekit import rtc
+        from livekit.agents import AgentSession, stt
+        from livekit.agents._exceptions import APIStatusError
+        from livekit.agents.voice import room_io
+        from livekit.agents.voice.turn import (
+            EndpointingOptions,
+            InterruptionOptions,
+            TurnHandlingOptions,
+        )
+        from livekit.plugins import anam, silero
 
-    from antitype.brain import AntitypeAgent, build_brain_llm, load_persona
-    from antitype.bus import InMemoryTaskBus
-    from antitype.hands import ComputerUseWorker, MacDesktopController, QuartzKillSwitch
-    from antitype.stt import MlxWhisperSTT
-    from antitype.voice import QwenLiveKitTTS, wrap_livekit_tts
+        from antitype.brain import AntitypeAgent, build_brain_llm, load_persona
+        from antitype.bus import InMemoryTaskBus
+        from antitype.hands import ComputerUseWorker, MacDesktopController, QuartzKillSwitch
+        from antitype.stt import MlxWhisperSTT
+        from antitype.voice import QwenLiveKitTTS, wrap_livekit_tts
 
-    room_name = getattr(getattr(ctx, "room", None), "name", "unknown")
-    with _ACTIVE_ROOM_LOCK:
-        if _ACTIVE_ROOM is not None:
-            if _ACTIVE_ROOM == room_name:
-                logger.debug(
-                    "Session already active in room %r; ignoring extra dispatch.",
-                    room_name,
-                )
-            else:
-                logger.warning(
-                    "Skipping duplicate room %r — active session already running in %r "
-                    "(Anam free tier allows 1 concurrent session; close other Console / /stage tabs).",
-                    room_name,
-                    _ACTIVE_ROOM,
-                )
-            return
-        _ACTIVE_ROOM = room_name
-
-    task = os.environ.get("ANTITYPE_TASK", "Assist on the desktop")
-    no_hands = os.environ.get("ANTITYPE_NO_HANDS", "0") == "1"
-    max_steps = int(os.environ.get("ANTITYPE_MAX_STEPS", "25"))
-
-    cfg = load_config()
-    anam_api_key = resolve_env(cfg.avatar.api_key_env)
-    avatar_id = os.environ.get("ANAM_AVATAR_ID", cfg.avatar.avatar_id).strip()
-    if not avatar_id:
+        room_name = getattr(getattr(ctx, "room", None), "name", "unknown")
         with _ACTIVE_ROOM_LOCK:
-            _ACTIVE_ROOM = None
-        raise RuntimeError("Missing Anam avatar_id in antitype.toml or ANAM_AVATAR_ID.")
-
-    await ctx.connect()
-    bus = InMemoryTaskBus(task=task, status="running", last_step="Starting task")
-
-    desktop = MacDesktopController(blocked_apps=cfg.safety.blocked_apps)
-    killswitch = QuartzKillSwitch(on_trigger=lambda: (desktop.halt(), bus.halt()))
-    killswitch.start()
-
-    async def _forward_bus_events() -> None:
-        async for ev in bus.events():
-            try:
-                payload = json.dumps(ev).encode("utf-8")
-                await ctx.room.local_participant.publish_data(
-                    payload, reliable=True, topic="antitype.events"
-                )
-            except Exception:
-                logger.debug("Data-channel publish skipped", exc_info=True)
-
-    forward_task = asyncio.create_task(_forward_bus_events())
-    hands_task: asyncio.Task[None] | None = None
-    session: AgentSession | None = None
-    done_ev = asyncio.Event()
-    grace_task: asyncio.Task[None] | None = None
-
-    try:
-        whisper_stt = MlxWhisperSTT.from_config(cfg.stt)
-        qwen_tts = QwenLiveKitTTS.from_config(cfg.voice)
-        await whisper_stt.warmup()
-        await qwen_tts.warmup()
-
-        vad = silero.VAD.load(min_silence_duration=cfg.stt.vad_silence_ms / 1000.0)
-        session = AgentSession(
-            stt=stt.StreamAdapter(stt=whisper_stt, vad=vad),
-            vad=vad,
-            llm=build_brain_llm(cfg.anthropic),
-            tts=wrap_livekit_tts(qwen_tts),
-            turn_handling=TurnHandlingOptions(
-                interruption=InterruptionOptions(
-                    enabled=cfg.avatar.allow_interruptions,
-                    resume_false_interruption=cfg.avatar.resume_false_interruption,
-                    min_duration=0.35,
-                )
-            ),
-        )
-
-        @session.on("agent_state_changed")
-        def _on_agent_state(ev: object) -> None:
-            if getattr(ev, "new_state", None) == "speaking":
-                asyncio.create_task(bus.emit("speaking_start"))
-
-        avatar = anam.AvatarSession(
-            persona_config=anam.PersonaConfig(
-                name="Antitype",
-                avatarId=avatar_id,
-                avatarModel=cfg.avatar.avatar_model or None,
-            ),
-            api_key=anam_api_key,
-        )
-        try:
-            await avatar.start(session, room=ctx.room)
-        except APIStatusError as exc:
-            if exc.status_code == 429:
-                logger.error(
-                    "Anam 429 Concurrent session limit reached — close any other open LiveKit Console "
-                    "or /stage tab and wait ~10s before reconnecting."
-                )
-                return
-            raise
-
-        await session.start(
-            room=ctx.room,
-            agent=AntitypeAgent(bus=bus, instructions=load_persona()),
-            room_options=room_io.RoomOptions(close_on_disconnect=False),
-        )
-
-        @ctx.room.on("participant_connected")
-        def _on_participant_connected(participant: object) -> None:
-            nonlocal grace_task
-            ident = getattr(participant, "identity", "")
-            if grace_task is not None and not grace_task.done() and _is_viewer_or_caller(ident):
-                grace_task.cancel()
-                grace_task = None
-            if ident.startswith("phone-"):
-                logger.info("Linking RoomIO audio input to iPhone caller %r", ident)
-                if session is not None and session.room_io is not None:
-                    session.room_io.set_participant(ident)
-                asyncio.create_task(bus.emit("call_connected", {"caller": ident}))
-
-        @ctx.room.on("participant_disconnected")
-        def _on_participant_disconnected(_participant: object) -> None:
-            nonlocal grace_task
-            remaining = [
-                p.identity
-                for p in ctx.room.remote_participants.values()
-                if _is_viewer_or_caller(p.identity)
-            ]
-            if not remaining and grace_task is None:
-                async def _grace_shutdown() -> None:
-                    await asyncio.sleep(5.0)
-                    still_none = not any(
-                        _is_viewer_or_caller(p.identity)
-                        for p in ctx.room.remote_participants.values()
+            if _ACTIVE_ROOM is not None:
+                if _ACTIVE_ROOM == room_name:
+                    logger.debug(
+                        "Session already active in room %r; ignoring extra dispatch.",
+                        room_name,
                     )
-                    if still_none:
-                        logger.info("All viewers/callers left room %r; closing session cleanly.", room_name)
-                        done_ev.set()
+                else:
+                    logger.warning(
+                        "Skipping duplicate room %r — active session already running in %r "
+                        "(Anam free tier allows 1 concurrent session; close other Console / /stage tabs).",
+                        room_name,
+                        _ACTIVE_ROOM,
+                    )
+                return
+            _ACTIVE_ROOM = room_name
 
-                grace_task = asyncio.create_task(_grace_shutdown())
+        forward_task: asyncio.Task[None] | None = None
+        hands_task: asyncio.Task[None] | None = None
+        grace_task: asyncio.Task[None] | None = None
+        session: AgentSession | None = None
+        killswitch: QuartzKillSwitch | None = None
+        anam_api_key = ""
+        connected = False
 
-        @ctx.room.on("disconnected")
-        def _on_room_disconnected() -> None:
-            done_ev.set()
-
-        await bus.emit("spawn", {"task": task})
-
-        # Wait until Anam's video track is published + 1.0s settle so /stage renders
-        # the avatar visibly BEFORE the first spoken word plays.
-        deadline = asyncio.get_running_loop().time() + 6.0
-        while asyncio.get_running_loop().time() < deadline:
-            anam_p = next(
-                (
-                    p
-                    for p in ctx.room.remote_participants.values()
-                    if p.identity == "anam-avatar-agent"
-                ),
-                None,
-            )
-            if anam_p is not None and any(
-                getattr(pub, "kind", None) == 1 or str(getattr(pub, "kind", "")).endswith("VIDEO")
-                for pub in anam_p.track_publications.values()
-            ):
-                break
-            await asyncio.sleep(0.1)
-        await asyncio.sleep(1.0)
-
-        # Finish the intro cleanly before keyboard noise starts
-        greeting = os.environ.get(
-            "ANTITYPE_GREETING",
-            "I'm the clone. And I'll start with my task on this computer now.",
-        )
-        await session.say(
-            greeting,
-            allow_interruptions=False,
-        )
-
-        if not no_hands:
-            worker = ComputerUseWorker(cfg=cfg.anthropic, desktop=desktop, bus=bus)
-            hands_task = asyncio.create_task(
-                worker.run(max_steps=max_steps, stay_alive_for_redirects=True)
-            )
-
-        await done_ev.wait()
-    finally:
-        if grace_task is not None and not grace_task.done():
-            grace_task.cancel()
-        if hands_task is not None and not hands_task.done():
-            hands_task.cancel()
-        forward_task.cancel()
-        if session is not None and hasattr(session, "aclose"):
-            try:
-                await session.aclose()
-            except Exception:
-                logger.debug("session.aclose() skipped", exc_info=True)
         try:
-            from livekit import api as lk_api
+            anam_api_key = resolve_env(cfg.avatar.api_key_env)
+            avatar_id = opts.avatar_id
+            if not avatar_id:
+                raise RuntimeError("Missing Anam avatar_id in antitype.toml or ANAM_AVATAR_ID.")
 
-            async with lk_api.LiveKitAPI() as lk:
-                await lk.room.delete_room(lk_api.DeleteRoomRequest(room=room_name))
-        except Exception:
-            logger.debug("delete_room cleanup skipped", exc_info=True)
-        ephemeral_id = os.environ.get("ANTITYPE_EPHEMERAL_AVATAR_ID", "").strip()
-        if ephemeral_id:
+            await ctx.connect()
+            connected = True
+            bus = InMemoryTaskBus(task=opts.task, status="running", last_step="Starting task")
+
+            desktop = MacDesktopController(blocked_apps=cfg.safety.blocked_apps)
+            killswitch = QuartzKillSwitch(on_trigger=lambda: (desktop.halt(), bus.halt()))
+            killswitch.start()
+
+            async def _forward_bus_events() -> None:
+                async for ev in bus.events():
+                    try:
+                        payload = json.dumps(ev).encode("utf-8")
+                        await ctx.room.local_participant.publish_data(
+                            payload, reliable=True, topic="antitype.events"
+                        )
+                    except Exception:
+                        logger.debug("Data-channel publish skipped", exc_info=True)
+
+            forward_task = asyncio.create_task(_forward_bus_events())
+            done_ev = asyncio.Event()
+
+            brain_llm = build_brain_llm(cfg.anthropic)
+            brain_llm.prewarm()
+
+            whisper_stt = MlxWhisperSTT.from_config(cfg.stt)
+            qwen_tts = QwenLiveKitTTS.from_config(cfg.voice)
+            await whisper_stt.warmup()
+            await qwen_tts.warmup()
+
+            vad_silence_s = cfg.stt.vad_silence_ms / 1000.0
+            vad = silero.VAD.load(min_silence_duration=vad_silence_s)
+            session = AgentSession(
+                stt=stt.StreamAdapter(stt=whisper_stt, vad=vad),
+                vad=vad,
+                llm=brain_llm,
+                tts=wrap_livekit_tts(qwen_tts),
+                turn_handling=TurnHandlingOptions(
+                    endpointing=EndpointingOptions(min_delay=vad_silence_s),
+                    interruption=InterruptionOptions(
+                        enabled=cfg.avatar.allow_interruptions,
+                        resume_false_interruption=cfg.avatar.resume_false_interruption,
+                        min_duration=0.35,
+                    ),
+                ),
+            )
+
+            @session.on("agent_state_changed")
+            def _on_agent_state(ev: object) -> None:
+                if getattr(ev, "new_state", None) == "speaking":
+                    bus.emit("speaking_start")
+
+            avatar = anam.AvatarSession(
+                persona_config=anam.PersonaConfig(
+                    name="Antitype",
+                    avatarId=avatar_id,
+                    avatarModel=cfg.avatar.avatar_model or None,
+                ),
+                api_key=anam_api_key,
+            )
             try:
-                from antitype.avatar_snap import delete_anam_avatar
+                await avatar.start(session, room=ctx.room)
+            except APIStatusError as exc:
+                if exc.status_code == 429:
+                    logger.error(
+                        "Anam 429 Concurrent session limit reached — close any other open LiveKit Console "
+                        "or /stage tab and wait ~10s before reconnecting."
+                    )
+                    return
+                raise
 
-                await asyncio.sleep(1.0)
-                await asyncio.to_thread(
-                    delete_anam_avatar, ephemeral_id, api_key=anam_api_key, hard=True
+            await session.start(
+                room=ctx.room,
+                agent=AntitypeAgent(bus=bus, desktop=desktop, instructions=load_persona()),
+                room_options=room_io.RoomOptions(close_on_disconnect=False),
+            )
+
+            def _attach_phone_caller(ident: str) -> None:
+                if ident.startswith("phone-"):
+                    logger.info("Linking RoomIO audio input to iPhone caller %r", ident)
+                    if session is not None and session.room_io is not None:
+                        session.room_io.set_participant(ident)
+                    bus.emit("call_connected", {"caller": ident})
+
+            @ctx.room.on("participant_connected")
+            def _on_participant_connected(participant: object) -> None:
+                nonlocal grace_task
+                ident = getattr(participant, "identity", "")
+                if grace_task is not None and not grace_task.done() and _is_viewer_or_caller(ident):
+                    grace_task.cancel()
+                    grace_task = None
+                _attach_phone_caller(ident)
+
+            # Handle any /phone caller that joined while local MLX models were warming up.
+            for existing in ctx.room.remote_participants.values():
+                _attach_phone_caller(getattr(existing, "identity", ""))
+
+            @ctx.room.on("participant_disconnected")
+            def _on_participant_disconnected(_participant: object) -> None:
+                nonlocal grace_task
+                remaining = [
+                    p.identity
+                    for p in ctx.room.remote_participants.values()
+                    if _is_viewer_or_caller(p.identity)
+                ]
+                if not remaining and grace_task is None:
+                    async def _grace_shutdown() -> None:
+                        await asyncio.sleep(5.0)
+                        still_none = not any(
+                            _is_viewer_or_caller(p.identity)
+                            for p in ctx.room.remote_participants.values()
+                        )
+                        if still_none:
+                            logger.info("All viewers/callers left room %r; closing session cleanly.", room_name)
+                            done_ev.set()
+
+                    grace_task = asyncio.create_task(_grace_shutdown())
+
+            @ctx.room.on("disconnected")
+            def _on_room_disconnected() -> None:
+                done_ev.set()
+
+            bus.emit("spawn", {"task": opts.task})
+
+            # Wait until Anam's VIDEO track is published + brief settle so /stage renders
+            # the avatar visibly BEFORE the first spoken word plays.
+            deadline = asyncio.get_running_loop().time() + 6.0
+            while asyncio.get_running_loop().time() < deadline:
+                anam_p = next(
+                    (
+                        p
+                        for p in ctx.room.remote_participants.values()
+                        if p.identity == "anam-avatar-agent"
+                    ),
+                    None,
                 )
-            except Exception:
-                logger.debug("ephemeral avatar hard-delete skipped", exc_info=True)
-        killswitch.stop()
-        with _ACTIVE_ROOM_LOCK:
-            if _ACTIVE_ROOM == room_name:
-                _ACTIVE_ROOM = None
+                if anam_p is not None and any(
+                    getattr(pub, "kind", None) == rtc.TrackKind.KIND_VIDEO
+                    for pub in anam_p.track_publications.values()
+                ):
+                    break
+                await asyncio.sleep(0.1)
+            await asyncio.sleep(0.5)
+
+            # Finish the intro cleanly before keyboard noise starts
+            await session.say(
+                opts.greeting,
+                allow_interruptions=False,
+            )
+
+            if not opts.no_hands:
+                worker = ComputerUseWorker(cfg=cfg.anthropic, desktop=desktop, bus=bus)
+                hands_task = asyncio.create_task(
+                    worker.run(max_steps=opts.max_steps, stay_alive_for_redirects=True)
+                )
+
+            await done_ev.wait()
+        finally:
+            pending_tasks = [
+                t
+                for t in (grace_task, hands_task, forward_task)
+                if t is not None and not t.done()
+            ]
+            for t in pending_tasks:
+                t.cancel()
+            if pending_tasks:
+                await asyncio.gather(*pending_tasks, return_exceptions=True)
+            if session is not None and hasattr(session, "aclose"):
+                try:
+                    await session.aclose()
+                except Exception:
+                    logger.debug("session.aclose() skipped", exc_info=True)
+            if connected:
+                try:
+                    from livekit import api as lk_api
+
+                    async with lk_api.LiveKitAPI() as lk:
+                        await lk.room.delete_room(lk_api.DeleteRoomRequest(room=room_name))
+                except Exception:
+                    logger.debug("delete_room cleanup skipped", exc_info=True)
+            if opts.ephemeral_avatar_id and anam_api_key:
+                ephemeral_id = opts.ephemeral_avatar_id
+                opts.ephemeral_avatar_id = ""
+                try:
+                    from antitype.avatar_snap import delete_anam_avatar
+
+                    await asyncio.sleep(1.0)
+                    await asyncio.to_thread(
+                        delete_anam_avatar, ephemeral_id, api_key=anam_api_key, hard=True
+                    )
+                except Exception:
+                    logger.debug("ephemeral avatar hard-delete skipped", exc_info=True)
+            if killswitch is not None:
+                killswitch.stop()
+            with _ACTIVE_ROOM_LOCK:
+                if _ACTIVE_ROOM == room_name:
+                    _ACTIVE_ROOM = None
+
+    return _spawn_entrypoint
 
 
 def _cmd_snap_avatar(
@@ -460,38 +493,40 @@ def _cmd_spawn(
     countdown: int = 3,
     greeting: str = "I'm the clone. And I'll start with my task on this computer now.",
 ) -> int:
-    load_dotenv_file()
     cfg = load_config()
 
-    os.environ.pop("ANTITYPE_EPHEMERAL_AVATAR_ID", None)
+    avatar_id = os.environ.get("ANAM_AVATAR_ID", cfg.avatar.avatar_id).strip()
+    ephemeral_avatar_id = ""
+    anam_api_key = ""
     if snap_avatar:
         from antitype.avatar_snap import snap_and_register_avatar
 
-        api_key = resolve_env(cfg.avatar.api_key_env)
-        new_avatar_id = snap_and_register_avatar(
-            api_key=api_key,
+        anam_api_key = resolve_env(cfg.avatar.api_key_env)
+        avatar_id = snap_and_register_avatar(
+            api_key=anam_api_key,
             camera=camera,
             countdown=countdown,
             save_to_config=not cleanup_avatar,
         )
-        os.environ["ANAM_AVATAR_ID"] = new_avatar_id
         if cleanup_avatar:
-            os.environ["ANTITYPE_EPHEMERAL_AVATAR_ID"] = new_avatar_id
+            ephemeral_avatar_id = avatar_id
 
     active_room = f"{cfg.livekit.room_name}-{uuid.uuid4().hex[:6]}"
-
-    os.environ["ANTITYPE_ROOM"] = active_room
-    os.environ["ANTITYPE_TASK"] = task
-    os.environ["ANTITYPE_NO_HANDS"] = "1" if no_hands else "0"
-    os.environ["ANTITYPE_MAX_STEPS"] = str(max_steps)
-    os.environ["ANTITYPE_GREETING"] = greeting
+    opts = _SpawnOptions(
+        task=task,
+        no_hands=no_hands,
+        max_steps=max_steps,
+        greeting=greeting,
+        avatar_id=avatar_id,
+        ephemeral_avatar_id=ephemeral_avatar_id,
+    )
 
     if not no_web:
         from antitype.web_server import resolve_web_auth_token
 
         auth_token = resolve_web_auth_token()
         _start_web_background(
-            "127.0.0.1", port, default_room=active_room, auth_token=auth_token
+            cfg, "127.0.0.1", port, default_room=active_room, auth_token=auth_token
         )
         print(f"\nLiveKit Room:     {active_room}")
         print(f"OBS /stage URL:   http://127.0.0.1:{port}/stage?k={auth_token}")
@@ -507,14 +542,22 @@ def _cmd_spawn(
     import antitype.brain as _brain  # noqa: F401
 
     server = AgentServer(job_executor_type=JobExecutorType.THREAD)
-    server.rtc_session()(_spawn_entrypoint)
+    server.rtc_session()(_make_spawn_entrypoint(cfg, opts))
 
     sys.argv = [sys.argv[0], "dev"]
-    cli.run_app(server)
+    try:
+        cli.run_app(server)
+    finally:
+        if opts.ephemeral_avatar_id and anam_api_key:
+            from antitype.avatar_snap import delete_anam_avatar
+
+            delete_anam_avatar(opts.ephemeral_avatar_id, api_key=anam_api_key, hard=True)
+            opts.ephemeral_avatar_id = ""
     return 0
 
 
 def main() -> int:
+    logging.basicConfig(level=logging.INFO)
     parser = argparse.ArgumentParser(prog="antitype", description="Antitype digital clone runtime.")
     sub = parser.add_subparsers(dest="command", required=True)
 

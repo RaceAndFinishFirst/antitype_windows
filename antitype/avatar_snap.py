@@ -68,69 +68,32 @@ def capture_webcam_photo(
     # Capture native Apple CoreVideo bgr0 (matches Photo Booth / OBS color pipeline;
     # avoids ffmpeg's uyvy422 default which lifts blacks to washed-out purple/green).
     # Discard the first 60 warmup frames (~2.0s) so USB webcam auto-white-balance settles.
-    vf_filter = "select=eq(n\\,60)"
-    attempts = [
-        [
-            "ffmpeg",
-            "-y",
-            "-f",
-            "avfoundation",
-            "-framerate",
-            "30",
-            "-video_size",
-            "1920x1080",
-            "-pixel_format",
-            "bgr0",
-            "-i",
-            f"{camera}:none",
-            "-vf",
-            vf_filter,
-            "-vframes",
-            "1",
-            "-q:v",
-            "2",
-            str(output_path),
-        ],
-        [
-            "ffmpeg",
-            "-y",
-            "-f",
-            "avfoundation",
-            "-framerate",
-            "30",
-            "-pixel_format",
-            "bgr0",
-            "-i",
-            f"{camera}:none",
-            "-vf",
-            vf_filter,
-            "-vframes",
-            "1",
-            "-q:v",
-            "2",
-            str(output_path),
-        ],
-        [
-            "ffmpeg",
-            "-y",
-            "-f",
-            "avfoundation",
-            "-framerate",
-            "30",
-            "-i",
-            f"{camera}:none",
-            "-vf",
-            vf_filter,
-            "-vframes",
-            "1",
-            "-q:v",
-            "2",
-            str(output_path),
-        ],
+    input_variants: list[list[str]] = [
+        ["-video_size", "1920x1080", "-pixel_format", "bgr0"],
+        ["-pixel_format", "bgr0"],
+        [],
     ]
 
     last_err = ""
-    for cmd in attempts:
+    for extra_args in input_variants:
+        cmd = [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "avfoundation",
+            "-framerate",
+            "30",
+            *extra_args,
+            "-i",
+            f"{camera}:none",
+            "-vf",
+            "select=eq(n\\,60)",
+            "-vframes",
+            "1",
+            "-q:v",
+            "2",
+            str(output_path),
+        ]
         proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
         if proc.returncode == 0 and output_path.is_file() and output_path.stat().st_size > 0:
             logger.info(

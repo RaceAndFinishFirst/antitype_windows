@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import logging
-import math
 import time
 import uuid
 
@@ -18,9 +17,12 @@ from livekit.agents import (
     stt,
 )
 from livekit.agents.utils import AudioBuffer
+import mlx.core as mx
 import mlx_whisper
+from mlx_whisper.audio import N_FRAMES, N_SAMPLES, log_mel_spectrogram, pad_or_trim
+from mlx_whisper.decoding import DecodingOptions
+from mlx_whisper.transcribe import ModelHolder
 import numpy as np
-from scipy.signal import resample_poly
 
 from antitype.config import SttConfig
 from antitype.mlx_worker import get_mlx_executor
@@ -28,18 +30,27 @@ from antitype.mlx_worker import get_mlx_executor
 logger = logging.getLogger(__name__)
 
 TARGET_SAMPLE_RATE = 16000
+_NO_SPEECH_THRESHOLD = 0.6
+_LOGPROB_THRESHOLD = -1.0
 
 
 def _audio_buffer_to_16k_f32(buffer: AudioBuffer) -> np.ndarray:
     frame = rtc.combine_audio_frames(buffer)
+    if frame.samples_per_channel == 0:
+        return np.zeros(0, dtype=np.float32)
+    if frame.sample_rate != TARGET_SAMPLE_RATE:
+        resampler = rtc.AudioResampler(
+            input_rate=frame.sample_rate,
+            output_rate=TARGET_SAMPLE_RATE,
+            num_channels=frame.num_channels,
+        )
+        frames = resampler.push(frame) + resampler.flush()
+        if not frames:
+            return np.zeros(0, dtype=np.float32)
+        frame = rtc.combine_audio_frames(frames)
     pcm = np.frombuffer(frame.data, dtype=np.int16).astype(np.float32) / 32768.0
     if frame.num_channels > 1:
         pcm = pcm.reshape(-1, frame.num_channels).mean(axis=1)
-    if frame.sample_rate != TARGET_SAMPLE_RATE and pcm.size > 0:
-        g = math.gcd(TARGET_SAMPLE_RATE, frame.sample_rate)
-        pcm = resample_poly(
-            pcm, TARGET_SAMPLE_RATE // g, frame.sample_rate // g
-        ).astype(np.float32)
     return np.ascontiguousarray(pcm, dtype=np.float32)
 
 
@@ -77,6 +88,32 @@ class MlxWhisperSTT(stt.STT):
     def _transcribe_sync(
         self, audio_16k: np.ndarray, language: str | None
     ) -> tuple[str, str]:
+        # Fast path for <= 30s utterances (99%+ of VAD turns): run a single encoder pass
+        # via model.decode() instead of mlx_whisper.transcribe(), which runs the full
+        # Whisper encoder TWICE when language=None (once for detect_language, once for decode).
+        if audio_16k.size <= N_SAMPLES:
+            model = ModelHolder.get_model(self.model_id, mx.float16)
+            padded = pad_or_trim(mx.array(audio_16k, dtype=mx.float32), N_SAMPLES)
+            mel = log_mel_spectrogram(padded, n_mels=model.dims.n_mels)
+            mel_segment = pad_or_trim(mel, N_FRAMES, axis=-2).astype(mx.float16)
+            decode_lang = language or (None if model.is_multilingual else "en")
+            result = model.decode(
+                mel_segment,
+                DecodingOptions(
+                    language=decode_lang,
+                    temperature=0.0,
+                    without_timestamps=True,
+                    fp16=True,
+                ),
+            )
+            detected_lang = str(result.language or language or "en")
+            if (
+                result.no_speech_prob > _NO_SPEECH_THRESHOLD
+                and result.avg_logprob < _LOGPROB_THRESHOLD
+            ):
+                return "", detected_lang
+            return str(result.text or "").strip(), detected_lang
+
         kwargs: dict[str, object] = {
             "path_or_hf_repo": self.model_id,
             "condition_on_previous_text": False,

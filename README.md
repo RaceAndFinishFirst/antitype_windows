@@ -2,6 +2,14 @@
 
 Live, interactive digital clone runtime for Apple Silicon (M1 Max, 64 GB, macOS). Combines local zero-shot voice cloning, local speech-to-text, cloud real-time avatar lip-sync, and native macOS computer use behind a single LiveKit Cloud room.
 
+## Features
+- **Local Zero-Shot Voice & STT:** 100% local Apple Silicon MLX speech (`Qwen3-TTS` unpaced 24 kHz streaming + `mlx-whisper` + Silero VAD) with barge-in interruption and automatic English/German matching.
+- **Real-Time Avatar & Instant Webcam Snap:** Lip-synced Anam (`cara-4.1-express`) avatar over LiveKit Cloud, plus `antitype snap-avatar` / `--snap-avatar --cleanup-avatar` to mint (and optionally hard-delete on exit) an ephemeral avatar from your webcam.
+- **Conversational Brain with On-Demand Screen Eyes:** `claude-sonnet-5-5` voice brain (`effort="low"`) that tracks live task state, applies non-blocking voice redirects (`redirect_task`, `pause_task`, `resume_task`), and inspects the live desktop on demand via `look_at_screen` (reusing recent frames with zero latency overhead on non-visual turns and pruning old screenshots automatically).
+- **Autonomous macOS Computer Use ("Hands"):** Async `claude-sonnet-5-5` desktop worker (`computer_toolset_20260801`) with smooth ease-in-out cursor glides, interpolated drags, layout-independent Unicode typing (QWERTZ/QWERTY/umlauts), primary-display Retina coordinate normalization, `Active app:` feedback, and visual-verification guardrails before confirming Spotlight/launcher queries.
+- **OBS `/stage` & iPhone `/phone` Clients:** Token-authenticated web server serving `/stage` (60 FPS WebGL hologram scan bar + minimal frosted-glass live intent HUD for OBS) and `/phone` (mobile Safari HTTPS voice/video call UI with Push-to-Talk fallback).
+- **Safety & Privacy Guards:** Independent OS-thread `Cmd+Shift+Esc` Quartz kill-switch, `[safety].blocked_apps` enforcement blocking both desktop input and screen capture when sensitive apps (`1Password`, `Keychain Access`) are frontmost, and room-locked `/api/token` auth.
+
 ## Stack (v1.2)
 - **Voice & STT (100% local MLX):** `Qwen3-TTS-12Hz-1.7B-Base-bf16` (24 kHz mono unpaced streaming) + `mlx-whisper` (`whisper-large-v3-turbo`) + Silero VAD, serialized on a single MLX GPU worker thread.
 - **Brain & Hands:** Anthropic `claude-sonnet-5-5` (`effort="low"` conversational brain with `TaskBus` tools; `effort="medium"` async macOS computer-use worker using `computer_toolset_20260801`).
@@ -48,7 +56,7 @@ uv run antitype spawn --task "Open TextEdit and draft a short coffee-break summa
 ## Safety
 - `/api/token` requires the per-session bearer/query token (`?k=<token>` or `ANTITYPE_WEB_TOKEN`) and is locked to the active LiveKit room. Never share tunnel URLs with `?k=` publicly while desktop control is enabled.
 - Press **`Cmd+Shift+Esc`** anywhere on macOS to immediately halt all desktop input (runs on an independent Quartz OS thread outside `asyncio`).
-- Apps listed in `[safety].blocked_apps` in `antitype.toml` (e.g. `1Password`, `Keychain Access`) are refused automatically.
+- Apps listed in `[safety].blocked_apps` in `antitype.toml` (e.g. `1Password`, `Keychain Access`) are refused automatically for both desktop input and screen capture.
 
 ## Validation Spikes
 - `spikes/gate_a_tts.py` — Local `Qwen3-TTS` TTFA & RTF benchmark

@@ -2,10 +2,16 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
+import logging
 import os
 from pathlib import Path
 import tomllib
+from typing import Any, TypeVar
+
+logger = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
 
 
 @dataclass(frozen=True)
@@ -38,12 +44,11 @@ class VoiceConfig:
 @dataclass(frozen=True)
 class SttConfig:
     model: str = "mlx-community/whisper-large-v3-turbo"
-    vad_silence_ms: int = 500
+    vad_silence_ms: int = 350
 
 
 @dataclass(frozen=True)
 class AvatarConfig:
-    provider: str = "anam"
     api_key_env: str = "ANAM_API_KEY"
     avatar_id: str = ""
     avatar_model: str = "cara-4.1-express"
@@ -60,8 +65,6 @@ class UiConfig:
 
 @dataclass(frozen=True)
 class SafetyConfig:
-    kill_switch: str = "cmd+shift+escape"
-    allow_shell_tool: bool = False
     blocked_apps: list[str] = field(default_factory=lambda: ["1Password", "Keychain Access"])
 
 
@@ -76,6 +79,18 @@ class AntitypeConfig:
     safety: SafetyConfig
 
 
+def _build_section(cls: type[_T], section: str, values: dict[str, Any]) -> _T:
+    known = {f.name for f in fields(cls)}  # type: ignore[arg-type]
+    unknown = set(values) - known
+    if unknown:
+        logger.warning(
+            "Ignoring unknown config keys in [%s]: %s",
+            section,
+            ", ".join(sorted(unknown)),
+        )
+    return cls(**{k: v for k, v in values.items() if k in known})
+
+
 def load_dotenv_file(path: Path = Path(".env")) -> None:
     """Load KEY=VALUE pairs from .env without overriding existing environment variables."""
     if not path.is_file():
@@ -86,7 +101,9 @@ def load_dotenv_file(path: Path = Path(".env")) -> None:
             continue
         key, value = line.split("=", 1)
         key = key.strip()
-        value = value.strip().strip('"').strip("'")
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ('"', "'"):
+            value = value[1:-1]
         if key:
             os.environ.setdefault(key, value)
 
@@ -109,11 +126,11 @@ def load_config(
     load_dotenv_file(dotenv_path)
     raw = tomllib.loads(path.read_text(encoding="utf-8"))
     return AntitypeConfig(
-        livekit=LiveKitConfig(**raw.get("livekit", {})),
-        anthropic=AnthropicConfig(**raw.get("anthropic", {})),
-        voice=VoiceConfig(**raw.get("voice", {})),
-        stt=SttConfig(**raw.get("stt", {})),
-        avatar=AvatarConfig(**raw.get("avatar", {})),
-        ui=UiConfig(**raw.get("ui", {})),
-        safety=SafetyConfig(**raw.get("safety", {})),
+        livekit=_build_section(LiveKitConfig, "livekit", raw.get("livekit", {})),
+        anthropic=_build_section(AnthropicConfig, "anthropic", raw.get("anthropic", {})),
+        voice=_build_section(VoiceConfig, "voice", raw.get("voice", {})),
+        stt=_build_section(SttConfig, "stt", raw.get("stt", {})),
+        avatar=_build_section(AvatarConfig, "avatar", raw.get("avatar", {})),
+        ui=_build_section(UiConfig, "ui", raw.get("ui", {})),
+        safety=_build_section(SafetyConfig, "safety", raw.get("safety", {})),
     )

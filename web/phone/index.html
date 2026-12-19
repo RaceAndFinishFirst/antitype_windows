@@ -150,7 +150,6 @@
 </head>
 <body>
   <video id="avatar" autoplay playsinline></video>
-  <audio id="avatarAudio" autoplay></audio>
   <div id="scanBar"></div>
 
   <div class="top-bar">
@@ -173,7 +172,6 @@
   <script src="https://cdn.jsdelivr.net/npm/livekit-client@2/dist/livekit-client.umd.min.js"></script>
   <script>
     const videoEl = document.getElementById("avatar");
-    const audioEl = document.getElementById("avatarAudio");
     const scanBar = document.getElementById("scanBar");
     const statusEl = document.getElementById("status");
     const callBtn = document.getElementById("callBtn");
@@ -187,6 +185,9 @@
 
     let room = null;
     let pttMode = false;
+    let ambientTimer = null;
+    let ambientIntervalMs = 5000;
+    let micQueue = Promise.resolve();
 
     function triggerScan() {
       scanBar.classList.remove("sweeping");
@@ -194,42 +195,76 @@
       scanBar.classList.add("sweeping");
     }
 
+    function stopAmbient() {
+      if (ambientTimer !== null) {
+        clearInterval(ambientTimer);
+        ambientTimer = null;
+      }
+    }
+
+    function startAmbient() {
+      stopAmbient();
+      ambientTimer = setInterval(() => {
+        if (room) triggerScan();
+      }, ambientIntervalMs);
+    }
+
+    function queueMicEnabled(enabled) {
+      micQueue = micQueue
+        .then(() => (room ? room.localParticipant.setMicrophoneEnabled(enabled) : undefined))
+        .catch(() => {});
+      return micQueue;
+    }
+
     function updatePttUI() {
       pttToggle.textContent = pttMode ? "Push-to-Talk" : "Hands-Free";
       pttBtn.style.display = room && pttMode ? "block" : "none";
+      if (!pttMode) {
+        pttBtn.classList.remove("active");
+        pttBtn.textContent = "Hold to Talk";
+      }
     }
 
-    pttToggle.addEventListener("click", async () => {
+    pttToggle.addEventListener("click", () => {
       pttMode = !pttMode;
       updatePttUI();
       if (room) {
-        await room.localParticipant.setMicrophoneEnabled(!pttMode);
+        queueMicEnabled(!pttMode);
       }
     });
 
-    async function setPttSpeaking(active) {
+    function setPttSpeaking(active) {
       if (!room || !pttMode) return;
       pttBtn.classList.toggle("active", active);
       pttBtn.textContent = active ? "Listening…" : "Hold to Talk";
-      await room.localParticipant.setMicrophoneEnabled(active);
+      queueMicEnabled(active);
     }
 
     pttBtn.addEventListener("pointerdown", (e) => {
       e.preventDefault();
+      if (typeof pttBtn.setPointerCapture === "function") {
+        try { pttBtn.setPointerCapture(e.pointerId); } catch (_) {}
+      }
       setPttSpeaking(true);
     });
     pttBtn.addEventListener("pointerup", () => setPttSpeaking(false));
     pttBtn.addEventListener("pointercancel", () => setPttSpeaking(false));
-    pttBtn.addEventListener("pointerleave", () => setPttSpeaking(false));
+
+    function resetCallUI() {
+      room = null;
+      stopAmbient();
+      videoEl.srcObject = null;
+      callBtn.textContent = "Call Clone";
+      callBtn.classList.remove("live");
+      statusEl.textContent = "IDLE";
+      updatePttUI();
+    }
 
     callBtn.addEventListener("click", async () => {
       if (room) {
-        await room.disconnect();
-        room = null;
-        callBtn.textContent = "Call Clone";
-        callBtn.classList.remove("live");
-        statusEl.textContent = "IDLE";
-        updatePttUI();
+        const prev = room;
+        resetCallUI();
+        await prev.disconnect();
         return;
       }
 
@@ -250,45 +285,64 @@
           throw new Error("Token request failed (" + resp.status + ")");
         }
         const cfg = await resp.json();
-        if (cfg.ui && cfg.ui.allow_interruptions === false) {
-          pttMode = true;
+        if (cfg.ui) {
+          if (cfg.ui.allow_interruptions === false) pttMode = true;
+          if (cfg.ui.hologram_ambient_interval_sec) {
+            ambientIntervalMs = cfg.ui.hologram_ambient_interval_sec * 1000;
+          }
         }
+
+        // Unified MediaStream keeps WebRTC RTCP audio+video lip-sync locked on iOS Safari
+        const avStream = new MediaStream();
+        videoEl.srcObject = avStream;
 
         const lkRoom = new LivekitClient.Room({ adaptiveStream: true, dynacast: true });
         lkRoom.on(LivekitClient.RoomEvent.TrackSubscribed, (track) => {
           if (track.kind === LivekitClient.Track.Kind.Video) {
-            track.attach(videoEl);
+            avStream.getVideoTracks().forEach((t) => avStream.removeTrack(t));
+            avStream.addTrack(track.mediaStreamTrack);
+            videoEl.play().catch(() => {});
             triggerScan();
           } else if (track.kind === LivekitClient.Track.Kind.Audio) {
-            track.attach(audioEl);
+            avStream.getAudioTracks().forEach((t) => avStream.removeTrack(t));
+            avStream.addTrack(track.mediaStreamTrack);
+            videoEl.play().catch(() => {});
           }
         });
-        lkRoom.on(LivekitClient.RoomEvent.Disconnected, () => {
-          room = null;
-          callBtn.textContent = "Call Clone";
-          callBtn.classList.remove("live");
-          statusEl.textContent = "IDLE";
-          updatePttUI();
+        lkRoom.on(LivekitClient.RoomEvent.DataReceived, (payload, _p, _k, topic) => {
+          if (topic && topic !== "antitype.events") return;
+          try {
+            const ev = JSON.parse(new TextDecoder().decode(payload));
+            if (ev.kind === "task_redirect") {
+              statusEl.textContent = "REDIRECTING";
+              triggerScan();
+            } else if (ev.kind === "task_paused") {
+              statusEl.textContent = "PAUSED";
+            } else if (ev.kind === "task_resumed" || ev.kind === "task_step") {
+              statusEl.textContent = "LIVE";
+            } else if (ev.kind === "task_halted") {
+              statusEl.textContent = "HALTED";
+            }
+          } catch (_) {}
         });
+        lkRoom.on(LivekitClient.RoomEvent.Disconnected, resetCallUI);
 
         await lkRoom.connect(cfg.url, cfg.token);
-        // Unlock iOS Safari mic & audio playback inside user gesture
-        await lkRoom.localParticipant.setMicrophoneEnabled(!pttMode);
         room = lkRoom;
+        // Unlock iOS Safari mic & audio playback inside user gesture
+        await videoEl.play().catch(() => {});
+        await queueMicEnabled(!pttMode);
         callBtn.textContent = "Hang Up";
         callBtn.classList.add("live");
         statusEl.textContent = "LIVE";
         updatePttUI();
         triggerScan();
+        startAmbient();
       } catch (err) {
         statusEl.textContent = "ERROR";
         alert("Call failed: " + err);
       }
     });
-
-    setInterval(() => {
-      if (room) triggerScan();
-    }, 5000);
   </script>
 </body>
 </html>

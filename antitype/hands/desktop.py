@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import math
 from pathlib import Path
 import subprocess
 import tempfile
@@ -71,14 +72,20 @@ class MacDesktopController:
         *,
         blocked_apps: list[str] | None = None,
         max_width: int = 1280,
+        smooth_cursor: bool = True,
     ) -> None:
         self._blocked_apps = {a.strip().lower() for a in (blocked_apps or []) if a.strip()}
         self._max_width = max_width
+        self._smooth_cursor = smooth_cursor
         self._halted = threading.Event()
+        self._screenshot_lock = threading.Lock()
         self._last_screenshot_bytes: bytes | None = None
+        self._last_screenshot_ts: float = 0.0
+        self._last_screenshot_app: str = ""
         self._event_source = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStatePrivate)
 
-        screen = AppKit.NSScreen.mainScreen()
+        screens = AppKit.NSScreen.screens()
+        screen = screens[0] if screens else AppKit.NSScreen.mainScreen()
         frame = screen.frame().size
         self._screen_w = float(frame.width)
         self._screen_h = float(frame.height)
@@ -119,7 +126,7 @@ class MacDesktopController:
         app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
         return str(app.localizedName()) if app is not None else ""
 
-    def _guard(self) -> None:
+    def _guard(self) -> str:
         if self._halted.is_set():
             raise DesktopHaltedError("Desktop input halted by emergency kill-switch.")
         front = self.active_app()
@@ -127,6 +134,7 @@ class MacDesktopController:
             raise BlockedAppError(
                 f"Blocked app {front!r} is frontmost; refusing desktop input."
             )
+        return front
 
     def _to_logical(self, x: int, y: int) -> tuple[float, float]:
         lx = max(0.0, min(self._screen_w - 1.0, float(x) * self._screen_w / max(1, self._cap_w)))
@@ -134,59 +142,85 @@ class MacDesktopController:
         return (lx, ly)
 
     def screenshot(self) -> tuple[bytes, float]:
-        if self._halted.is_set():
-            raise DesktopHaltedError("Desktop input halted by emergency kill-switch.")
-        with tempfile.TemporaryDirectory(prefix="antitype_cap_") as tmpdir:
-            out_path = Path(tmpdir) / "screen.jpg"
-            proc = subprocess.run(
-                ["/usr/sbin/screencapture", "-x", "-C", "-t", "jpg", str(out_path)],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            if proc.returncode != 0 or not out_path.is_file():
-                raise RuntimeError(
-                    f"screencapture failed (rc={proc.returncode}): {proc.stderr.strip()}. "
-                    "Grant Screen Recording permission in System Settings -> Privacy & Security."
+        with self._screenshot_lock:
+            front = self._guard()
+            with tempfile.TemporaryDirectory(prefix="antitype_cap_") as tmpdir:
+                out_path = Path(tmpdir) / "screen.bmp"
+                proc = subprocess.run(
+                    ["/usr/sbin/screencapture", "-x", "-C", "-D", "1", "-t", "bmp", str(out_path)],
+                    capture_output=True,
+                    text=True,
+                    check=False,
                 )
+                if proc.returncode != 0 or not out_path.is_file():
+                    raise RuntimeError(
+                        f"screencapture failed (rc={proc.returncode}): {proc.stderr.strip()}. "
+                        "Grant Screen Recording permission in System Settings -> Privacy & Security."
+                    )
 
-            # Resize so longest edge <= max_width for fast Claude vision + exact coord mapping
-            subprocess.run(
-                ["/usr/bin/sips", "-Z", str(self._max_width), str(out_path)],
-                capture_output=True,
-                check=False,
-            )
-            dims = subprocess.run(
-                ["/usr/bin/sips", "-g", "pixelWidth", "-g", "pixelHeight", str(out_path)],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            for line in dims.stdout.splitlines():
-                if "pixelWidth:" in line:
-                    self._cap_w = int(line.split(":", 1)[1].strip())
-                elif "pixelHeight:" in line:
-                    self._cap_h = int(line.split(":", 1)[1].strip())
+                # Downscale in memory via CoreGraphics + single JPEG encode (avoids 2 sips forks & double-JPEG artifacts)
+                url = AppKit.NSURL.fileURLWithPath_(str(out_path))
+                src = Quartz.CGImageSourceCreateWithURL(url, None)
+                if src is None:
+                    raise RuntimeError("Failed to decode captured screenshot via CGImageSource.")
+                thumb = Quartz.CGImageSourceCreateThumbnailAtIndex(
+                    src,
+                    0,
+                    {
+                        Quartz.kCGImageSourceCreateThumbnailFromImageAlways: True,
+                        Quartz.kCGImageSourceCreateThumbnailWithTransform: True,
+                        Quartz.kCGImageSourceThumbnailMaxPixelSize: self._max_width,
+                    },
+                )
+                if thumb is None:
+                    raise RuntimeError("Failed to downscale captured screenshot via CoreGraphics.")
+                self._cap_w = int(Quartz.CGImageGetWidth(thumb))
+                self._cap_h = int(Quartz.CGImageGetHeight(thumb))
+                rep = AppKit.NSBitmapImageRep.alloc().initWithCGImage_(thumb)
+                jpg = rep.representationUsingType_properties_(
+                    AppKit.NSBitmapImageFileTypeJPEG,
+                    {AppKit.NSImageCompressionFactor: 0.85},
+                )
+                data = bytes(jpg)
+                self._last_screenshot_bytes = data
+                self._last_screenshot_ts = time.monotonic()
+                self._last_screenshot_app = front
+                return (data, self._backing_scale)
 
-            data = out_path.read_bytes()
-            self._last_screenshot_bytes = data
-            return (data, self._backing_scale)
+    def latest_screenshot(self, *, max_age_sec: float = 2.0) -> tuple[bytes, str]:
+        """Return a recent cached screenshot (if still fresh and safe) or capture a new one."""
+        front = self._guard()
+        with self._screenshot_lock:
+            if (
+                self._last_screenshot_bytes is not None
+                and (time.monotonic() - self._last_screenshot_ts) <= max_age_sec
+                and self._last_screenshot_app == front
+            ):
+                return (self._last_screenshot_bytes, front)
+        data, _scale = self.screenshot()
+        return (data, self._last_screenshot_app or front)
+
+    def _cursor_logical(self) -> tuple[float, float]:
+        pt = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
+        return (float(pt.x), float(pt.y))
 
     def cursor_position(self) -> tuple[int, int]:
-        pt = Quartz.CGEventGetLocation(Quartz.CGEventCreate(None))
-        cx = int(round(float(pt.x) * self._cap_w / max(1.0, self._screen_w)))
-        cy = int(round(float(pt.y) * self._cap_h / max(1.0, self._screen_h)))
+        lx, ly = self._cursor_logical()
+        cx = int(round(lx * self._cap_w / max(1.0, self._screen_w)))
+        cy = int(round(ly * self._cap_h / max(1.0, self._screen_h)))
         return (cx, cy)
 
     def screenshot_crop(self, x0: int, y0: int, x1: int, y1: int) -> bytes:
-        if self._last_screenshot_bytes is None:
-            self.screenshot()
-        assert self._last_screenshot_bytes is not None
-        ns_data = AppKit.NSData.dataWithBytes_length_(
-            self._last_screenshot_bytes, len(self._last_screenshot_bytes)
-        )
+        self._guard()
+        with self._screenshot_lock:
+            raw = self._last_screenshot_bytes
+        if raw is None:
+            raw, _scale = self.screenshot()
+        ns_data = AppKit.NSData.dataWithBytes_length_(raw, len(raw))
         src = Quartz.CGImageSourceCreateWithData(ns_data, None)
-        cg_img = Quartz.CGImageSourceCreateImageAtIndex(src, 0, None)
+        cg_img = Quartz.CGImageSourceCreateImageAtIndex(src, 0, None) if src is not None else None
+        if cg_img is None:
+            raise RuntimeError("Failed to decode cached screenshot for zoom crop.")
         img_w = Quartz.CGImageGetWidth(cg_img)
         img_h = Quartz.CGImageGetHeight(cg_img)
         rx0 = max(0, min(img_w - 1, int(x0)))
@@ -195,24 +229,90 @@ class MacDesktopController:
         ry1 = max(ry0 + 1, min(img_h, int(y1)))
         rect = Quartz.CGRectMake(rx0, ry0, rx1 - rx0, ry1 - ry0)
         cropped = Quartz.CGImageCreateWithImageInRect(cg_img, rect)
+        if cropped is None:
+            raise RuntimeError(f"Failed to crop screenshot region ({rx0},{ry0})-({rx1},{ry1}).")
         rep = AppKit.NSBitmapImageRep.alloc().initWithCGImage_(cropped)
         jpg = rep.representationUsingType_properties_(
             AppKit.NSBitmapImageFileTypeJPEG, {AppKit.NSImageCompressionFactor: 0.85}
         )
         return bytes(jpg)
 
+    def _glide_logical(
+        self,
+        start: tuple[float, float],
+        end: tuple[float, float],
+        *,
+        event_type: int,
+        arc: bool = False,
+        min_duration: float = 0.08,
+        max_duration: float = 0.38,
+    ) -> None:
+        x0, y0 = start
+        x1, y1 = end
+        dx = x1 - x0
+        dy = y1 - y0
+        dist = math.hypot(dx, dy)
+
+        if not self._smooth_cursor or dist < 3.0:
+            ev = Quartz.CGEventCreateMouseEvent(
+                self._event_source, event_type, end, Quartz.kCGMouseButtonLeft
+            )
+            Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev)
+            return
+
+        duration = min(max_duration, max(min_duration, min_duration + dist / 3500.0))
+        steps = max(6, int(round(duration * 75.0)))
+        dt = duration / steps
+
+        # Subtle quadratic Bézier bow for human-looking cursor travel (disabled during drags)
+        if arc and dist >= 80.0:
+            bow = min(16.0, dist * 0.03)
+            nx = -dy / dist
+            ny = dx / dist
+            cx = (x0 + x1) * 0.5 + nx * bow
+            cy = (y0 + y1) * 0.5 + ny * bow
+        else:
+            cx = (x0 + x1) * 0.5
+            cy = (y0 + y1) * 0.5
+
+        t_start = time.perf_counter()
+        for i in range(1, steps + 1):
+            if self._halted.is_set():
+                raise DesktopHaltedError("Desktop input halted by emergency kill-switch.")
+            t = i / steps
+            # Quintic smootherstep ease-in-out
+            u = t * t * t * (t * (t * 6.0 - 15.0) + 10.0)
+            inv = 1.0 - u
+            px = inv * inv * x0 + 2.0 * inv * u * cx + u * u * x1
+            py = inv * inv * y0 + 2.0 * inv * u * cy + u * u * y1
+            px = max(0.0, min(self._screen_w - 1.0, px))
+            py = max(0.0, min(self._screen_h - 1.0, py))
+            ev = Quartz.CGEventCreateMouseEvent(
+                self._event_source, event_type, (px, py), Quartz.kCGMouseButtonLeft
+            )
+            Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev)
+            target_t = t_start + i * dt
+            remaining = target_t - time.perf_counter()
+            if remaining > 0:
+                time.sleep(remaining)
+
     def move(self, x: int, y: int) -> None:
         self._guard()
+        start = self._cursor_logical()
         pt = self._to_logical(x, y)
-        ev = Quartz.CGEventCreateMouseEvent(
-            self._event_source, Quartz.kCGEventMouseMoved, pt, Quartz.kCGMouseButtonLeft
+        self._glide_logical(
+            start,
+            pt,
+            event_type=Quartz.kCGEventMouseMoved,
+            arc=True,
         )
-        Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev)
 
     def mouse_down(self, x: int | None = None, y: int | None = None) -> None:
         self._guard()
         if x is None or y is None:
             x, y = self.cursor_position()
+        else:
+            self.move(x, y)
         pt = self._to_logical(x, y)
         ev = Quartz.CGEventCreateMouseEvent(
             self._event_source, Quartz.kCGEventLeftMouseDown, pt, Quartz.kCGMouseButtonLeft
@@ -263,7 +363,7 @@ class MacDesktopController:
             )
 
         self.move(x, y)
-        time.sleep(0.02)
+        time.sleep(0.03)
         count = 2 if double else max(1, clicks)
         for i in range(1, count + 1):
             self._guard()
@@ -283,17 +383,22 @@ class MacDesktopController:
         p1 = self._to_logical(x1, y1)
         p2 = self._to_logical(x2, y2)
         self.move(x1, y1)
-        time.sleep(0.02)
+        time.sleep(0.03)
         ev_down = Quartz.CGEventCreateMouseEvent(
             self._event_source, Quartz.kCGEventLeftMouseDown, p1, Quartz.kCGMouseButtonLeft
         )
         Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev_down)
         time.sleep(0.03)
-        ev_drag = Quartz.CGEventCreateMouseEvent(
-            self._event_source, Quartz.kCGEventLeftMouseDragged, p2, Quartz.kCGMouseButtonLeft
+        self._glide_logical(
+            p1,
+            p2,
+            event_type=Quartz.kCGEventLeftMouseDragged,
+            arc=False,
+            min_duration=0.14,
+            max_duration=0.45,
         )
-        Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev_drag)
         time.sleep(0.03)
+        self._guard()
         ev_up = Quartz.CGEventCreateMouseEvent(
             self._event_source, Quartz.kCGEventLeftMouseUp, p2, Quartz.kCGMouseButtonLeft
         )
@@ -302,8 +407,11 @@ class MacDesktopController:
     def type_text(self, text: str) -> None:
         """Type Unicode text layout-independently (works on German QWERTZ, US QWERTY, umlauts)."""
         self._guard()
-        for ch in text:
-            self._guard()
+        for idx, ch in enumerate(text):
+            if self._halted.is_set():
+                raise DesktopHaltedError("Desktop input halted by emergency kill-switch.")
+            if idx > 0 and idx % 16 == 0:
+                self._guard()
             if ch == "\n":
                 self.hotkey(["return"])
                 continue
@@ -317,12 +425,11 @@ class MacDesktopController:
             Quartz.CGEventKeyboardSetUnicodeString(ev_down, len(ch), ch)
             Quartz.CGEventKeyboardSetUnicodeString(ev_up, len(ch), ch)
             Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev_down)
-            time.sleep(0.008)
+            time.sleep(0.003)
             Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev_up)
-            time.sleep(0.015)
+            time.sleep(0.005)
 
-    def hotkey(self, keys: list[str]) -> None:
-        self._guard()
+    def _resolve_hotkey(self, keys: list[str]) -> tuple[int, str | None, int | None]:
         flags = 0
         key_name: str | None = None
         for raw in keys:
@@ -332,8 +439,14 @@ class MacDesktopController:
             else:
                 key_name = k
         if key_name is None:
+            return (flags, None, None)
+        return (flags, key_name, _KEYCODES.get(key_name))
+
+    def hotkey(self, keys: list[str]) -> None:
+        self._guard()
+        flags, key_name, keycode = self._resolve_hotkey(keys)
+        if key_name is None:
             return
-        keycode = _KEYCODES.get(key_name)
         if keycode is None:
             if len(key_name) == 1:
                 self.type_text(key_name)
@@ -345,9 +458,29 @@ class MacDesktopController:
         Quartz.CGEventSetFlags(ev_down, flags)
         Quartz.CGEventSetFlags(ev_up, flags)
         Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev_down)
-        time.sleep(0.03)
+        time.sleep(0.025)
         Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev_up)
-        time.sleep(0.25 if (flags & Quartz.kCGEventFlagMaskCommand) else 0.08)
+        time.sleep(0.10 if (flags & Quartz.kCGEventFlagMaskCommand) else 0.04)
+
+    def hold_key(self, keys: list[str], duration: float) -> None:
+        """Hold a key combination down for `duration` seconds, checking kill-switch continuously."""
+        self._guard()
+        flags, key_name, keycode = self._resolve_hotkey(keys)
+        if key_name is None or keycode is None:
+            return
+        ev_down = Quartz.CGEventCreateKeyboardEvent(self._event_source, keycode, True)
+        ev_up = Quartz.CGEventCreateKeyboardEvent(self._event_source, keycode, False)
+        Quartz.CGEventSetFlags(ev_down, flags)
+        Quartz.CGEventSetFlags(ev_up, flags)
+        Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev_down)
+        try:
+            deadline = time.perf_counter() + min(5.0, max(0.05, duration))
+            while time.perf_counter() < deadline:
+                if self._halted.is_set():
+                    raise DesktopHaltedError("Desktop input halted by emergency kill-switch.")
+                time.sleep(min(0.05, max(0.0, deadline - time.perf_counter())))
+        finally:
+            Quartz.CGEventPost(Quartz.kCGHIDEventTap, ev_up)
 
     def scroll(
         self, x: int | None = None, y: int | None = None, dx: int = 0, dy: int = 0

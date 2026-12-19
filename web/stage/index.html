@@ -324,47 +324,52 @@
 
     // --- Lightweight Offscreen MediaPipe Selfie Segmentation (CPU WASM, active ONLY during sweeps) ---
     const segCanvas = document.createElement("canvas");
-    segCanvas.width = 256;
-    segCanvas.height = 144;
+    segCanvas.width = 160;
+    segCanvas.height = 90;
     const segCtx = segCanvas.getContext("2d", { willReadFrequently: false });
 
     let segmenter = null;
+    let segmenterInitPromise = null;
     let bodyMaskEnabled = true;
     let maskReady = false;
     let invertMask = false;
-    let maskW = 256;
-    let maskH = 144;
+    let maskW = 160;
+    let maskH = 90;
     let smoothBuf = null;
     let uploadBytes = null;
     let lastSegMs = 0;
     const SEG_INTERVAL_MS = 65; // ~15 Hz ONLY during active 0.9s sweeps (0% CPU when idle)
 
-    async function initSegmenter() {
-      if (!bodyMaskEnabled) return;
-      try {
-        const visionMod = await import(
-          "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/vision_bundle.mjs"
-        );
-        const fileset = await visionMod.FilesetResolver.forVisionTasks(
-          "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm"
-        );
-        const modelUrl =
-          "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite";
-        segmenter = await visionMod.ImageSegmenter.createFromOptions(fileset, {
-          baseOptions: { modelAssetPath: modelUrl, delegate: "CPU" },
-          runningMode: "VIDEO",
-          outputCategoryMask: false,
-          outputConfidenceMasks: true,
-        });
-        const labels = typeof segmenter.getLabels === "function" ? segmenter.getLabels() : [];
-        if (labels.length === 1 && /background/i.test(labels[0])) {
-          invertMask = true;
+    function initSegmenter() {
+      if (!bodyMaskEnabled || segmenter) return Promise.resolve();
+      if (segmenterInitPromise) return segmenterInitPromise;
+      segmenterInitPromise = (async () => {
+        try {
+          const visionMod = await import(
+            "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/vision_bundle.mjs"
+          );
+          const fileset = await visionMod.FilesetResolver.forVisionTasks(
+            "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm"
+          );
+          const modelUrl =
+            "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite";
+          segmenter = await visionMod.ImageSegmenter.createFromOptions(fileset, {
+            baseOptions: { modelAssetPath: modelUrl, delegate: "CPU" },
+            runningMode: "VIDEO",
+            outputCategoryMask: false,
+            outputConfidenceMasks: true,
+          });
+          const labels = typeof segmenter.getLabels === "function" ? segmenter.getLabels() : [];
+          if (labels.length === 1 && /background/i.test(labels[0])) {
+            invertMask = true;
+          }
+          console.info("[Antitype] MediaPipe Selfie Segmenter ready (CPU WASM), labels:", labels);
+        } catch (err) {
+          console.warn("[Antitype] MediaPipe unavailable; using full-frame scan:", err);
+          bodyMaskEnabled = false;
         }
-        console.info("[Antitype] MediaPipe Selfie Segmenter ready (CPU WASM), labels:", labels);
-      } catch (err) {
-        console.warn("[Antitype] MediaPipe unavailable; using full-frame scan:", err);
-        bodyMaskEnabled = false;
-      }
+      })();
+      return segmenterInitPromise;
     }
 
     function updateSegmentation(now) {
@@ -417,19 +422,43 @@
       }
     }
 
-    // --- Sweep & Layout ---
+    // --- Sweep & Layout (zero idle rAF; WebGL runs ONLY during active 0.9s sweeps) ---
     let sweepStartMs = -1;
+    let lastSweepEndMs = 0;
     const SWEEP_DUR_MS = 900;
+    const MIN_SWEEP_GAP_MS = 1800;
     let ambientIntervalMs = 5000;
-    let lastAmbientMs = performance.now();
+    let rafId = null;
+    let ambientTimer = null;
 
-    function triggerScan() {
+    function clearOverlay() {
+      if (!gl) return;
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+
+    function scheduleAmbient() {
+      if (ambientTimer !== null) clearTimeout(ambientTimer);
+      ambientTimer = setTimeout(() => {
+        ambientTimer = null;
+        triggerScan(true);
+      }, ambientIntervalMs);
+    }
+
+    function triggerScan(force = false) {
       const now = performance.now();
       if (sweepStartMs >= 0) return;
-      // Prime one mask frame immediately before starting the sweep so frame 1 is body-masked
+      if (!force && now - lastSweepEndMs < MIN_SWEEP_GAP_MS) return;
+      // Prime one mask frame before starting so frame 1 is body-masked
       updateSegmentation(now);
       sweepStartMs = now;
-      lastAmbientMs = now;
+      if (ambientTimer !== null) {
+        clearTimeout(ambientTimer);
+        ambientTimer = null;
+      }
+      if (rafId === null) {
+        rafId = requestAnimationFrame(renderLoop);
+      }
     }
 
     function resize() {
@@ -448,64 +477,55 @@
     });
 
     function renderLoop(now) {
-      if (now - lastAmbientMs >= ambientIntervalMs) {
-        lastAmbientMs = now;
-        triggerScan();
+      rafId = null;
+      if (sweepStartMs < 0 || !gl || !program) {
+        clearOverlay();
+        scheduleAmbient();
+        return;
       }
 
-      const sweeping = sweepStartMs >= 0;
-      if (sweeping || !maskReady) {
-        updateSegmentation(now);
+      const p = (now - sweepStartMs) / SWEEP_DUR_MS;
+      if (p >= 1.0) {
+        sweepStartMs = -1;
+        lastSweepEndMs = now;
+        // Clear transparent once so native hardware-synced <video> shows with 0 ms extra lag and 0% GPU idle
+        clearOverlay();
+        scheduleAmbient();
+        return;
       }
 
-      if (gl && program) {
-        let scanY = 1.25;
-        let intensity = 0.0;
-        if (sweepStartMs >= 0) {
-          const p = (now - sweepStartMs) / SWEEP_DUR_MS;
-          if (p >= 1.0) {
-            sweepStartMs = -1;
-          } else {
-            scanY = 1.12 - p * 1.24;
-            intensity = Math.sin(p * Math.PI);
-          }
-        }
+      updateSegmentation(now);
 
-        // Between sweeps, clear transparent so native hardware-synced <video> shows with 0 ms extra lag
-        if (intensity <= 0.001) {
-          gl.clearColor(0, 0, 0, 0);
-          gl.clear(gl.COLOR_BUFFER_BIT);
-          requestAnimationFrame(renderLoop);
-          return;
-        }
-
-        const hasVideo = videoEl.readyState >= 2 && videoEl.videoWidth > 0;
-        if (hasVideo) {
-          gl.activeTexture(gl.TEXTURE0);
-          gl.bindTexture(gl.TEXTURE_2D, videoTex);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, videoEl);
-        }
-
-        const vAspect = hasVideo ? videoEl.videoWidth / Math.max(1, videoEl.videoHeight) : 16 / 9;
-        const cAspect = canvas.width / Math.max(1, canvas.height);
-
-        gl.uniform1f(uScanY, scanY);
-        gl.uniform1f(uIntensity, intensity);
-        gl.uniform2f(uRes, canvas.width, canvas.height);
-        gl.uniform1f(uTime, now * 0.001);
-        gl.uniform1f(uHasVideo, hasVideo ? 1.0 : 0.0);
-        gl.uniform1f(uUseMask, bodyMaskEnabled && maskReady ? 1.0 : 0.0);
-        gl.uniform1f(uVideoAspect, vAspect);
-        gl.uniform1f(uCanvasAspect, cAspect);
-        gl.uniform2f(uMaskTexel, 1.0 / Math.max(1, maskW), 1.0 / Math.max(1, maskH));
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      const scanY = 1.12 - p * 1.24;
+      const intensity = Math.sin(p * Math.PI);
+      const hasVideo = videoEl.readyState >= 2 && videoEl.videoWidth > 0;
+      if (hasVideo) {
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, videoTex);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, videoEl);
       }
-      requestAnimationFrame(renderLoop);
+
+      const vAspect = hasVideo ? videoEl.videoWidth / Math.max(1, videoEl.videoHeight) : 16 / 9;
+      const cAspect = canvas.width / Math.max(1, canvas.height);
+
+      gl.uniform1f(uScanY, scanY);
+      gl.uniform1f(uIntensity, intensity);
+      gl.uniform2f(uRes, canvas.width, canvas.height);
+      gl.uniform1f(uTime, now * 0.001);
+      gl.uniform1f(uHasVideo, hasVideo ? 1.0 : 0.0);
+      gl.uniform1f(uUseMask, bodyMaskEnabled && maskReady ? 1.0 : 0.0);
+      gl.uniform1f(uVideoAspect, vAspect);
+      gl.uniform1f(uCanvasAspect, cAspect);
+      gl.uniform2f(uMaskTexel, 1.0 / Math.max(1, maskW), 1.0 / Math.max(1, maskH));
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+      rafId = requestAnimationFrame(renderLoop);
     }
 
     initWebGL();
     resize();
-    requestAnimationFrame(renderLoop);
+    clearOverlay();
+    scheduleAmbient();
 
     // --- Optional Local Webcam Preview (?webcam=1) or LiveKit Stage Connection ---
     async function startWebcamPreview() {
@@ -577,10 +597,20 @@
             const ev = JSON.parse(new TextDecoder().decode(payload));
             if (ev.kind === "task_redirect" && ev.payload?.instruction) {
               setHud("Redirecting", ev.payload.instruction, false);
+              triggerScan(true);
             } else if (ev.kind === "task_step" && ev.payload?.summary) {
               setHud("Active", ev.payload.summary, true);
+            } else if (ev.kind === "task_paused") {
+              setHud("Paused", "Paused by voice", false);
+            } else if (ev.kind === "task_resumed") {
+              setHud("Active", "Resuming task…", true);
+            } else if (ev.kind === "task_halted") {
+              setHud("Halted", "Stopped by emergency kill-switch", false);
             } else if (ev.kind === "call_connected") {
               setHud("Live call", null, true);
+              triggerScan(true);
+            } else if (ev.kind === "speaking_start") {
+              triggerScan(false);
             } else if (ev.kind === "spawn" && ev.payload?.task) {
               setHud("Active", ev.payload.task, true);
             }

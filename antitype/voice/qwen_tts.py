@@ -127,7 +127,31 @@ class QwenVoiceSynthesizer:
                 self.sample_rate,
             )
         self._ref_audio_mx = mx.array(np.ascontiguousarray(data, dtype=np.float32))
+        self._install_speaker_embedding_cache()
         logger.info("Loaded %s in %.2fs", self.model_id, time.perf_counter() - t0)
+
+    def _install_speaker_embedding_cache(self) -> None:
+        """Cache extract_speaker_embedding for self._ref_audio_mx so it isn't recomputed every turn."""
+        model = self._model
+        ref_mx = self._ref_audio_mx
+        if model is None or ref_mx is None:
+            return
+        orig_fn = getattr(model, "extract_speaker_embedding", None)
+        if not callable(orig_fn) or getattr(model, "speaker_encoder", None) is None:
+            return
+        cached: dict[int, mx.array] = {}
+
+        def _cached_extract(audio: mx.array, sr: int = 24000) -> mx.array:
+            if audio is ref_mx:
+                emb = cached.get(sr)
+                if emb is None:
+                    emb = orig_fn(audio, sr=sr)
+                    mx.eval(emb)
+                    cached[sr] = emb
+                return emb
+            return orig_fn(audio, sr=sr)
+
+        model.extract_speaker_embedding = _cached_extract
 
     def _reset_decoder(self) -> None:
         tokenizer = getattr(self._model, "speech_tokenizer", None)
@@ -166,7 +190,6 @@ class QwenVoiceSynthesizer:
 
         cancelled = False
         started_speech = False
-        pending: np.ndarray | None = None
         try:
             # Never pass `voice`/speaker to Qwen3-TTS Base checkpoints.
             stream = self._model.generate(
@@ -184,7 +207,6 @@ class QwenVoiceSynthesizer:
                 if cancel is not None and cancel.is_set():
                     cancelled = True
                     break
-                mx.eval(result.audio)
                 arr = np.asarray(result.audio, dtype=np.float32).reshape(-1)
                 if arr.size == 0:
                     continue
@@ -195,14 +217,11 @@ class QwenVoiceSynthesizer:
                     arr, started_speech = _trim_leading_silence(arr, self.sample_rate)
                     if not started_speech or arr.size == 0:
                         continue
-                if pending is not None:
-                    yield _to_pcm16(pending)
-                pending = arr
-
-            if not cancelled and pending is not None and pending.size > 0:
-                tail = _trim_trailing_silence(pending, self.sample_rate)
-                if tail.size > 0:
-                    yield _to_pcm16(tail)
+                if getattr(result, "is_final_chunk", False):
+                    arr = _trim_trailing_silence(arr, self.sample_rate)
+                    if arr.size == 0:
+                        continue
+                yield _to_pcm16(arr)
         finally:
             if cancelled:
                 self._reset_decoder()
@@ -346,9 +365,9 @@ class _QwenChunkedStream(tts.ChunkedStream):
 
 
 def wrap_livekit_tts(
-    qwen_tts: QwenLiveKitTTS, *, min_sentence_len: int = 75
+    qwen_tts: QwenLiveKitTTS, *, min_sentence_len: int = 30
 ) -> tts.StreamAdapter:
-    """Wrap QwenLiveKitTTS so short opening sentences aren't split into isolated mini-calls."""
+    """Wrap QwenLiveKitTTS so tiny fillers merge while sentence 1 starts streaming early."""
     return tts.StreamAdapter(
         tts=qwen_tts,
         sentence_tokenizer=tokenize.basic.SentenceTokenizer(

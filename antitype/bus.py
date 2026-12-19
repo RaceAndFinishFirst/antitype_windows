@@ -4,12 +4,32 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
-from dataclasses import replace
+from dataclasses import dataclass, replace
 import threading
 import time
 from typing import Any, Literal
 
-from antitype.protocols import TaskState
+_MAX_SUBSCRIBER_QUEUE = 128
+
+
+@dataclass
+class TaskState:
+    task: str
+    status: Literal["idle", "running", "paused", "halted", "done"]
+    last_step: str
+    pending_redirect: str | None = None
+
+
+def _enqueue_drop_oldest(queue: asyncio.Queue[dict[str, Any]], event: dict[str, Any]) -> None:
+    if queue.full():
+        try:
+            queue.get_nowait()
+        except asyncio.QueueEmpty:
+            pass
+    try:
+        queue.put_nowait(event)
+    except asyncio.QueueFull:
+        pass
 
 
 class InMemoryTaskBus:
@@ -28,7 +48,20 @@ class InMemoryTaskBus:
             last_step=last_step,
             pending_redirect=None,
         )
-        self._subscribers: set[asyncio.Queue[dict[str, Any]]] = set()
+        self._state_version = 0
+        self._subscribers: set[tuple[asyncio.AbstractEventLoop, asyncio.Queue[dict[str, Any]]]] = set()
+        self._waiters: set[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = set()
+
+    @property
+    def state_version(self) -> int:
+        with self._lock:
+            return self._state_version
+
+    def _notify_waiters_locked(self) -> None:
+        self._state_version += 1
+        for loop, ev in list(self._waiters):
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(ev.set)
 
     def get_status(self) -> TaskState:
         with self._lock:
@@ -37,20 +70,33 @@ class InMemoryTaskBus:
     def redirect(self, instruction: str) -> None:
         with self._lock:
             self._state.pending_redirect = instruction.strip()
+            self._notify_waiters_locked()
 
     def pause(self) -> None:
         with self._lock:
             if self._state.status != "halted":
                 self._state.status = "paused"
+                self._notify_waiters_locked()
 
     def resume(self) -> None:
         with self._lock:
             if self._state.status != "halted":
                 self._state.status = "running"
+                self._notify_waiters_locked()
+
+    def mark_done(self, summary: str | None = None) -> None:
+        with self._lock:
+            if summary is not None:
+                self._state.last_step = summary.strip()
+            if self._state.status not in ("halted", "paused"):
+                self._state.status = "done"
+                self._notify_waiters_locked()
 
     def halt(self) -> None:
         with self._lock:
             self._state.status = "halted"
+            self._notify_waiters_locked()
+        self.emit("task_halted")
 
     def report_step(self, summary: str) -> None:
         with self._lock:
@@ -60,24 +106,58 @@ class InMemoryTaskBus:
         with self._lock:
             redirect = self._state.pending_redirect
             self._state.pending_redirect = None
+            if redirect and self._state.status == "done":
+                self._state.status = "running"
+                self._notify_waiters_locked()
             return redirect
 
-    async def emit(
-        self, kind: str, payload: dict[str, Any] | None = None
-    ) -> None:
+    async def wait_for_change(
+        self, seen_version: int, *, timeout: float | None = None
+    ) -> int:
+        """Sleep until task status or pending_redirect changes beyond `seen_version`."""
+        loop = asyncio.get_running_loop()
+        ev = asyncio.Event()
+        entry = (loop, ev)
+        with self._lock:
+            if self._state_version != seen_version:
+                return self._state_version
+            self._waiters.add(entry)
+        try:
+            if timeout is None:
+                await ev.wait()
+            else:
+                try:
+                    await asyncio.wait_for(ev.wait(), timeout=timeout)
+                except asyncio.TimeoutError:
+                    pass
+            with self._lock:
+                return self._state_version
+        finally:
+            with self._lock:
+                self._waiters.discard(entry)
+
+    def emit(self, kind: str, payload: dict[str, Any] | None = None) -> None:
+        """Thread-safe, non-blocking event publish (callable from asyncio or OS threads)."""
         event: dict[str, Any] = {
             "kind": kind,
             "ts": time.time(),
             "payload": payload or {},
         }
-        for queue in list(self._subscribers):
-            queue.put_nowait(event)
+        with self._lock:
+            subs = list(self._subscribers)
+        for loop, queue in subs:
+            if not loop.is_closed():
+                loop.call_soon_threadsafe(_enqueue_drop_oldest, queue, event)
 
     async def events(self) -> AsyncIterator[dict[str, Any]]:
-        queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
-        self._subscribers.add(queue)
+        loop = asyncio.get_running_loop()
+        queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=_MAX_SUBSCRIBER_QUEUE)
+        entry = (loop, queue)
+        with self._lock:
+            self._subscribers.add(entry)
         try:
             while True:
                 yield await queue.get()
         finally:
-            self._subscribers.discard(queue)
+            with self._lock:
+                self._subscribers.discard(entry)

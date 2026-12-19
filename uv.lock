@@ -114,11 +114,14 @@ source = { editable = "." }
 dependencies = [
     { name = "mlx-audio" },
     { name = "numpy" },
+    { name = "requests" },
     { name = "soundfile" },
+    { name = "tomlkit" },
 ]
 
 [package.optional-dependencies]
 avatar = [
+    { name = "aiohttp" },
     { name = "anthropic" },
     { name = "livekit-agents", extra = ["anam", "anthropic", "silero"] },
     { name = "mlx-whisper" },
@@ -131,6 +134,7 @@ desktop = [
 
 [package.metadata]
 requires-dist = [
+    { name = "aiohttp", marker = "extra == 'avatar'" },
     { name = "anthropic", marker = "extra == 'avatar'" },
     { name = "livekit-agents", extras = ["anam", "anthropic", "silero"], marker = "extra == 'avatar'", specifier = "~=1.8" },
     { name = "mlx-audio" },
@@ -139,7 +143,9 @@ requires-dist = [
     { name = "pyobjc-framework-applicationservices", marker = "extra == 'desktop'" },
     { name = "pyobjc-framework-cocoa", marker = "extra == 'desktop'" },
     { name = "pyobjc-framework-quartz", marker = "extra == 'desktop'" },
+    { name = "requests" },
     { name = "soundfile" },
+    { name = "tomlkit" },
 ]
 provides-extras = ["avatar", "desktop"]
 

@@ -15,6 +15,8 @@ from antitype.config import AntitypeConfig, resolve_env
 
 logger = logging.getLogger(__name__)
 
+AUTH_TOKEN_KEY = web.AppKey("auth_token", str)
+
 
 def _default_web_root() -> Path:
     return Path(__file__).resolve().parent.parent / "web"
@@ -48,7 +50,7 @@ def create_web_app(
     resolved_token = resolve_web_auth_token(auth_token)
 
     app = web.Application()
-    app["auth_token"] = resolved_token
+    app[AUTH_TOKEN_KEY] = resolved_token
 
     async def handle_index(request: web.Request) -> web.StreamResponse:
         target = f"/stage?{request.query_string}" if request.query_string else "/stage"

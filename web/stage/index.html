@@ -39,8 +39,8 @@
       width: 100%;
       height: 100%;
       object-fit: cover;
-      opacity: 0;
-      pointer-events: none;
+      opacity: 1;
+      z-index: 0;
     }
     #holo {
       position: absolute;
@@ -48,6 +48,8 @@
       width: 100%;
       height: 100%;
       display: block;
+      z-index: 1;
+      pointer-events: none;
     }
     #hud {
       position: absolute;
@@ -141,7 +143,7 @@
     }
 
     // --- Single-Pass 60 FPS WebGL Renderer (Video + Body-Only Gaussian Hologram Scan) ---
-    const gl = canvas.getContext("webgl", { alpha: false, antialias: false, powerPreference: "high-performance" });
+    const gl = canvas.getContext("webgl", { alpha: true, antialias: false, powerPreference: "high-performance" });
     let program = null;
     let videoTex = null;
     let maskTex = null;
@@ -186,7 +188,7 @@
 
         void main() {
           if (uHasVideo < 0.5) {
-            gl_FragColor = vec4(0.03, 0.05, 0.08, 1.0);
+            gl_FragColor = vec4(0.0, 0.0, 0.0, 0.0);
             return;
           }
 
@@ -519,11 +521,12 @@
         }
         initSegmenter();
 
-        const room = new LivekitClient.Room({ adaptiveStream: true, dynacast: true });
+        const room = new LivekitClient.Room({ adaptiveStream: false, dynacast: false });
 
         room.on(LivekitClient.RoomEvent.TrackSubscribed, (track) => {
           if (track.kind === LivekitClient.Track.Kind.Video) {
             track.attach(videoEl);
+            videoEl.play().catch(() => {});
             hudStatus.textContent = "MISSION: ACTIVE";
             triggerScan();
           } else if (track.kind === LivekitClient.Track.Kind.Audio) {

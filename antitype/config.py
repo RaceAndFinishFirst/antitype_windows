@@ -52,7 +52,7 @@ class AvatarConfig:
 
 @dataclass(frozen=True)
 class UiConfig:
-    hologram_ambient_interval_sec: float = 9.0
+    hologram_ambient_interval_sec: float = 5.0
     body_masked_scan: bool = True
     show_hud: bool = True
 

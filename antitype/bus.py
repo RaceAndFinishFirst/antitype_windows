@@ -15,7 +15,7 @@ _MAX_SUBSCRIBER_QUEUE = 128
 @dataclass
 class TaskState:
     task: str
-    status: Literal["idle", "running", "paused", "halted", "done"]
+    status: Literal["idle", "running", "paused", "halted", "done", "error"]
     last_step: str
     pending_redirect: str | None = None
 
@@ -38,7 +38,7 @@ class InMemoryTaskBus:
     def __init__(
         self,
         task: str = "",
-        status: Literal["idle", "running", "paused", "halted", "done"] = "idle",
+        status: Literal["idle", "running", "paused", "halted", "done", "error"] = "idle",
         last_step: str = "",
     ) -> None:
         self._lock = threading.Lock()
@@ -69,27 +69,29 @@ class InMemoryTaskBus:
 
     def redirect(self, instruction: str) -> None:
         with self._lock:
+            if self._state.status in ("halted", "error"):
+                return
             self._state.pending_redirect = instruction.strip()
             self._notify_waiters_locked()
 
     def pause(self) -> None:
         with self._lock:
-            if self._state.status != "halted":
+            if self._state.status not in ("halted", "error"):
                 self._state.status = "paused"
                 self._notify_waiters_locked()
 
     def resume(self) -> None:
         with self._lock:
-            if self._state.status != "halted":
+            if self._state.status not in ("halted", "error"):
                 self._state.status = "running"
                 self._notify_waiters_locked()
 
     def mark_done(self, summary: str | None = None, *, reason: str = "completed") -> None:
         emit_payload: dict[str, Any] | None = None
         with self._lock:
-            if summary is not None:
+            if summary is not None and self._state.status not in ("halted", "error"):
                 self._state.last_step = summary.strip()
-            if self._state.status not in ("halted", "paused", "done"):
+            if self._state.status not in ("halted", "paused", "done", "error"):
                 self._state.status = "done"
                 self._notify_waiters_locked()
                 emit_payload = {
@@ -99,6 +101,22 @@ class InMemoryTaskBus:
                 }
         if emit_payload is not None:
             self.emit("task_done", emit_payload)
+
+    def mark_failed(self, detail: str) -> None:
+        emit_payload: dict[str, Any] | None = None
+        clean = detail.strip() or "Desktop worker encountered an error."
+        with self._lock:
+            if self._state.status not in ("halted", "error"):
+                self._state.last_step = f"Error: {clean}"
+                self._state.status = "error"
+                self._state.pending_redirect = None
+                self._notify_waiters_locked()
+                emit_payload = {
+                    "task": self._state.task,
+                    "detail": clean,
+                }
+        if emit_payload is not None:
+            self.emit("task_error", emit_payload)
 
     def halt(self) -> None:
         should_emit = False
@@ -116,6 +134,9 @@ class InMemoryTaskBus:
 
     def pop_redirect(self) -> str | None:
         with self._lock:
+            if self._state.status in ("halted", "error"):
+                self._state.pending_redirect = None
+                return None
             redirect = self._state.pending_redirect
             self._state.pending_redirect = None
             if redirect and self._state.status == "done":

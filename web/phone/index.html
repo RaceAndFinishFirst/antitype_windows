@@ -314,6 +314,8 @@
         statusEl.textContent = "HALTED";
       } else if (nextStatus === "done") {
         statusEl.textContent = "DONE";
+      } else if (nextStatus === "error") {
+        statusEl.textContent = "ERROR";
       } else if (nextStatus === "running" || nextStatus === "idle") {
         statusEl.textContent = "LIVE";
       }
@@ -323,7 +325,7 @@
       handsControls.style.display = room ? "flex" : "none";
       const isHalted = handsState === "halted";
       const isPaused = handsState === "paused";
-      const isDone = handsState === "done";
+      const isDone = handsState === "done" || handsState === "error";
       pauseBtn.disabled = !room || isHalted || isDone;
       pauseBtn.classList.toggle("paused", isPaused);
       pauseBtn.textContent = isPaused ? "Resume Hands" : "Pause Hands";
@@ -351,7 +353,7 @@
     }
 
     pauseBtn.addEventListener("click", async () => {
-      if (!room || handsState === "halted" || handsState === "done") return;
+      if (!room || handsState === "halted" || handsState === "done" || handsState === "error") return;
       const prevHandsState = handsState;
       const prevStatusText = statusEl.textContent;
       const action = handsState === "paused" ? "resume" : "pause";
@@ -460,23 +462,27 @@
           try {
             const ev = JSON.parse(new TextDecoder().decode(payload));
             if (ev.kind === "task_redirect") {
-              if (handsState !== "halted") {
+              if (handsState !== "halted" && handsState !== "error") {
                 syncedState = true;
                 handsState = "running";
+                statusEl.textContent = "REDIRECTING";
+                triggerScan();
               }
-              statusEl.textContent = "REDIRECTING";
-              triggerScan();
             } else if (ev.kind === "task_paused") {
-              if (handsState !== "halted") applyTaskStatus("paused");
+              if (handsState !== "halted" && handsState !== "error") applyTaskStatus("paused");
             } else if (ev.kind === "task_resumed" || ev.kind === "task_step") {
-              if (handsState !== "halted") applyTaskStatus("running");
+              if (handsState !== "halted" && handsState !== "error") applyTaskStatus("running");
             } else if (ev.kind === "task_done") {
-              if (handsState !== "halted") applyTaskStatus("done");
+              if (handsState !== "halted" && handsState !== "error") applyTaskStatus("done");
             } else if (ev.kind === "task_blocked") {
-              syncedState = true;
-              statusEl.textContent = "BLOCKED";
+              if (handsState !== "halted" && handsState !== "error") {
+                syncedState = true;
+                statusEl.textContent = "BLOCKED";
+              }
             } else if (ev.kind === "task_halted") {
               applyTaskStatus("halted");
+            } else if (ev.kind === "task_error") {
+              if (handsState !== "halted") applyTaskStatus("error");
             } else if (
               (ev.kind === "task_state" || ev.kind === "call_connected") &&
               ev.payload?.status

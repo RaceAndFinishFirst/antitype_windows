@@ -84,12 +84,10 @@ class MacDesktopController:
         self._last_screenshot_app: str = ""
         self._event_source = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStatePrivate)
 
-        screens = AppKit.NSScreen.screens()
-        screen = screens[0] if screens else AppKit.NSScreen.mainScreen()
-        frame = screen.frame().size
-        self._screen_w = float(frame.width)
-        self._screen_h = float(frame.height)
-        self._backing_scale = float(screen.backingScaleFactor())
+        self._screen_w = 1440.0
+        self._screen_h = 900.0
+        self._backing_scale = 2.0
+        self._refresh_screen_metrics()
 
         # Initialized to logical size (scaled down to max_width); updated on every screenshot
         if self._screen_w > self._max_width:
@@ -100,11 +98,27 @@ class MacDesktopController:
             self._cap_w = int(round(self._screen_w))
             self._cap_h = int(round(self._screen_h))
 
+    def _refresh_screen_metrics(self) -> None:
+        did = Quartz.CGMainDisplayID()
+        bounds = Quartz.CGDisplayBounds(did)
+        w = float(bounds.size.width)
+        h = float(bounds.size.height)
+        if w <= 0.0 or h <= 0.0:
+            return
+        self._screen_w = w
+        self._screen_h = h
+        mode = Quartz.CGDisplayCopyDisplayMode(did)
+        if mode is not None:
+            pw = float(Quartz.CGDisplayModeGetPixelWidth(mode))
+            if pw > 0.0:
+                self._backing_scale = pw / w
+
     @staticmethod
     def permission_status() -> dict[str, bool]:
         return {
             "accessibility": bool(ApplicationServices.AXIsProcessTrusted()),
             "screen_recording": bool(Quartz.CGPreflightScreenCaptureAccess()),
+            "input_monitoring": bool(Quartz.CGPreflightListenEventAccess()),
         }
 
     @property
@@ -144,6 +158,7 @@ class MacDesktopController:
     def screenshot(self) -> tuple[bytes, float]:
         with self._screenshot_lock:
             front = self._guard()
+            self._refresh_screen_metrics()
             with tempfile.TemporaryDirectory(prefix="antitype_cap_") as tmpdir:
                 out_path = Path(tmpdir) / "screen.bmp"
                 proc = subprocess.run(

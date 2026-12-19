@@ -19,7 +19,11 @@ AUTH_TOKEN_KEY = web.AppKey("auth_token", str)
 
 
 def _default_web_root() -> Path:
-    return Path(__file__).resolve().parent.parent / "web"
+    pkg_dir = Path(__file__).resolve().parent
+    for candidate in (pkg_dir / "_web", pkg_dir.parent / "web", Path.cwd() / "web"):
+        if (candidate / "stage" / "index.html").is_file():
+            return candidate
+    return pkg_dir.parent / "web"
 
 
 def resolve_web_auth_token(token: str | None = None) -> str:

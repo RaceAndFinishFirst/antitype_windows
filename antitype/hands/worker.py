@@ -185,6 +185,21 @@ def _image_block(jpeg_bytes: bytes) -> dict[str, Any]:
     }
 
 
+def _is_retryable_anthropic_error(exc: BaseException) -> bool:
+    if isinstance(
+        exc,
+        (
+            anthropic.RateLimitError,
+            anthropic.APIConnectionError,
+            anthropic.APITimeoutError,
+        ),
+    ):
+        return True
+    if isinstance(exc, anthropic.APIStatusError):
+        return exc.status_code in (408, 409, 429, 500, 502, 503, 504, 529)
+    return False
+
+
 class ComputerUseWorker:
     """Async desktop-control loop coordinated with the Voice Brain via TaskBus."""
 
@@ -199,7 +214,8 @@ class ComputerUseWorker:
         self._desktop = desktop
         self._bus = bus
         self._client = anthropic.AsyncAnthropic(
-            api_key=resolve_env(cfg.api_key_env)
+            api_key=resolve_env(cfg.api_key_env),
+            max_retries=0,
         )
 
     def _screenshot_blocks(self, *, settle_sec: float = 0.0) -> list[dict[str, Any]]:
@@ -318,6 +334,54 @@ class ComputerUseWorker:
                 return True
             await self._bus.wait_for_change(ver)
 
+    async def _create_message_with_retry(
+        self,
+        *,
+        system: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        messages: list[dict[str, Any]],
+        max_attempts: int = 3,
+        base_delay: float = 1.0,
+    ) -> Any:
+        for attempt in range(1, max_attempts + 1):
+            if self._desktop.is_halted or self._bus.get_status().status == "halted":
+                raise DesktopHaltedError("Desktop input halted by emergency kill-switch.")
+            try:
+                return await self._client.messages.create(
+                    model=self._cfg.model,
+                    max_tokens=2048,
+                    system=system,
+                    tools=tools,
+                    messages=messages,
+                    output_config={"effort": self._cfg.hands_effort},
+                )
+            except Exception as exc:
+                if (
+                    attempt >= max_attempts
+                    or not _is_retryable_anthropic_error(exc)
+                    or self._desktop.is_halted
+                    or self._bus.get_status().status == "halted"
+                ):
+                    if isinstance(exc, anthropic.APIStatusError):
+                        logger.error(
+                            "[Hands] Anthropic API error %s: %s",
+                            exc.status_code,
+                            exc.body,
+                        )
+                    raise
+                delay = base_delay * (2 ** (attempt - 1))
+                logger.warning(
+                    "[Hands] Transient Anthropic error (%s); retrying in %.1fs (%d/%d)...",
+                    exc,
+                    delay,
+                    attempt,
+                    max_attempts,
+                )
+                ver = self._bus.state_version
+                await self._bus.wait_for_change(ver, timeout=delay)
+                if self._desktop.is_halted or self._bus.get_status().status == "halted":
+                    raise DesktopHaltedError("Desktop input halted during retry backoff.") from exc
+
     async def run(
         self, *, max_steps: int = 25, stay_alive_for_redirects: bool = False
     ) -> None:
@@ -331,6 +395,13 @@ class ComputerUseWorker:
                 max_steps=max_steps,
                 stay_alive_for_redirects=stay_alive_for_redirects,
             )
+        except asyncio.CancelledError:
+            raise
+        except DesktopHaltedError:
+            logger.warning("[Hands] Worker stopped by emergency kill-switch.")
+        except Exception as exc:
+            logger.exception("[Hands] Worker failed: %s", exc)
+            self._bus.mark_failed(str(exc))
         finally:
             try:
                 await self._client.close()
@@ -448,20 +519,11 @@ class ComputerUseWorker:
             _prune_old_screenshots(messages, keep_last=3, prune_above=6)
             _mark_rolling_cache_breakpoint(messages)
 
-            try:
-                response = await self._client.messages.create(
-                    model=self._cfg.model,
-                    max_tokens=2048,
-                    system=system,
-                    tools=tools,
-                    messages=messages,
-                    output_config={"effort": self._cfg.hands_effort},
-                )
-            except anthropic.APIStatusError as exc:
-                logger.error(
-                    "[Hands] Anthropic API error %s: %s", exc.status_code, exc.body
-                )
-                raise
+            response = await self._create_message_with_retry(
+                system=system,
+                tools=tools,
+                messages=messages,
+            )
 
             messages.append({"role": "assistant", "content": response.content})
 

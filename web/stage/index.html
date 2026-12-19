@@ -677,6 +677,8 @@
               setHud("Blocked", app, false);
             } else if (ev.kind === "task_halted") {
               setHud("Halted", "Stopped by emergency kill-switch", false);
+            } else if (ev.kind === "task_error") {
+              setHud("Error", ev.payload?.detail || "Desktop worker stopped", false);
             } else if (ev.kind === "call_connected") {
               setHud("Live call", null, true);
               triggerScan(true);

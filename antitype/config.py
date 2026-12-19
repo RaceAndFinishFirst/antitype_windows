@@ -77,6 +77,37 @@ class AntitypeConfig:
     avatar: AvatarConfig
     ui: UiConfig
     safety: SafetyConfig
+    base_dir: Path = field(default_factory=lambda: Path.cwd())
+    config_path: Path = field(default_factory=lambda: Path("antitype.toml"))
+
+    def resolve_path(self, raw: str | Path) -> Path:
+        p = Path(raw).expanduser()
+        if p.is_absolute():
+            return p
+        return self.base_dir / p
+
+
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parent.parent
+
+
+def resolve_config_path(path: Path | None = None) -> Path:
+    """Locate antitype.toml via explicit flag, env var, CWD, or repo-root fallback."""
+    if path is not None:
+        return path.expanduser()
+    env_cfg = os.environ.get("ANTITYPE_CONFIG", "").strip()
+    if env_cfg:
+        return Path(env_cfg).expanduser()
+    env_home = os.environ.get("ANTITYPE_HOME", "").strip()
+    if env_home:
+        return Path(env_home).expanduser() / "antitype.toml"
+    cwd_cfg = Path("antitype.toml")
+    if cwd_cfg.is_file():
+        return cwd_cfg
+    repo_cfg = _repo_root() / "antitype.toml"
+    if repo_cfg.is_file():
+        return repo_cfg
+    return cwd_cfg
 
 
 def _build_section(cls: type[_T], section: str, values: dict[str, Any]) -> _T:
@@ -119,12 +150,20 @@ def resolve_env(env_name: str, *, required: bool = True) -> str:
 
 
 def load_config(
-    path: Path = Path("antitype.toml"),
+    path: Path | None = None,
     *,
-    dotenv_path: Path = Path(".env"),
+    dotenv_path: Path | None = None,
 ) -> AntitypeConfig:
-    load_dotenv_file(dotenv_path)
-    raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    resolved_cfg = resolve_config_path(path)
+    if not resolved_cfg.is_file():
+        raise FileNotFoundError(
+            f"Config file not found: {resolved_cfg}. "
+            "Run from the Antitype directory or pass --config / set ANTITYPE_CONFIG."
+        )
+    base_dir = resolved_cfg.resolve().parent
+    resolved_dotenv = dotenv_path if dotenv_path is not None else (base_dir / ".env")
+    load_dotenv_file(resolved_dotenv)
+    raw = tomllib.loads(resolved_cfg.read_text(encoding="utf-8"))
     return AntitypeConfig(
         livekit=_build_section(LiveKitConfig, "livekit", raw.get("livekit", {})),
         anthropic=_build_section(AnthropicConfig, "anthropic", raw.get("anthropic", {})),
@@ -133,4 +172,6 @@ def load_config(
         avatar=_build_section(AvatarConfig, "avatar", raw.get("avatar", {})),
         ui=_build_section(UiConfig, "ui", raw.get("ui", {})),
         safety=_build_section(SafetyConfig, "safety", raw.get("safety", {})),
+        base_dir=base_dir,
+        config_path=resolved_cfg.resolve(),
     )

@@ -20,12 +20,13 @@ Live, interactive digital clone runtime for Apple Silicon (M1 Max, 64 GB, macOS)
 ## Prerequisites
 - macOS on Apple Silicon + [`uv`](https://docs.astral.sh/uv/) (Python 3.12 auto-managed by `uv`)
 - API keys for **LiveKit Cloud**, **Anam**, and **Anthropic**
+- *(Optional, for `snap-avatar`)* `ffmpeg` (`brew install ffmpeg`)
 - For desktop control & kill-switch: enable your Terminal in **System Settings → Privacy & Security** under **Screen & System Audio Recording**, **Accessibility**, and **Input Monitoring**.
 
 ## Quickstart
 ```bash
-# 1. Install all extras (voice + LiveKit/Anam/Anthropic + macOS Quartz)
-uv sync --extra avatar --extra desktop
+# 1. Install all dependencies (Python 3.12 + voice + LiveKit/Anam/Anthropic + macOS Quartz)
+uv sync
 
 # 2. Configure credentials
 cp .env.example .env
@@ -35,17 +36,20 @@ cp .env.example .env
 # 3. Add an 8-12s mono 24 kHz declarative voice sample + exact literal transcript:
 #    data/voice_ref.wav  and  data/voice_ref.txt  (avoid ending on a question)
 
-# 4. Verify setup & macOS permissions
+# 4. Pre-download local MLX voice/STT models + Silero VAD (avoids first-run delay)
+uv run antitype prefetch
+
+# 5. Verify setup, audio format, model cache & macOS permissions (exits non-zero on missing items)
 uv run antitype onboard
 
-# 5. (Optional) Snap a live webcam photo to create a custom Anam avatar on the fly
+# 6. (Optional) Snap a live webcam photo to create a custom Anam avatar on the fly
 uv run antitype snap-avatar --list-cameras
 uv run antitype snap-avatar --camera 0
 
-# 6. Benchmark local voice cloning (Gate A)
+# 7. Benchmark local voice cloning (Gate A)
 uv run antitype test-voice
 
-# 7. Spawn the full clone (add --snap-avatar [--cleanup-avatar] to snap & optionally auto-delete an ephemeral avatar)
+# 8. Spawn the full clone (prewarms MLX once on startup; add --snap-avatar [--cleanup-avatar] for an ephemeral avatar)
 uv run antitype spawn --task "Open TextEdit and draft a short coffee-break summary"
 ```
 

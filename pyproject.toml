@@ -4,25 +4,25 @@ version = "0.1.0"
 description = "Local-voice real-time digital clone runtime"
 requires-python = ">=3.12,<3.13"
 dependencies = [
-    "mlx-audio",
-    "soundfile",
-    "numpy",
-    "requests",
-    "tomlkit",
+    "mlx-audio>=0.6.12,<0.7",
+    "mlx-whisper>=0.4.3,<0.5",
+    "huggingface-hub>=2.0,<3.0",
+    "livekit-agents[anam,anthropic,silero]>=1.8,<2.0",
+    "anthropic>=1.17,<2.0",
+    "aiohttp>=3.14,<4.0",
+    "soundfile>=0.14,<1.0",
+    "numpy>=2.0,<3.0",
+    "requests>=2.32,<3.0",
+    "tomlkit>=0.15,<1.0",
+    "pyobjc-framework-Quartz>=13.0,<14.0",
+    "pyobjc-framework-Cocoa>=13.0,<14.0",
+    "pyobjc-framework-ApplicationServices>=13.0,<14.0",
 ]
 
 [project.optional-dependencies]
-avatar = [
-    "livekit-agents[anam,anthropic,silero]~=1.8",
-    "aiohttp",
-    "mlx-whisper",
-    "anthropic",
-]
-desktop = [
-    "pyobjc-framework-Quartz",
-    "pyobjc-framework-Cocoa",
-    "pyobjc-framework-ApplicationServices",
-]
+# Kept as empty compatibility extras so `uv sync --extra avatar --extra desktop` still succeeds.
+avatar = []
+desktop = []
 
 [project.scripts]
 antitype = "antitype.cli:main"
@@ -33,3 +33,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["antitype"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"web" = "antitype/_web"

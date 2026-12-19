@@ -21,9 +21,16 @@ from antitype.brain.agent import (
     run_proactive_updates,
 )
 from antitype.bus import InMemoryTaskBus
-from antitype.cli import handle_remote_control
+from antitype.cli import (
+    _build_parser,
+    _cmd_onboard,
+    _dir_has_model_weights,
+    handle_remote_control,
+    run_preflight,
+)
 from antitype.config import load_config, load_dotenv_file
 from antitype.hands.worker import (
+    ComputerUseWorker,
     _is_search_launcher_hotkey,
     _mark_rolling_cache_breakpoint,
     _prune_old_screenshots,
@@ -72,6 +79,22 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(cfg.avatar.avatar_id, "abc")
             self.assertEqual(cfg.safety.blocked_apps, ["1Password"])
 
+    def test_load_config_resolves_paths_relative_to_config_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".env").write_text("ANTITYPE_REL_TEST=ok\n", encoding="utf-8")
+            cfg_path = root / "antitype.toml"
+            cfg_path.write_text('[voice]\nref_audio = "data/voice_ref.wav"\n', encoding="utf-8")
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("ANTITYPE_REL_TEST", None)
+                cfg = load_config(cfg_path)
+                self.assertEqual(os.environ.get("ANTITYPE_REL_TEST"), "ok")
+                self.assertEqual(cfg.base_dir, root.resolve())
+                self.assertEqual(
+                    cfg.resolve_path(cfg.voice.ref_audio),
+                    root.resolve() / "data/voice_ref.wav",
+                )
+
 
 class TaskBusTests(unittest.IsolatedAsyncioTestCase):
     async def test_state_transitions_and_cross_thread_wakeup(self) -> None:
@@ -117,6 +140,43 @@ class TaskBusTests(unittest.IsolatedAsyncioTestCase):
         # Halted state cannot be resumed or emit duplicate task_halted events
         bus.resume()
         self.assertEqual(bus.get_status().status, "halted")
+
+    async def test_mark_failed_is_terminal_and_preserves_halted_state(self) -> None:
+        bus = InMemoryTaskBus(task="Open Safari", status="running")
+        received: list[dict] = []
+
+        async def _collect() -> None:
+            async for ev in bus.events():
+                received.append(ev)
+                if ev["kind"] == "task_error":
+                    break
+
+        task = asyncio.create_task(_collect())
+        await asyncio.sleep(0.01)
+
+        bus.mark_failed("Anthropic 529 overloaded")
+        bus.mark_failed("duplicate error ignored")
+        await asyncio.wait_for(task, timeout=1.0)
+        self.assertEqual(bus.get_status().status, "error")
+        self.assertIn("529", bus.get_status().last_step)
+        self.assertEqual(len(received), 1)
+        self.assertEqual(received[0]["kind"], "task_error")
+
+        # Terminal error rejects pause, resume, and redirect
+        bus.pause()
+        self.assertEqual(bus.get_status().status, "error")
+        bus.resume()
+        self.assertEqual(bus.get_status().status, "error")
+        bus.redirect("Try again")
+        self.assertIsNone(bus.pop_redirect())
+        self.assertEqual(bus.get_status().status, "error")
+
+        # Halted bus is never clobbered by a late mark_failed()
+        halted_bus = InMemoryTaskBus(task="Open Safari", status="running", last_step="Working")
+        halted_bus.halt()
+        halted_bus.mark_failed("late error")
+        self.assertEqual(halted_bus.get_status().status, "halted")
+        self.assertEqual(halted_bus.get_status().last_step, "Working")
 
 
 class ProactiveUpdateTests(unittest.IsolatedAsyncioTestCase):
@@ -178,6 +238,30 @@ class ProactiveUpdateTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.06)
             self.assertEqual(len(session.calls), 3)
             self.assertIn("kill-switch", session.calls[2]["instructions"])
+
+            # 5. task_error announces cleanly on a non-halted bus
+            bus2 = InMemoryTaskBus(task="Draft note", status="running")
+            stop_ev2 = asyncio.Event()
+            listener2 = asyncio.create_task(
+                run_proactive_updates(
+                    bus=bus2,
+                    session=session,
+                    allow_interruptions=True,
+                    stop_event=stop_ev2,
+                    idle_wait_timeout_sec=1.0,
+                    idle_poll_sec=0.01,
+                )
+            )
+            await asyncio.sleep(0.02)
+            try:
+                bus2.mark_failed("API timeout")
+                await asyncio.sleep(0.06)
+                self.assertEqual(len(session.calls), 4)
+                self.assertIn("API timeout", session.calls[3]["instructions"])
+            finally:
+                stop_ev2.set()
+                listener2.cancel()
+                await asyncio.gather(listener2, return_exceptions=True)
         finally:
             stop_ev.set()
             listener.cancel()
@@ -469,6 +553,19 @@ class RemoteControlTests(unittest.IsolatedAsyncioTestCase):
                     desktop=desktop,
                 )
             )
+
+            # Remote pause/resume are ignored when worker is in terminal error state
+            err_bus = InMemoryTaskBus(task="Broken", status="running")
+            err_bus.mark_failed("boom")
+            self.assertIsNone(
+                handle_remote_control(
+                    b'{"action":"pause"}',
+                    sender_identity="phone-abc",
+                    bus=err_bus,
+                    desktop=desktop,
+                )
+            )
+            self.assertEqual(err_bus.get_status().status, "error")
             await asyncio.sleep(0.03)
             self.assertEqual(
                 [e["kind"] for e in events],
@@ -477,6 +574,189 @@ class RemoteControlTests(unittest.IsolatedAsyncioTestCase):
         finally:
             collector.cancel()
             await asyncio.gather(collector, return_exceptions=True)
+
+
+class WorkerResilienceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_transient_retry_and_fatal_error_sets_bus_error(self) -> None:
+        import anthropic
+        import httpx2 as httpx
+
+        class _FakeDesktop:
+            is_halted = False
+
+            def screenshot(self) -> tuple[bytes, float]:
+                return (b"\xff\xd8\xff\xd9", 2.0)
+
+            def active_app(self) -> str:
+                return "Finder"
+
+        cfg = load_config(Path("antitype.toml"), dotenv_path=Path(".nonexistent_env"))
+        bus = InMemoryTaskBus(task="Test task", status="running")
+
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-key"}, clear=False):
+            worker = ComputerUseWorker(cfg=cfg.anthropic, desktop=_FakeDesktop(), bus=bus)
+
+        # SDK-level retries must be disabled so ComputerUseWorker owns backoff & halt checks
+        self.assertEqual(worker._client.max_retries, 0)
+
+        calls = 0
+
+        async def _flaky_create(**_kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+                resp = httpx.Response(529, request=req)
+                raise anthropic.APIStatusError("overloaded", response=resp, body=None)
+            block = mock.Mock(type="text", text="Finished cleanly.")
+            return mock.Mock(content=[block])
+
+        worker._client.messages.create = _flaky_create  # type: ignore[method-assign]
+        with mock.patch.object(bus, "wait_for_change", new=mock.AsyncMock(return_value=1)):
+            await worker.run(max_steps=3, stay_alive_for_redirects=False)
+
+        self.assertEqual(calls, 2)
+        self.assertEqual(bus.get_status().status, "done")
+
+        # Halt during retry backoff aborts immediately without a second API call or "error" status
+        bus_halt = InMemoryTaskBus(task="Halt during backoff", status="running")
+        halt_desktop = _FakeDesktop()
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-key"}, clear=False):
+            worker_halt = ComputerUseWorker(cfg=cfg.anthropic, desktop=halt_desktop, bus=bus_halt)
+
+        halt_calls = 0
+
+        async def _rate_limited_then_halt(**_kwargs):
+            nonlocal halt_calls
+            halt_calls += 1
+            req = httpx.Request("POST", "https://api.anthropic.com/v1/messages")
+            resp = httpx.Response(429, request=req)
+            raise anthropic.APIStatusError("rate limited", response=resp, body=None)
+
+        async def _trigger_halt_while_sleeping(_ver: int, *, timeout: float | None = None) -> int:
+            halt_desktop.is_halted = True
+            bus_halt.halt()
+            return bus_halt.state_version
+
+        worker_halt._client.messages.create = _rate_limited_then_halt  # type: ignore[method-assign]
+        with mock.patch.object(bus_halt, "wait_for_change", side_effect=_trigger_halt_while_sleeping):
+            await worker_halt.run(max_steps=3, stay_alive_for_redirects=False)
+
+        self.assertEqual(halt_calls, 1)
+        self.assertEqual(bus_halt.get_status().status, "halted")
+
+        # Brain tools reject mutations on terminal error bus
+        bus_err = InMemoryTaskBus(task="Fail task", status="running")
+        with mock.patch.dict(os.environ, {"ANTHROPIC_API_KEY": "test-key"}, clear=False):
+            worker2 = ComputerUseWorker(cfg=cfg.anthropic, desktop=_FakeDesktop(), bus=bus_err)
+
+        async def _fatal_create(**_kwargs):
+            raise RuntimeError("invalid model")
+
+        worker2._client.messages.create = _fatal_create  # type: ignore[method-assign]
+        await worker2.run(max_steps=3, stay_alive_for_redirects=False)
+        self.assertEqual(bus_err.get_status().status, "error")
+        self.assertIn("invalid model", bus_err.get_status().last_step)
+
+        agent = AntitypeAgent(bus=bus_err)
+        self.assertIn("error", (await agent.redirect_task("Try again")).lower())
+        self.assertIn("error", (await agent.pause_task()).lower())
+        self.assertIn("error", (await agent.resume_task()).lower())
+        self.assertEqual(bus_err.get_status().status, "error")
+
+
+class PreflightAndOnboardTests(unittest.TestCase):
+    def test_preflight_and_onboard_report_missing_requirements_and_exit_nonzero(self) -> None:
+        import numpy as np
+        import soundfile as sf
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg_path = root / "antitype.toml"
+            cfg_path.write_text(
+                '[avatar]\navatar_id = "avatar-123"\n'
+                '[voice]\nref_audio = "data/voice_ref.wav"\nref_text_path = "data/voice_ref.txt"\n',
+                encoding="utf-8",
+            )
+            env_clear = {
+                "LIVEKIT_URL": "",
+                "LIVEKIT_API_KEY": "",
+                "LIVEKIT_API_SECRET": "",
+                "ANTHROPIC_API_KEY": "",
+                "ANAM_API_KEY": "",
+                "ANAM_AVATAR_ID": "",
+            }
+            with (
+                mock.patch.dict(os.environ, env_clear, clear=False),
+                mock.patch("antitype.cli._is_hf_model_cached", return_value=True),
+            ):
+                cfg = load_config(cfg_path, dotenv_path=root / ".missing_env")
+                errors, _warnings = run_preflight(cfg, no_hands=True)
+                self.assertGreaterEqual(len(errors), 6)
+                self.assertEqual(_cmd_onboard(config_path=cfg_path), 1)
+
+                # Populate required voice files + env vars -> preflight & onboard pass
+                data_dir = root / "data"
+                data_dir.mkdir(parents=True, exist_ok=True)
+                sf.write(data_dir / "voice_ref.wav", np.zeros(24000 * 5, dtype=np.float32), 24000)
+                (data_dir / "voice_ref.txt").write_text("Hello world.", encoding="utf-8")
+
+                env_ok = {
+                    "LIVEKIT_URL": "wss://example.livekit.cloud",
+                    "LIVEKIT_API_KEY": "k",
+                    "LIVEKIT_API_SECRET": "s",
+                    "ANTHROPIC_API_KEY": "a",
+                    "ANAM_API_KEY": "n",
+                }
+                with mock.patch.dict(os.environ, env_ok, clear=False):
+                    errors_ok, _ = run_preflight(cfg, no_hands=True)
+                    self.assertEqual(errors_ok, [])
+                    self.assertEqual(_cmd_onboard(config_path=cfg_path), 0)
+
+    def test_dir_has_model_weights_detects_missing_weights_and_shards(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            # Only config.json, no weights -> False
+            (d / "config.json").write_text("{}", encoding="utf-8")
+            self.assertFalse(_dir_has_model_weights(d))
+
+            # Sharded index pointing to missing shard -> False
+            (d / "model.safetensors.index.json").write_text(
+                json.dumps({"weight_map": {"a": "part-001.safetensors", "b": "part-002.safetensors"}}),
+                encoding="utf-8",
+            )
+            (d / "part-001.safetensors").write_bytes(b"1")
+            self.assertFalse(_dir_has_model_weights(d))
+
+            # All referenced shards present -> True
+            (d / "part-002.safetensors").write_bytes(b"2")
+            self.assertTrue(_dir_has_model_weights(d))
+
+            # Single-file safetensors without index -> True
+            (d / "model.safetensors.index.json").unlink()
+            self.assertTrue(_dir_has_model_weights(d))
+
+    def test_cli_accepts_config_before_and_after_subcommand(self) -> None:
+        parser = _build_parser()
+        a1 = parser.parse_args(["--config", "/tmp/a.toml", "onboard"])
+        a2 = parser.parse_args(["onboard", "--config", "/tmp/b.toml"])
+        a3 = parser.parse_args(["spawn", "--config", "/tmp/c.toml", "--task", "hi"])
+        self.assertEqual(getattr(a1, "config", None), Path("/tmp/a.toml"))
+        self.assertEqual(getattr(a2, "config", None), Path("/tmp/b.toml"))
+        self.assertEqual(getattr(a3, "config", None), Path("/tmp/c.toml"))
+
+    def test_permission_status_uses_cg_preflight_listen_event_access(self) -> None:
+        from antitype.hands.desktop import MacDesktopController
+
+        with (
+            mock.patch("antitype.hands.desktop.ApplicationServices.AXIsProcessTrusted", return_value=False),
+            mock.patch("antitype.hands.desktop.Quartz.CGPreflightScreenCaptureAccess", return_value=True),
+            mock.patch("antitype.hands.desktop.Quartz.CGPreflightListenEventAccess", return_value=False),
+        ):
+            self.assertEqual(
+                MacDesktopController.permission_status(),
+                {"accessibility": False, "screen_recording": True, "input_monitoring": False},
+            )
 
 
 if __name__ == "__main__":

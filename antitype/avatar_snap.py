@@ -6,6 +6,7 @@ import logging
 import mimetypes
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import time
 from typing import Any
@@ -20,10 +21,21 @@ LAST_SNAP_ID_PATH = Path("data/last_snap_avatar_id.txt")
 DEFAULT_SNAP_IMAGE_PATH = Path("data/avatar_snap.jpg")
 
 
+def _require_ffmpeg() -> str:
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if not ffmpeg_bin:
+        raise RuntimeError(
+            "ffmpeg not found on PATH (required for webcam capture). "
+            "Install it with: brew install ffmpeg"
+        )
+    return ffmpeg_bin
+
+
 def list_cameras() -> list[tuple[str, str]]:
     """List available macOS AVFoundation webcam devices (excluding screen capture)."""
+    ffmpeg_bin = _require_ffmpeg()
     proc = subprocess.run(
-        ["ffmpeg", "-f", "avfoundation", "-list_devices", "true", "-i", ""],
+        [ffmpeg_bin, "-f", "avfoundation", "-list_devices", "true", "-i", ""],
         capture_output=True,
         text=True,
         check=False,
@@ -74,10 +86,11 @@ def capture_webcam_photo(
         [],
     ]
 
+    ffmpeg_bin = _require_ffmpeg()
     last_err = ""
     for extra_args in input_variants:
         cmd = [
-            "ffmpeg",
+            ffmpeg_bin,
             "-y",
             "-f",
             "avfoundation",
@@ -226,13 +239,17 @@ def snap_and_register_avatar(
     save_to_config: bool = True,
     keep_previous: bool = False,
     config_path: Path = Path("antitype.toml"),
+    base_dir: Path | None = None,
 ) -> str:
     """Capture (or read) a photo, create a one-shot Anam avatar, and optionally save/cleanup."""
+    root = base_dir if base_dir is not None else config_path.resolve().parent
+    snap_img_path = root / DEFAULT_SNAP_IMAGE_PATH
+    last_id_path = root / LAST_SNAP_ID_PATH
     src_image = (
         image_path
         if image_path is not None
         else capture_webcam_photo(
-            DEFAULT_SNAP_IMAGE_PATH, camera=camera, countdown=countdown
+            snap_img_path, camera=camera, countdown=countdown
         )
     )
     info = create_anam_avatar(
@@ -241,15 +258,15 @@ def snap_and_register_avatar(
     new_id = str(info["id"])
 
     prev_id = (
-        LAST_SNAP_ID_PATH.read_text(encoding="utf-8").strip()
-        if LAST_SNAP_ID_PATH.is_file()
+        last_id_path.read_text(encoding="utf-8").strip()
+        if last_id_path.is_file()
         else ""
     )
     if not keep_previous and prev_id and prev_id != new_id:
         delete_anam_avatar(prev_id, api_key=api_key, hard=True)
 
-    LAST_SNAP_ID_PATH.parent.mkdir(parents=True, exist_ok=True)
-    LAST_SNAP_ID_PATH.write_text(new_id + "\n", encoding="utf-8")
+    last_id_path.parent.mkdir(parents=True, exist_ok=True)
+    last_id_path.write_text(new_id + "\n", encoding="utf-8")
 
     if save_to_config and config_path.is_file():
         save_avatar_id_to_config(new_id, config_path=config_path)

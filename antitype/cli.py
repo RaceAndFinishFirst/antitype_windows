@@ -1,4 +1,4 @@
-"""Antitype CLI: `antitype onboard`, `antitype test-voice`, `antitype serve`, `antitype spawn`."""
+"""Antitype CLI: `antitype onboard`, `antitype prefetch`, `antitype test-voice`, `antitype serve`, `antitype spawn`."""
 
 from __future__ import annotations
 
@@ -9,14 +9,15 @@ import json
 import logging
 import os
 from pathlib import Path
+import shutil
+import signal
 import subprocess
 import sys
 import threading
 from typing import Any
 import uuid
 
-from antitype.brain.agent import DEFAULT_PERSONA
-from antitype.config import AntitypeConfig, load_config, resolve_env
+from antitype.config import AntitypeConfig, load_config, resolve_config_path, resolve_env
 
 logger = logging.getLogger("antitype.cli")
 
@@ -31,24 +32,223 @@ class _SpawnOptions:
     greeting: str
     avatar_id: str
     ephemeral_avatar_id: str = ""
+    prewarmed_synth: Any = None
+    prewarmed_vad: Any = None
+    stt_prewarmed: bool = False
 
 
-def _cmd_onboard() -> int:
-    cfg = load_config()
+def _inspect_voice_ref(wav_path: Path, expected_sr: int) -> tuple[bool, bool, str]:
+    """Return (exists_ok, format_ok, summary) for the reference voice sample."""
+    if not wav_path.is_file():
+        return (False, False, "MISSING")
+    try:
+        import soundfile as sf
+
+        info = sf.info(str(wav_path))
+        sr = int(info.samplerate)
+        ch = int(info.channels)
+        dur = float(info.duration)
+        issues: list[str] = []
+        if sr != expected_sr:
+            issues.append(f"sample rate {sr} Hz (expected {expected_sr} Hz)")
+        if ch != 1:
+            issues.append(f"{ch} channels (mono recommended)")
+        if dur < 3.0 or dur > 30.0:
+            issues.append(f"duration {dur:.1f}s (8-12s recommended)")
+        detail = f"{sr} Hz, {ch}ch, {dur:.1f}s"
+        if issues:
+            return (True, False, f"{detail} — {'; '.join(issues)}")
+        return (True, True, f"OK ({detail})")
+    except Exception as exc:
+        return (False, False, f"UNREADABLE ({exc})")
+
+
+def _resolve_avatar_id(cfg: AntitypeConfig) -> str:
+    return (os.environ.get("ANAM_AVATAR_ID") or "").strip() or cfg.avatar.avatar_id.strip()
+
+
+def _dir_has_model_weights(model_dir: Path) -> bool:
+    """Verify a local model/snapshot directory has config.json and complete weight files."""
+    if not model_dir.is_dir():
+        return False
+    if not (model_dir / "config.json").is_file():
+        return False
+    index_path = model_dir / "model.safetensors.index.json"
+    if index_path.is_file():
+        try:
+            index_data = json.loads(index_path.read_text(encoding="utf-8"))
+            weight_map = index_data.get("weight_map")
+            if isinstance(weight_map, dict) and weight_map:
+                shards = {str(v) for v in weight_map.values() if v}
+                return all((model_dir / shard).is_file() for shard in shards)
+        except (OSError, json.JSONDecodeError):
+            return False
+    return any(model_dir.glob("*.safetensors")) or any(model_dir.glob("*.npz"))
+
+
+def _is_hf_model_cached(model_id: str) -> bool | None:
+    """Check whether a Hugging Face model's config and weights are present in local cache."""
+    local_dir = Path(model_id).expanduser()
+    if local_dir.exists():
+        return _dir_has_model_weights(local_dir)
+    try:
+        from huggingface_hub import snapshot_download
+
+        snap_dir = Path(
+            snapshot_download(
+                repo_id=model_id,
+                allow_patterns=["*.json", "*.safetensors", "*.npz"],
+                local_files_only=True,
+            )
+        )
+        return _dir_has_model_weights(snap_dir)
+    except Exception as exc:
+        name = type(exc).__name__
+        if name in (
+            "LocalEntryNotFoundError",
+            "IncompleteSnapshotError",
+            "HFValidationError",
+            "RepositoryNotFoundError",
+        ) or isinstance(exc, (FileNotFoundError, OSError)):
+            return False
+        return None
+
+
+def run_preflight(
+    cfg: AntitypeConfig,
+    *,
+    snap_avatar: bool = False,
+    no_hands: bool = False,
+) -> tuple[list[str], list[str]]:
+    """Fast fail-early validation before spawning a live session."""
+    errors: list[str] = []
+    warnings: list[str] = []
+
+    for env_key in (
+        cfg.livekit.url_env,
+        cfg.livekit.api_key_env,
+        cfg.livekit.api_secret_env,
+        cfg.anthropic.api_key_env,
+        cfg.avatar.api_key_env,
+    ):
+        if not os.environ.get(env_key, "").strip():
+            errors.append(f"Missing required env var {env_key} (set it in .env or your shell).")
+
+    avatar_id = _resolve_avatar_id(cfg)
+    if not snap_avatar and not avatar_id:
+        errors.append(
+            "Missing Anam avatar_id (set [avatar].avatar_id in antitype.toml, ANAM_AVATAR_ID, or pass --snap-avatar)."
+        )
+
+    ref_audio = cfg.resolve_path(cfg.voice.ref_audio)
+    ref_text = cfg.resolve_path(cfg.voice.ref_text_path)
+    wav_exists, wav_fmt_ok, wav_msg = _inspect_voice_ref(ref_audio, cfg.voice.sample_rate)
+    if not wav_exists:
+        errors.append(f"Voice reference audio invalid/missing ({ref_audio}): {wav_msg}")
+    elif not wav_fmt_ok:
+        warnings.append(f"Voice reference audio ({ref_audio}): {wav_msg}")
+
+    if not ref_text.is_file() or not ref_text.read_text(encoding="utf-8").strip():
+        errors.append(f"Voice reference transcript missing or empty: {ref_text}")
+
+    has_ffmpeg = shutil.which("ffmpeg") is not None
+    if snap_avatar and not has_ffmpeg:
+        errors.append("ffmpeg not found on PATH (required for --snap-avatar). Install with: brew install ffmpeg")
+
+    if not no_hands:
+        try:
+            from antitype.hands.desktop import MacDesktopController
+
+            perms = MacDesktopController.permission_status()
+            missing_perms = [
+                label
+                for key, label in (
+                    ("screen_recording", "Screen & System Audio Recording"),
+                    ("accessibility", "Accessibility"),
+                    ("input_monitoring", "Input Monitoring (for Cmd+Shift+Esc kill-switch)"),
+                )
+                if not perms.get(key, False)
+            ]
+            if missing_perms:
+                warnings.append(
+                    "macOS privacy permissions not yet granted for this terminal: "
+                    + ", ".join(missing_perms)
+                    + ". Enable in System Settings -> Privacy & Security."
+                )
+        except Exception as exc:
+            warnings.append(f"Could not verify macOS permissions ({exc}).")
+
+    uncached = [
+        model_id
+        for model_id in (cfg.voice.model, cfg.stt.model)
+        if _is_hf_model_cached(model_id) is False
+    ]
+    if uncached:
+        warnings.append(
+            "Local MLX models not yet cached ("
+            + ", ".join(uncached)
+            + "). Run `uv run antitype prefetch` beforehand to avoid first-run download delays."
+        )
+
+    return errors, warnings
+
+
+def _cmd_onboard(config_path: Path | None = None) -> int:
+    resolved_cfg = resolve_config_path(config_path)
     print("=== Antitype Onboarding Check ===")
+    if not resolved_cfg.is_file():
+        print(f"[FAIL] Config file ({resolved_cfg}): MISSING")
+        return 1
 
-    ref_audio = Path(cfg.voice.ref_audio)
-    ref_text = Path(cfg.voice.ref_text_path)
-    print(f"Voice WAV ({ref_audio}): {'OK' if ref_audio.is_file() else 'MISSING'}")
-    print(f"Voice TXT ({ref_text}): {'OK' if ref_text.is_file() else 'MISSING'}")
+    cfg = load_config(resolved_cfg)
+    failures = 0
+    warnings = 0
 
-    persona_path = Path("data/persona.md")
+    def _ok(label: str, msg: str = "OK") -> None:
+        print(f"[OK]   {label}: {msg}")
+
+    def _warn(label: str, msg: str) -> None:
+        nonlocal warnings
+        warnings += 1
+        print(f"[WARN] {label}: {msg}")
+
+    def _fail(label: str, msg: str) -> None:
+        nonlocal failures
+        failures += 1
+        print(f"[FAIL] {label}: {msg}")
+
+    _ok("Config", str(cfg.config_path))
+
+    dotenv_file = cfg.base_dir / ".env"
+    if dotenv_file.is_file():
+        _ok(".env", str(dotenv_file))
+    else:
+        _warn(".env", f"not found at {dotenv_file} (run: cp .env.example .env)")
+
+    ref_audio = cfg.resolve_path(cfg.voice.ref_audio)
+    ref_text = cfg.resolve_path(cfg.voice.ref_text_path)
+    wav_exists, wav_fmt_ok, wav_msg = _inspect_voice_ref(ref_audio, cfg.voice.sample_rate)
+    if not wav_exists:
+        _fail(f"Voice WAV ({ref_audio})", wav_msg)
+    elif not wav_fmt_ok:
+        _warn(f"Voice WAV ({ref_audio})", wav_msg)
+    else:
+        _ok(f"Voice WAV ({ref_audio})", wav_msg)
+
+    if ref_text.is_file() and ref_text.read_text(encoding="utf-8").strip():
+        _ok(f"Voice TXT ({ref_text})", "OK")
+    else:
+        _fail(f"Voice TXT ({ref_text})", "MISSING or empty")
+
+    persona_path = cfg.resolve_path("data/persona.md")
     if not persona_path.is_file():
+        from antitype.brain.agent import DEFAULT_PERSONA
+
         persona_path.parent.mkdir(parents=True, exist_ok=True)
         persona_path.write_text(DEFAULT_PERSONA, encoding="utf-8")
-        print(f"Persona ({persona_path}): CREATED default")
+        _ok(f"Persona ({persona_path})", "CREATED default")
     else:
-        print(f"Persona ({persona_path}): OK")
+        _ok(f"Persona ({persona_path})", "OK")
 
     for env_key in (
         cfg.livekit.url_env,
@@ -58,34 +258,89 @@ def _cmd_onboard() -> int:
         cfg.avatar.api_key_env,
     ):
         val = os.environ.get(env_key, "").strip()
-        print(f"Env {env_key}: {'SET' if val else 'MISSING'}")
+        if val:
+            _ok(f"Env {env_key}", "SET")
+        else:
+            _fail(f"Env {env_key}", "MISSING")
 
-    avatar_id = os.environ.get("ANAM_AVATAR_ID", cfg.avatar.avatar_id).strip()
-    print(f"Anam avatar_id: {avatar_id or 'MISSING'}")
+    avatar_id = _resolve_avatar_id(cfg)
+    if avatar_id:
+        _ok("Anam avatar_id", avatar_id)
+    else:
+        _warn("Anam avatar_id", "UNSET (set in antitype.toml or pass --snap-avatar)")
+
+    ffmpeg_path = shutil.which("ffmpeg")
+    if ffmpeg_path:
+        _ok("ffmpeg (webcam snap)", ffmpeg_path)
+    else:
+        _warn("ffmpeg (webcam snap)", "NOT FOUND (optional; needed for snap-avatar: brew install ffmpeg)")
+
+    for label, model_id in (("Voice model", cfg.voice.model), ("STT model", cfg.stt.model)):
+        cached = _is_hf_model_cached(model_id)
+        if cached is True:
+            _ok(f"{label} cache", f"CACHED ({model_id})")
+        elif cached is False:
+            _warn(f"{label} cache", f"NOT CACHED ({model_id}) — run: uv run antitype prefetch")
+        else:
+            _warn(f"{label} cache", f"UNKNOWN ({model_id})")
 
     try:
         from antitype.hands.desktop import MacDesktopController
 
         perms = MacDesktopController.permission_status()
-        print(f"macOS Accessibility:     {'GRANTED' if perms['accessibility'] else 'NOT GRANTED'}")
-        print(f"macOS Screen Recording:  {'GRANTED' if perms['screen_recording'] else 'NOT GRANTED'}")
-        if not perms["accessibility"] or not perms["screen_recording"]:
+        for key, title in (
+            ("accessibility", "macOS Accessibility"),
+            ("screen_recording", "macOS Screen Recording"),
+            ("input_monitoring", "macOS Input Monitoring"),
+        ):
+            if perms.get(key, False):
+                _ok(title, "GRANTED")
+            else:
+                _warn(title, "NOT GRANTED")
+        if not all(perms.values()):
             print(
-                "\nAction needed for Gate E (desktop control & Cmd+Shift+Esc kill-switch):\n"
+                "\nAction needed for desktop control & Cmd+Shift+Esc kill-switch:\n"
                 "  System Settings -> Privacy & Security -> enable your Terminal/IDE under:\n"
                 "    1. Screen & System Audio Recording\n"
                 "    2. Accessibility\n"
                 "    3. Input Monitoring (for global Cmd+Shift+Esc kill-switch)"
             )
     except Exception as exc:
-        print(f"macOS permissions check skipped ({exc})")
+        _warn("macOS permissions", f"check skipped ({exc})")
 
+    print(f"\nSummary: {failures} failed, {warnings} warning(s).")
+    if failures:
+        print("Fix the [FAIL] items above, then re-run `uv run antitype onboard`.")
+        return 1
     return 0
 
 
-def _cmd_test_voice() -> int:
-    cfg = load_config()
-    ref_text = Path(cfg.voice.ref_text_path).read_text(encoding="utf-8").strip()
+def _cmd_prefetch(config_path: Path | None = None) -> int:
+    from huggingface_hub import snapshot_download
+    from livekit.plugins import silero
+
+    cfg = load_config(config_path)
+    print("=== Antitype Model Prefetch ===")
+    for label, model_id in (("Voice TTS", cfg.voice.model), ("Whisper STT", cfg.stt.model)):
+        print(f"Downloading / verifying {label}: {model_id} ...", flush=True)
+        local_dir = snapshot_download(repo_id=model_id)
+        print(f"  Ready: {local_dir}")
+
+    print("Verifying Silero VAD weights ...", flush=True)
+    silero.VAD.load(
+        min_silence_duration=cfg.stt.vad_silence_ms / 1000.0,
+        min_speech_duration=0.15,
+    )
+    print("  Ready: Silero VAD")
+    print("\nAll local models are cached and ready.")
+    return 0
+
+
+def _cmd_test_voice(config_path: Path | None = None) -> int:
+    cfg = load_config(config_path)
+    ref_audio = cfg.resolve_path(cfg.voice.ref_audio)
+    ref_text_path = cfg.resolve_path(cfg.voice.ref_text_path)
+    ref_text = ref_text_path.read_text(encoding="utf-8").strip()
     spike_script = _REPO_ROOT / "spikes" / "gate_a_tts.py"
     cmd = [
         sys.executable,
@@ -93,7 +348,7 @@ def _cmd_test_voice() -> int:
         "--model",
         cfg.voice.model,
         "--ref-audio",
-        cfg.voice.ref_audio,
+        str(ref_audio),
         "--ref-text",
         ref_text,
         "--streaming-interval",
@@ -104,10 +359,10 @@ def _cmd_test_voice() -> int:
     return subprocess.call(cmd)
 
 
-def _cmd_serve(host: str, port: int) -> int:
+def _cmd_serve(host: str, port: int, config_path: Path | None = None) -> int:
     from antitype.web_server import resolve_web_auth_token, start_web_server
 
-    cfg = load_config()
+    cfg = load_config(config_path)
     auth_token = resolve_web_auth_token()
 
     async def _run() -> None:
@@ -130,43 +385,6 @@ def _cmd_serve(host: str, port: int) -> int:
     except KeyboardInterrupt:
         pass
     return 0
-
-
-def _start_web_background(
-    cfg: AntitypeConfig,
-    host: str,
-    port: int,
-    *,
-    default_room: str | None = None,
-    auth_token: str | None = None,
-) -> None:
-    from antitype.web_server import start_web_server
-
-    def _runner() -> None:
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        try:
-            loop.run_until_complete(
-                start_web_server(
-                    cfg,
-                    host=host,
-                    port=port,
-                    default_room=default_room,
-                    auth_token=auth_token,
-                )
-            )
-        except OSError as exc:
-            logger.error(
-                "Could not bind web server on %s:%d (%s). Stop any other antitype process or pass --port.",
-                host,
-                port,
-                exc,
-            )
-            return
-        loop.run_forever()
-
-    t = threading.Thread(target=_runner, name="antitype-web", daemon=True)
-    t.start()
 
 
 _ACTIVE_ROOM_LOCK = threading.Lock()
@@ -199,7 +417,7 @@ def handle_remote_control(
     action = str(msg.get("action") or "").strip().lower()
     status = getattr(bus.get_status(), "status", "")
     if action == "pause":
-        if status not in ("halted", "paused", "done"):
+        if status not in ("halted", "paused", "done", "error"):
             bus.pause()
             bus.emit("task_paused", {"source": sender_identity})
             logger.info("[Remote Control] Paused by %r", sender_identity)
@@ -305,14 +523,23 @@ def _make_spawn_entrypoint(cfg: AntitypeConfig, opts: _SpawnOptions):
             brain_llm.prewarm()
 
             whisper_stt = MlxWhisperSTT.from_config(cfg.stt)
-            qwen_tts = QwenLiveKitTTS.from_config(cfg.voice)
-            await whisper_stt.warmup()
-            await qwen_tts.warmup()
+            if not opts.stt_prewarmed:
+                await whisper_stt.warmup()
+
+            if opts.prewarmed_synth is not None:
+                qwen_tts = QwenLiveKitTTS(opts.prewarmed_synth)
+            else:
+                qwen_tts = QwenLiveKitTTS.from_config(cfg.voice, base_dir=cfg.base_dir)
+                await qwen_tts.warmup()
 
             vad_silence_s = cfg.stt.vad_silence_ms / 1000.0
-            vad = silero.VAD.load(
-                min_silence_duration=vad_silence_s,
-                min_speech_duration=0.15,
+            vad = (
+                opts.prewarmed_vad
+                if opts.prewarmed_vad is not None
+                else silero.VAD.load(
+                    min_silence_duration=vad_silence_s,
+                    min_speech_duration=0.15,
+                )
             )
             session = AgentSession(
                 stt=stt.StreamAdapter(stt=whisper_stt, vad=vad),
@@ -356,7 +583,11 @@ def _make_spawn_entrypoint(cfg: AntitypeConfig, opts: _SpawnOptions):
 
             await session.start(
                 room=ctx.room,
-                agent=AntitypeAgent(bus=bus, desktop=desktop, instructions=load_persona()),
+                agent=AntitypeAgent(
+                    bus=bus,
+                    desktop=desktop,
+                    instructions=load_persona(cfg.resolve_path("data/persona.md")),
+                ),
                 room_options=room_io.RoomOptions(close_on_disconnect=False),
             )
 
@@ -483,6 +714,16 @@ def _make_spawn_entrypoint(cfg: AntitypeConfig, opts: _SpawnOptions):
                     worker.run(max_steps=opts.max_steps, stay_alive_for_redirects=True)
                 )
 
+                def _log_hands_done(t: asyncio.Task[None]) -> None:
+                    if t.cancelled():
+                        return
+                    exc = t.exception()
+                    if exc is not None:
+                        logger.error("[Hands] Unhandled worker exception: %s", exc, exc_info=exc)
+                        bus.mark_failed(str(exc))
+
+                hands_task.add_done_callback(_log_hands_done)
+
             await done_ev.wait()
         finally:
             pending_tasks = [
@@ -538,6 +779,7 @@ def _cmd_snap_avatar(
     save: bool,
     keep_previous: bool,
     preview_only: bool = False,
+    config_path: Path | None = None,
 ) -> int:
     from antitype.avatar_snap import (
         DEFAULT_SNAP_IMAGE_PATH,
@@ -556,14 +798,14 @@ def _cmd_snap_avatar(
             print(f"  [{idx}] {cam_name}")
         return 0
 
+    cfg = load_config(config_path)
     if preview_only:
         out = capture_webcam_photo(
-            DEFAULT_SNAP_IMAGE_PATH, camera=camera, countdown=countdown
+            cfg.resolve_path(DEFAULT_SNAP_IMAGE_PATH), camera=camera, countdown=countdown
         )
         print(f"\nSaved local preview (not uploaded): {out.resolve()}")
         return 0
 
-    cfg = load_config()
     api_key = resolve_env(cfg.avatar.api_key_env)
     avatar_id = snap_and_register_avatar(
         api_key=api_key,
@@ -573,10 +815,12 @@ def _cmd_snap_avatar(
         display_name=name,
         save_to_config=save,
         keep_previous=keep_previous,
+        config_path=cfg.config_path,
+        base_dir=cfg.base_dir,
     )
     print(f"\nNew Anam avatar ready: {avatar_id}")
     if save:
-        print("Updated [avatar].avatar_id in antitype.toml.")
+        print(f"Updated [avatar].avatar_id in {cfg.config_path}.")
     return 0
 
 
@@ -592,10 +836,22 @@ def _cmd_spawn(
     camera: str = "0",
     countdown: int = 3,
     greeting: str = "I'm the clone. And I'll start with my task on this computer now.",
+    no_prewarm: bool = False,
+    config_path: Path | None = None,
 ) -> int:
-    cfg = load_config()
+    cfg = load_config(config_path)
 
-    avatar_id = os.environ.get("ANAM_AVATAR_ID", cfg.avatar.avatar_id).strip()
+    errors, warnings = run_preflight(cfg, snap_avatar=snap_avatar, no_hands=no_hands)
+    for w in warnings:
+        logger.warning("Preflight: %s", w)
+    if errors:
+        print("Preflight failed — cannot start Antitype:", file=sys.stderr)
+        for err in errors:
+            print(f"  - {err}", file=sys.stderr)
+        print("Run `uv run antitype onboard` to inspect your setup.", file=sys.stderr)
+        return 1
+
+    avatar_id = _resolve_avatar_id(cfg)
     ephemeral_avatar_id = ""
     anam_api_key = ""
     if snap_avatar:
@@ -607,6 +863,8 @@ def _cmd_spawn(
             camera=camera,
             countdown=countdown,
             save_to_config=not cleanup_avatar,
+            config_path=cfg.config_path,
+            base_dir=cfg.base_dir,
         )
         if cleanup_avatar:
             ephemeral_avatar_id = avatar_id
@@ -621,56 +879,198 @@ def _cmd_spawn(
         ephemeral_avatar_id=ephemeral_avatar_id,
     )
 
-    if not no_web:
-        from antitype.web_server import resolve_web_auth_token
-
-        auth_token = resolve_web_auth_token()
-        _start_web_background(
-            cfg, "127.0.0.1", port, default_room=active_room, auth_token=auth_token
-        )
-        print(f"\nLiveKit Room:     {active_room}")
-        print(f"OBS /stage URL:   http://127.0.0.1:{port}/stage?k={auth_token}")
-        print(f"Interactive Mac:  http://127.0.0.1:{port}/stage?k={auth_token}&mic=1")
-        print(f"Local /phone URL: http://127.0.0.1:{port}/phone?k={auth_token}")
-        print(
-            f"iPhone HTTPS tip: tailscale serve https / http://127.0.0.1:{port}  (private, recommended)\n"
-            f"                  or: cloudflared tunnel --url http://127.0.0.1:{port}  (public URL; requires ?k= token)\n"
-        )
-
     # Register all LiveKit plugins on the main thread before JobExecutorType.THREAD runs.
-    from livekit.agents import AgentServer, JobExecutorType, cli
-    from livekit.plugins import anam as _anam, anthropic as _anthropic, silero as _silero  # noqa: F401
+    from livekit.agents import AgentServer, JobExecutorType
+    from livekit.plugins import anam as _anam, anthropic as _anthropic, silero
     import antitype.brain as _brain  # noqa: F401
+    from antitype.stt import MlxWhisperSTT
+    from antitype.voice import QwenVoiceSynthesizer
 
-    server = AgentServer(job_executor_type=JobExecutorType.THREAD)
-    server.rtc_session()(_make_spawn_entrypoint(cfg, opts))
+    async def _run_spawn() -> int:
+        runner = None
+        server: AgentServer | None = None
+        actual_port: int | None = None
+        auth_token = ""
+        close_task: asyncio.Task[None] | None = None
+        forced = False
+        installed_signals: list[signal.Signals] = []
+        loop = asyncio.get_running_loop()
+        try:
+            if not no_web:
+                from antitype.web_server import resolve_web_auth_token, start_web_server
 
-    sys.argv = [sys.argv[0], "dev"]
+                auth_token = resolve_web_auth_token()
+                try:
+                    runner, actual_port = await start_web_server(
+                        cfg,
+                        host="127.0.0.1",
+                        port=port,
+                        default_room=active_room,
+                        auth_token=auth_token,
+                    )
+                except OSError as exc:
+                    print(
+                        f"Could not bind web server on 127.0.0.1:{port} ({exc}). "
+                        "Stop any other antitype process or pass --port.",
+                        file=sys.stderr,
+                    )
+                    return 1
+
+            if not no_prewarm:
+                logger.info("Prewarming local MLX voice/STT models and Silero VAD...")
+                from antitype.mlx_worker import get_mlx_executor
+
+                synth = QwenVoiceSynthesizer.from_config(cfg.voice, base_dir=cfg.base_dir)
+                stt_probe = MlxWhisperSTT.from_config(cfg.stt)
+                await stt_probe.warmup()
+                await loop.run_in_executor(get_mlx_executor(), synth.warmup)
+                opts.prewarmed_synth = synth
+                opts.stt_prewarmed = True
+                opts.prewarmed_vad = await asyncio.to_thread(
+                    silero.VAD.load,
+                    min_silence_duration=cfg.stt.vad_silence_ms / 1000.0,
+                    min_speech_duration=0.15,
+                )
+                logger.info("Local MLX models and Silero VAD ready.")
+
+            if not no_web and actual_port is not None:
+                print(f"\nLiveKit Room:     {active_room}")
+                print(f"OBS /stage URL:   http://127.0.0.1:{actual_port}/stage?k={auth_token}")
+                print(f"Interactive Mac:  http://127.0.0.1:{actual_port}/stage?k={auth_token}&mic=1")
+                print(f"Local /phone URL: http://127.0.0.1:{actual_port}/phone?k={auth_token}")
+                print(
+                    f"iPhone HTTPS tip: tailscale serve https / http://127.0.0.1:{actual_port}  (private, recommended)\n"
+                    f"                  or: cloudflared tunnel --url http://127.0.0.1:{actual_port}  (public URL; requires ?k= token)\n"
+                )
+
+            server = AgentServer(
+                job_executor_type=JobExecutorType.THREAD,
+                ws_url=resolve_env(cfg.livekit.url_env),
+                api_key=resolve_env(cfg.livekit.api_key_env),
+                api_secret=resolve_env(cfg.livekit.api_secret_env),
+                port=0,
+                num_idle_processes=0,
+                load_threshold=float("inf"),
+            )
+            server.rtc_session()(_make_spawn_entrypoint(cfg, opts))
+
+            main_task = asyncio.current_task()
+            closing = False
+
+            def _remove_signal_handlers() -> None:
+                for s in installed_signals:
+                    try:
+                        loop.remove_signal_handler(s)
+                    except (NotImplementedError, ValueError):
+                        pass
+                installed_signals.clear()
+
+            def _request_shutdown() -> None:
+                nonlocal closing, forced, close_task
+                if closing:
+                    forced = True
+                    logger.warning("Second interrupt received; forcing immediate exit.")
+                    _remove_signal_handlers()
+                    if close_task is not None and not close_task.done():
+                        close_task.cancel()
+                    if main_task is not None and not main_task.done():
+                        main_task.cancel()
+                    return
+                closing = True
+                logger.info("Shutting down Antitype cleanly (press Ctrl+C again to force)...")
+                if server is not None:
+                    close_task = loop.create_task(server.aclose())
+
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                try:
+                    loop.add_signal_handler(sig, _request_shutdown)
+                    installed_signals.append(sig)
+                except NotImplementedError:
+                    pass
+
+            try:
+                await server.run(devmode=False)
+            except asyncio.CancelledError:
+                if not forced:
+                    raise
+            return 0
+        finally:
+            for s in installed_signals:
+                try:
+                    loop.remove_signal_handler(s)
+                except (NotImplementedError, ValueError):
+                    pass
+            if server is not None and not forced:
+                try:
+                    if close_task is not None:
+                        await asyncio.wait_for(close_task, timeout=5.0)
+                    else:
+                        await asyncio.wait_for(server.aclose(), timeout=5.0)
+                except Exception:
+                    logger.debug("server.aclose() skipped/timed out", exc_info=True)
+            if runner is not None:
+                try:
+                    await asyncio.wait_for(runner.cleanup(), timeout=3.0)
+                except Exception:
+                    logger.debug("web runner.cleanup() skipped", exc_info=True)
+            if opts.ephemeral_avatar_id and anam_api_key:
+                from antitype.avatar_snap import delete_anam_avatar
+
+                ephemeral_id = opts.ephemeral_avatar_id
+                opts.ephemeral_avatar_id = ""
+                await asyncio.to_thread(
+                    delete_anam_avatar, ephemeral_id, api_key=anam_api_key, hard=True
+                )
+
     try:
-        cli.run_app(server)
-    finally:
-        if opts.ephemeral_avatar_id and anam_api_key:
-            from antitype.avatar_snap import delete_anam_avatar
-
-            delete_anam_avatar(opts.ephemeral_avatar_id, api_key=anam_api_key, hard=True)
-            opts.ephemeral_avatar_id = ""
-    return 0
+        return asyncio.run(_run_spawn())
+    except KeyboardInterrupt:
+        return 0
 
 
-def main() -> int:
-    logging.basicConfig(level=logging.INFO)
-    parser = argparse.ArgumentParser(prog="antitype", description="Antitype digital clone runtime.")
+def _build_parser() -> argparse.ArgumentParser:
+    config_parent = argparse.ArgumentParser(add_help=False)
+    config_parent.add_argument(
+        "--config",
+        type=Path,
+        default=argparse.SUPPRESS,
+        help="Path to antitype.toml (default: ./antitype.toml, ANTITYPE_CONFIG, or repo root).",
+    )
+
+    parser = argparse.ArgumentParser(
+        prog="antitype",
+        description="Antitype digital clone runtime.",
+        parents=[config_parent],
+    )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    sub.add_parser("onboard", help="Verify voice files, persona, env vars, and macOS permissions.")
-    sub.add_parser("test-voice", help="Run Gate A warm local Qwen3-TTS benchmark.")
+    sub.add_parser(
+        "onboard",
+        parents=[config_parent],
+        help="Verify voice files, persona, env vars, models, and macOS permissions.",
+    )
+    sub.add_parser(
+        "prefetch",
+        parents=[config_parent],
+        help="Download and cache local MLX voice/STT models and Silero VAD.",
+    )
+    sub.add_parser(
+        "test-voice",
+        parents=[config_parent],
+        help="Run Gate A warm local Qwen3-TTS benchmark.",
+    )
 
-    serve_p = sub.add_parser("serve", help="Serve /stage (OBS), /phone (iPhone), and /api/token.")
+    serve_p = sub.add_parser(
+        "serve",
+        parents=[config_parent],
+        help="Serve /stage (OBS), /phone (iPhone), and /api/token.",
+    )
     serve_p.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1).")
     serve_p.add_argument("--port", type=int, default=8787, help="Bind port (default: 8787).")
 
     snap_p = sub.add_parser(
         "snap-avatar",
+        parents=[config_parent],
         help="Capture a webcam frame and create a live one-shot Anam avatar via API.",
     )
     snap_p.add_argument("--list-cameras", action="store_true", help="List available macOS webcams and exit.")
@@ -682,12 +1082,17 @@ def main() -> int:
     snap_p.add_argument("--keep-previous", action="store_true", help="Keep previous snapshot avatar in Anam.")
     snap_p.add_argument("--preview-only", action="store_true", help="Save local webcam photo without uploading to Anam.")
 
-    spawn_p = sub.add_parser("spawn", help="Boot Voice Brain + Anam Avatar + macOS Computer-Use Worker.")
+    spawn_p = sub.add_parser(
+        "spawn",
+        parents=[config_parent],
+        help="Boot Voice Brain + Anam Avatar + macOS Computer-Use Worker.",
+    )
     spawn_p.add_argument("--task", required=True, help="Natural-language desktop task.")
     spawn_p.add_argument("--no-hands", action="store_true", help="Disable desktop worker (voice/avatar only).")
     spawn_p.add_argument("--max-steps", type=int, default=25, help="Max computer-use steps (default: 25).")
     spawn_p.add_argument("--port", type=int, default=8787, help="Local web server port (default: 8787).")
     spawn_p.add_argument("--no-web", action="store_true", help="Do not start local /stage & /phone server.")
+    spawn_p.add_argument("--no-prewarm", action="store_true", help="Skip startup MLX warmup (warm up on first room join instead).")
     spawn_p.add_argument("--snap-avatar", action="store_true", help="Snap a fresh webcam photo & create Anam avatar on the fly.")
     spawn_p.add_argument(
         "--cleanup-avatar",
@@ -701,14 +1106,22 @@ def main() -> int:
         default="I'm the clone. And I'll start with my task on this computer now.",
         help="Opening line spoken by the clone when spawned.",
     )
+    return parser
 
+
+def main() -> int:
+    logging.basicConfig(level=logging.INFO)
+    parser = _build_parser()
     args = parser.parse_args()
+    config_path: Path | None = getattr(args, "config", None)
     if args.command == "onboard":
-        return _cmd_onboard()
+        return _cmd_onboard(config_path=config_path)
+    if args.command == "prefetch":
+        return _cmd_prefetch(config_path=config_path)
     if args.command == "test-voice":
-        return _cmd_test_voice()
+        return _cmd_test_voice(config_path=config_path)
     if args.command == "serve":
-        return _cmd_serve(args.host, args.port)
+        return _cmd_serve(args.host, args.port, config_path=config_path)
     if args.command == "snap-avatar":
         return _cmd_snap_avatar(
             list_only=args.list_cameras,
@@ -719,6 +1132,7 @@ def main() -> int:
             save=not args.no_save,
             keep_previous=args.keep_previous,
             preview_only=args.preview_only,
+            config_path=config_path,
         )
     if args.command == "spawn":
         return _cmd_spawn(
@@ -732,6 +1146,8 @@ def main() -> int:
             camera=args.camera,
             countdown=args.countdown,
             greeting=args.greeting,
+            no_prewarm=args.no_prewarm,
+            config_path=config_path,
         )
     return 1
 

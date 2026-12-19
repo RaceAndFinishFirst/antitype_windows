@@ -137,6 +137,11 @@ class AntitypeAgent(Agent):
         description="Queue a live spoken redirect or new sub-task for the desktop worker to pick up between actions."
     )
     async def redirect_task(self, instruction: str) -> str:
+        status = self._bus.get_status().status
+        if status == "halted":
+            return "Desktop control was halted by the emergency kill-switch and cannot accept redirects."
+        if status == "error":
+            return "Desktop worker stopped after an error and cannot accept redirects."
         self._bus.redirect(instruction)
         self._bus.emit("task_redirect", {"instruction": instruction})
         logger.info("[Brain Tool] redirect_task -> %r", instruction)
@@ -146,6 +151,9 @@ class AntitypeAgent(Agent):
         description="Pause the desktop worker cleanly after its current action."
     )
     async def pause_task(self) -> str:
+        status = self._bus.get_status().status
+        if status in ("halted", "error", "done"):
+            return f"Desktop worker is already {status} and cannot be paused."
         self._bus.pause()
         self._bus.emit("task_paused")
         logger.info("[Brain Tool] pause_task")
@@ -155,13 +163,16 @@ class AntitypeAgent(Agent):
         description="Resume a paused desktop task."
     )
     async def resume_task(self) -> str:
+        status = self._bus.get_status().status
+        if status != "paused":
+            return f"Desktop worker is {status} (not paused) and cannot be resumed."
         self._bus.resume()
         self._bus.emit("task_resumed")
         logger.info("[Brain Tool] resume_task")
         return "Task resumed."
 
 
-_PROACTIVE_EVENTS = frozenset({"task_done", "task_blocked", "task_halted"})
+_PROACTIVE_EVENTS = frozenset({"task_done", "task_blocked", "task_halted", "task_error"})
 
 
 def _build_proactive_instruction(kind: str, payload: dict[str, Any]) -> str | None:
@@ -192,6 +203,14 @@ def _build_proactive_instruction(kind: str, payload: dict[str, Any]) -> str | No
         return (
             "Proactively confirm in one short spoken sentence that the emergency kill-switch was "
             "triggered and you immediately stopped all desktop control."
+        )
+    if kind == "task_error":
+        detail = str(payload.get("detail") or "an unexpected error").strip()
+        if len(detail) > 120:
+            detail = detail[:117].rstrip() + "..."
+        return (
+            "Proactively tell the user in one short spoken sentence that the desktop worker hit "
+            f"an error ({detail}) and stopped, so they may want to check the terminal."
         )
     return None
 
@@ -258,8 +277,11 @@ async def run_proactive_updates(
         if kind == "task_done" and (cur.status != "done" or cur.pending_redirect):
             logger.debug("[Proactive] Skipping stale task_done (status=%s).", cur.status)
             continue
-        if kind == "task_blocked" and cur.status in ("halted", "paused", "done"):
+        if kind == "task_blocked" and cur.status in ("halted", "paused", "done", "error"):
             logger.debug("[Proactive] Skipping stale task_blocked (status=%s).", cur.status)
+            continue
+        if kind == "task_error" and cur.status != "error":
+            logger.debug("[Proactive] Skipping stale task_error (status=%s).", cur.status)
             continue
 
         if kind == "task_blocked":

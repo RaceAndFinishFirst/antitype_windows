@@ -114,15 +114,21 @@ class QwenVoiceSynthesizer:
         self._warmed_up = False
 
     @classmethod
-    def from_config(cls, cfg: VoiceConfig) -> QwenVoiceSynthesizer:
-        ref_text_path = Path(cfg.ref_text_path)
+    def from_config(
+        cls, cfg: VoiceConfig, *, base_dir: Path | None = None
+    ) -> QwenVoiceSynthesizer:
+        def _resolve(raw: str) -> Path:
+            p = Path(raw).expanduser()
+            return p if (p.is_absolute() or base_dir is None) else (base_dir / p)
+
+        ref_text_path = _resolve(cfg.ref_text_path)
         if not ref_text_path.is_file():
             raise FileNotFoundError(
                 f"Reference transcript file not found: {ref_text_path}"
             )
         return cls(
             model_id=cfg.model,
-            ref_audio_path=Path(cfg.ref_audio),
+            ref_audio_path=_resolve(cfg.ref_audio),
             ref_text=ref_text_path.read_text(encoding="utf-8").strip(),
             streaming_interval=cfg.streaming_interval,
             sample_rate=cfg.sample_rate,
@@ -270,11 +276,12 @@ class QwenLiveKitTTS(tts.TTS):
         cls,
         cfg: VoiceConfig,
         *,
+        base_dir: Path | None = None,
         executor: ThreadPoolExecutor | None = None,
         on_cancel: Callable[[float], None] | None = None,
     ) -> QwenLiveKitTTS:
         return cls(
-            QwenVoiceSynthesizer.from_config(cfg),
+            QwenVoiceSynthesizer.from_config(cfg, base_dir=base_dir),
             executor=executor,
             on_cancel=on_cancel,
         )

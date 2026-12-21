@@ -1,0 +1,34 @@
+# Fully local profile for an RTX 3060 with 12 GiB of VRAM.
+[assistant]
+system_prompt = "You are Antitype, a helpful local conversational assistant. Speak naturally and concisely, usually one or two sentences. Do not claim to see or control the user's desktop."
+max_history_turns = 4
+max_input_chars = 2000
+
+[brain]
+endpoint = "http://127.0.0.1:11435"
+model = "qwen3:4b"
+context_tokens = 2048
+max_reply_tokens = 128
+# Release the LLM before voice synthesis so both models don't fight for VRAM.
+keep_alive = 0
+
+[speech]
+whisper_path = "data/local-models/whisper-small"
+whisper_repo = "Systran/faster-whisper-small"
+max_recording_seconds = 25
+
+[voice]
+# 'qwen' clones an authorized recording. 'system' uses Windows SAPI locally.
+# 'off' is a text-only option that requires no speech synthesis.
+provider = "system"
+qwen_path = "data/local-models/qwen-tts"
+qwen_repo = "Qwen/Qwen3-TTS-12Hz-0.6B-Base"
+reference_audio = "data/voice_ref.wav"
+reference_transcript = "data/voice_ref.txt"
+min_free_vram_gib = 4.5
+max_chunk_chars = 140
+max_new_tokens = 384
+release_after_turn = true
+
+[server]
+port = 8790

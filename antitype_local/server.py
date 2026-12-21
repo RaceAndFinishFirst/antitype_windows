@@ -1,0 +1,137 @@
+"""Local-only HTTP server. No CORS, no public binding, no remote assets."""
+from __future__ import annotations
+
+import base64
+import binascii
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import logging
+from pathlib import Path
+import secrets
+from .runtime import Conversation, BusyError
+
+WEB = Path(__file__).with_name("web")
+LOG = logging.getLogger(__name__)
+STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+          "/avatar.js": ("avatar.js", "application/javascript; charset=utf-8"), "/styles.css": ("styles.css", "text/css; charset=utf-8"),
+          "/pcm-worklet.js": ("pcm-worklet.js", "application/javascript; charset=utf-8")}
+
+
+class LocalServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, conversation: Conversation, port: int | None = None):
+        self.conversation = conversation
+        self.token = secrets.token_urlsafe(32)
+        super().__init__(("127.0.0.1", conversation.cfg.port if port is None else port), Handler)
+        self.origin = f"http://127.0.0.1:{self.server_port}"
+        self.host_value = f"127.0.0.1:{self.server_port}"
+
+
+class Handler(BaseHTTPRequestHandler):
+    server: LocalServer
+    server_version = "AntitypeLocal"
+    sys_version = ""
+    timeout = 15
+
+    def log_message(self, fmt, *args):
+        # Deliberately omit paths/user-supplied text from logs.
+        pass
+
+    def _send(self, code: int, body: bytes, content_type: str) -> None:
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Permissions-Policy", "microphone=(self), camera=(), geolocation=()")
+        self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+        self.end_headers()
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+
+    def _json(self, code: int, body: dict):
+        self._send(code, json.dumps(body, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+
+    def _valid_host(self) -> bool:
+        if self.headers.get("Host") != self.server.host_value:
+            self._json(403, {"error":"Use the exact loopback URL printed by Antitype."})
+            return False
+        return True
+
+    def do_GET(self):
+        if not self._valid_host():
+            return
+        if self.path == "/api/status":
+            cfg = self.server.conversation.cfg
+            self._json(200, {"mode":"local", "model":cfg.model, "voice":cfg.voice_provider,
+                             "max_recording_seconds":cfg.max_recording_seconds, "max_input_chars":cfg.max_input_chars,
+                             "desktop":False})
+            return
+        route = STATIC.get(self.path)
+        if route is None:
+            self._json(404, {"error":"Not found."})
+            return
+        name, content_type = route
+        body = (WEB/name).read_bytes()
+        if name == "index.html":
+            body = body.replace(b"__LOCAL_TOKEN__", self.server.token.encode("ascii"))
+        self._send(200, body, content_type)
+
+    def do_POST(self):
+        if not self._valid_host():
+            return
+        if self.headers.get("Origin") != self.server.origin or not secrets.compare_digest(self.headers.get("X-Local-Token", ""), self.server.token):
+            self._json(403, {"error":"Local request authorization failed."})
+            return
+        if self.path not in ("/api/turn", "/api/reset"):
+            self._json(404, {"error":"Not found."})
+            return
+        if self.headers.get_content_type() != "application/json" or self.headers.get("Transfer-Encoding"):
+            self._json(415, {"error":"Expected a JSON request with a fixed length."})
+            return
+        try:
+            size = int(self.headers.get("Content-Length", "0"))
+            # 30 seconds of mono 16kHz PCM + base64 overhead.
+            if not 1 <= size <= 1_400_000:
+                self._json(413, {"error":"Request exceeds recording limit."})
+                return
+            payload = json.loads(self.rfile.read(size))
+            if not isinstance(payload, dict):
+                raise ValueError("Expected a JSON object.")
+            if self.path == "/api/reset":
+                if payload:
+                    raise ValueError("Reset does not accept parameters.")
+                self.server.conversation.reset()
+                self._json(200, {"ok":True})
+                return
+            if set(payload) - {"message", "recording", "speak"}:
+                raise ValueError("Unexpected request fields.")
+            text = payload.get("message")
+            recording = payload.get("recording")
+            speak = payload.get("speak", True)
+            if type(speak) is not bool:
+                raise ValueError("speak must be a boolean.")
+            if text is not None and not isinstance(text, str):
+                raise ValueError("message must be a string.")
+            if recording is not None and not isinstance(recording, str):
+                raise ValueError("recording must be a base64 WAV string.")
+            wav = base64.b64decode(recording, validate=True) if recording is not None else None
+            result = self.server.conversation.turn(text=text, audio=wav, speak=speak)
+            audio = result.pop("audio")
+            result["audio_b64"] = base64.b64encode(audio).decode("ascii") if audio else None
+            self._json(200, result)
+        except BusyError as exc:
+            self._json(409, {"error":str(exc)})
+        except (ValueError, binascii.Error, UnicodeDecodeError) as exc:
+            self._json(400, {"error":str(exc)})
+        except (RuntimeError, ImportError, OSError) as exc:
+            self._json(503, {"error":str(exc)})
+        except Exception:
+            LOG.exception("Unexpected local request error")
+            self._json(500, {"error":"Local inference failed. See the local terminal for details."})

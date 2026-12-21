@@ -1,5 +1,9 @@
 # Antitype
 
+## Windows / local-only runtime
+
+See [LOCAL.md](LOCAL.md) for the independent RTX 3060 profile: Ollama intelligence, CPU Whisper, Windows or CUDA Qwen voice, and an animated local avatar. No cloud API keys are needed. The original Apple Silicon cloud-enabled runtime below is unchanged.
+
 **A live AI clone with your face, voice, and computer.**
 
 https://github.com/user-attachments/assets/04f800ae-2382-404c-a758-7063b24bd3f9

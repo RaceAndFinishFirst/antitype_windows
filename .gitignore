@@ -8,3 +8,4 @@ out_*.wav
 *.wav
 *.m4a
 data/
+.venv-local/

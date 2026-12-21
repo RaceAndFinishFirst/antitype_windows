@@ -1,0 +1,75 @@
+# Antitype Local — phases 1–4
+
+An independent, offline-first Windows runtime for a PC with an RTX 3060 12 GiB. The original Apple/LiveKit/Anthropic/Anam runtime remains unchanged. Local mode is **turn-based**, not yet full-duplex, and intentionally has no desktop-control tools or webcam access.
+
+## What is included
+
+- Phase 1: isolated Windows installer, optional CUDA PyTorch/Qwen voice cloning, CUDA kernel/VRAM diagnostic, and no MLX/Quartz dependency.
+- Phase 2: loopback Ollama with Qwen3 4B, capped context and reply lengths, no API keys, one model at a time. The PowerShell launcher starts a dedicated Ollama process with `OLLAMA_NO_CLOUD=1` on port 11435.
+- Phase 3: browser microphone capture to mono PCM16 WAV, faster-whisper Small on CPU INT8, local conversation history in RAM, Windows SAPI local voice or optional Qwen3-TTS 0.6B cloning. Text mode works if speech synthesis fails. Record/stop and audio playback stop are available; a running model generation is not immediately cancellable.
+- Phase 4: procedural 3D WebGL robot avatar with audio-driven mouth motion and idle motion, a CSS fallback, and no external assets. This is lightweight animation, not photorealistic face cloning or phoneme-level lip sync.
+
+## 1. Install on Windows
+
+Prerequisites: Python 3.12 (64-bit), a current NVIDIA driver, Ollama for Windows from <https://ollama.com/download/windows>, and a modern Chromium-based browser. Internet is needed for first-time packages and model downloads only. Several GB of storage will be required. The launcher starts its **own** Ollama server with cloud features disabled; it does not stop or modify your existing Ollama application.
+
+Open PowerShell in the repo folder. Start with the lightweight system-voice environment. This already supports local intelligence, speech recognition, speech synthesis, and the animated avatar without needing Qwen TTS or any API key.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-local-windows.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1
+```
+
+The installation creates `.venv-local`, installs CPU transcription dependencies, downloads Whisper Small, and pulls Qwen3 4B through Ollama. The launcher opens `http://127.0.0.1:8790` and starts a cloud-disabled Ollama instance on port 11435. Press Ctrl+C to stop the assistant and its dedicated Ollama process. Do not expose either port to the internet or network. If a port is already in use, stop only the previous Antitype local session or change the configured ports; the launcher refuses to take over another process.
+
+If Ollama was missing when setup ran, install it, open a new PowerShell, and rerun setup. If remote model downloads are restricted, perform setup from a connected machine. `-SkipPrefetch` and `-SkipOllamaPull` are available for an already-populated cache. No credentials or `.env` file are required.
+
+## 2. Enable CUDA voice cloning
+
+Once the basic system voice works, install matched NVIDIA CUDA 12.8 PyTorch and Qwen packages into the same local environment:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-local-windows.ps1 -WithQwen
+.\.venv-local\Scripts\python.exe -m antitype_local gpu-check
+```
+
+Provide a clean, authorized recording (mono PCM16 WAV, 8–12 seconds suggested) in `data/voice_ref.wav`, together with its exact spoken words in the UTF-8 file `data/voice_ref.txt`. Do not commit these sensitive files; `data/` is gitignored. The reference is used only for synthesis on your computer. Voice audio is never sent to a paid cloud API.
+
+```powershell
+.\.venv-local\Scripts\python.exe -m antitype_local test-voice
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Voice qwen
+```
+
+The test writes `data/local-voice-test.wav` and reports actual time and real-time factor. The system voice (`-Voice system`) remains the low-memory fallback; `-Voice off` disables spoken replies. Qwen has a minimum-free-VRAM check before loading, uses BF16 or FP16 and SDPA rather than requiring FlashAttention, uses bounded text chunks, and releases model memory after a turn by default. Ollama unloads after answering, leaving more space for TTS. This increases load time in exchange for memory headroom. The real peak VRAM, speech quality and response latency **must be measured on the RTX 3060**.
+
+## 3. Local model and security settings
+
+`antitype-local.toml` is independent of `antitype.toml`. The profile allows a locally installed 4B/8B model, but defaults to `qwen3:4b`, a 2,048-token context and 128 reply tokens. The endpoint must be an explicit HTTP loopback address. The launcher sets Ollama's official `OLLAMA_NO_CLOUD=1` environment flag; the client also rejects remote-model metadata, disables proxies and redirects, and never submits to a cloud endpoint. If running the Python server directly, manually start a trusted Ollama server with cloud disabled at the configured loopback URL. Do not connect a proxy or unofficial Ollama-compatible server that forwards prompts externally.
+
+Model download is explicit: `python -m antitype_local prefetch` downloads Whisper, `prefetch --qwen` also downloads Qwen. The assistant sets Hub/Transformers offline flags for inference and loads weights from local directories; it does not auto-download models. For strict air-gapped operation, install and prefetch first, then disconnect networking while keeping loopback active. Use `ollama ps` while the model is generating to inspect model placement; GPU use is selected by Ollama, not forced to fit an unmeasured budget.
+
+The HTTP server binds only to 127.0.0.1. It rejects unexpected Host and Origin headers, requires a random per-launch token for POSTs, forbids third-party scripts, and limits message lengths and recording size. It does not persist conversations; Windows SAPI uses a private temporary file for speech output and then removes it. Other local programs with access to your computer may still access local data. Desktop control, photos, cloud endpoints and browser camera access are disabled. This is not a hardened multi-user server.
+
+## 4. Verification and remaining tests
+
+```powershell
+python -m unittest discover -s tests -p test_local_runtime.py -v
+python -m compileall -q antitype_local
+```
+
+Automated checks use mocked model backends to exercise text/voice pipeline behavior, offline model paths, loopback safeguards, request validation, serialized inference and history. JavaScript syntax is checked separately. These tests do **not** prove live NVIDIA inference, an installed Windows speech engine, microphone permission handling or WebGL rendering. A browser smoke test is included in `tests/browser_local_smoke.py` (optional Playwright + installed Chromium) and uses synthetic microphone audio. The cloud development machine did not have a usable browser binary or NVIDIA runtime; the actual hardware and browser gates remain open.
+
+On the target Windows PC:
+
+1. Launch with the system voice and submit a typed question. Check that Ollama reports a local model.
+2. Click Record voice, speak, stop recording and verify the transcript, answer and audio. Check Stop speaking and Clear.
+3. Confirm avatar mouth movement follows audio, and the lightweight rendering maintains a stable framerate.
+4. Disconnect internet (not loopback) after installation and repeat the conversation.
+5. Install Qwen cloning optionally and run the CUDA/voice tests. Note peak VRAM with `nvidia-smi`, first response latency and voice quality. Try a larger model only after benchmarks.
+
+## Reference documentation
+
+- Ollama local-only configuration: <https://docs.ollama.com/faq>
+- PyTorch CUDA wheels: <https://pytorch.org/get-started/previous-versions/>
+- Qwen3-TTS: <https://github.com/QwenLM/Qwen3-TTS>
+- Faster-Whisper: <https://github.com/SYSTRAN/faster-whisper>

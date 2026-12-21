@@ -99,6 +99,42 @@
       text-overflow: ellipsis;
       transition: opacity 180ms ease;
     }
+    body.fullscreen #hud {
+      top: auto;
+      bottom: clamp(24px, 4vh, 48px);
+      left: 50%;
+      transform: translateX(-50%);
+      align-items: center;
+      text-align: center;
+      gap: 0;
+      padding: 12px 24px;
+      border-radius: 999px;
+      background: rgba(10, 12, 16, 0.72);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+      max-width: 80vw;
+    }
+    body.fullscreen .hud-top {
+      justify-content: center;
+      gap: 10px;
+      font-size: clamp(16px, 1.4vw, 22px);
+      letter-spacing: 0.02em;
+      color: rgba(255, 255, 255, 0.78);
+    }
+    body.fullscreen .dot {
+      width: 10px;
+      height: 10px;
+    }
+    body.fullscreen .dot.active {
+      box-shadow: 0 0 10px rgba(52, 211, 153, 0.85);
+    }
+    body.fullscreen #hudStep {
+      display: none;
+    }
+    body.fullscreen #stageControls {
+      top: 16px;
+      bottom: auto;
+    }
     #stageControls {
       position: absolute;
       right: 16px;

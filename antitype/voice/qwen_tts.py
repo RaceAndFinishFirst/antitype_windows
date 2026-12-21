@@ -60,21 +60,13 @@ def _to_pcm16(arr: np.ndarray) -> bytes:
     return (np.clip(arr, -1.0, 1.0) * 32767.0).astype("<i2").tobytes()
 
 
-def _trim_ref_silence(
-    arr: np.ndarray,
-    sample_rate: int,
-    *,
-    threshold: float = 0.008,
-    margin_ms: float = 80.0,
-) -> np.ndarray:
-    """Trim excessive leading/trailing silence from reference audio so ICL & decoder primer stay dense."""
-    above = np.flatnonzero(np.abs(arr) >= threshold)
-    if above.size == 0:
-        return arr
-    margin = int(sample_rate * margin_ms / 1000.0)
-    start = max(0, int(above[0]) - margin)
-    end = min(arr.size, int(above[-1]) + 1 + margin)
-    return arr[start:end]
+def _cosine_similarity(a: np.ndarray, b: np.ndarray) -> float:
+    a_flat = a.reshape(-1).astype(np.float64)
+    b_flat = b.reshape(-1).astype(np.float64)
+    denom = float(np.linalg.norm(a_flat) * np.linalg.norm(b_flat))
+    if denom <= 1e-12:
+        return 0.0
+    return float(np.dot(a_flat, b_flat) / denom)
 
 
 class QwenVoiceSynthesizer:
@@ -85,33 +77,54 @@ class QwenVoiceSynthesizer:
         *,
         model_id: str,
         ref_audio_path: Path,
-        ref_text: str,
+        ref_text: str = "",
+        clone_mode: str = "icl",
         streaming_interval: float = 0.32,
         sample_rate: int = 24000,
         max_tokens: int = 1024,
-        temperature: float = 0.5,
-        top_p: float = 0.85,
-        lang_code: str = "english",
+        temperature: float = 0.6,
+        top_p: float = 0.9,
+        lang_code: str = "auto",
+        max_trailing_silence_sec: float = 1.5,
+        speaker_lock_threshold: float = 0.945,
+        speaker_lock_prefill_sec: float = 0.65,
+        speaker_lock_max_attempts: int = 3,
     ) -> None:
         if not ref_audio_path.is_file():
             raise FileNotFoundError(f"Reference audio not found: {ref_audio_path}")
+        mode = clone_mode.strip().lower()
+        if mode not in ("x_vector", "icl"):
+            raise ValueError(f"Unsupported clone_mode {clone_mode!r}; expected 'x_vector' or 'icl'.")
         ref_text = ref_text.strip()
-        if not ref_text:
-            raise ValueError("ref_text must be a non-empty literal transcript.")
+        if mode == "icl" and not ref_text:
+            raise ValueError("ref_text must be a non-empty literal transcript when clone_mode='icl'.")
 
         self.model_id = model_id
         self.ref_audio_path = ref_audio_path
         self.ref_text = ref_text
+        self.clone_mode = mode
         self.streaming_interval = streaming_interval
         self.sample_rate = sample_rate
         self.max_tokens = max_tokens
         self.temperature = temperature
         self.top_p = top_p
         self.lang_code = lang_code
+        self.max_trailing_silence_sec = max_trailing_silence_sec
+        self.speaker_lock_threshold = speaker_lock_threshold
+        self.speaker_lock_prefill_sec = speaker_lock_prefill_sec
+        self.speaker_lock_max_attempts = max(1, speaker_lock_max_attempts)
 
         self._model = None
         self._ref_audio_mx: mx.array | None = None
+        self._extract_speaker_emb_raw: Callable[..., mx.array] | None = None
+        self._ref_speaker_emb: np.ndarray | None = None
         self._warmed_up = False
+
+    @property
+    def _effective_ref_text(self) -> str | None:
+        # ICL preserves the user's exact accent/prosody (e.g. American English), while
+        # x_vector omits ref_text to condition strictly on the ECAPA-TDNN speaker embedding.
+        return self.ref_text if self.clone_mode == "icl" else None
 
     @classmethod
     def from_config(
@@ -121,15 +134,20 @@ class QwenVoiceSynthesizer:
             p = Path(raw).expanduser()
             return p if (p.is_absolute() or base_dir is None) else (base_dir / p)
 
+        mode = cfg.clone_mode.strip().lower()
         ref_text_path = _resolve(cfg.ref_text_path)
-        if not ref_text_path.is_file():
+        ref_text = ""
+        if ref_text_path.is_file():
+            ref_text = ref_text_path.read_text(encoding="utf-8").strip()
+        elif mode == "icl":
             raise FileNotFoundError(
                 f"Reference transcript file not found: {ref_text_path}"
             )
         return cls(
             model_id=cfg.model,
             ref_audio_path=_resolve(cfg.ref_audio),
-            ref_text=ref_text_path.read_text(encoding="utf-8").strip(),
+            ref_text=ref_text,
+            clone_mode=mode,
             streaming_interval=cfg.streaming_interval,
             sample_rate=cfg.sample_rate,
             max_tokens=cfg.max_tokens,
@@ -149,13 +167,14 @@ class QwenVoiceSynthesizer:
                 sr,
                 self.sample_rate,
             )
-        data = _trim_ref_silence(data, sr)
+        # Keep reference audio untrimmed: chopping leading/trailing room tone clips soft
+        # onsets/tails and shifts Mimi causal-conv framing, which triggers ICL speaker switches.
         self._ref_audio_mx = mx.array(np.ascontiguousarray(data, dtype=np.float32))
         self._install_speaker_embedding_cache()
         logger.info("Loaded %s in %.2fs", self.model_id, time.perf_counter() - t0)
 
     def _install_speaker_embedding_cache(self) -> None:
-        """Cache extract_speaker_embedding for self._ref_audio_mx so it isn't recomputed every turn."""
+        """Cache extract_speaker_embedding for self._ref_audio_mx and store it for voice-lock checks."""
         model = self._model
         ref_mx = self._ref_audio_mx
         if model is None or ref_mx is None:
@@ -163,6 +182,7 @@ class QwenVoiceSynthesizer:
         orig_fn = getattr(model, "extract_speaker_embedding", None)
         if not callable(orig_fn) or getattr(model, "speaker_encoder", None) is None:
             return
+        self._extract_speaker_emb_raw = orig_fn
         cached: dict[int, mx.array] = {}
 
         def _cached_extract(audio: mx.array, sr: int = 24000) -> mx.array:
@@ -172,10 +192,29 @@ class QwenVoiceSynthesizer:
                     emb = orig_fn(audio, sr=sr)
                     mx.eval(emb)
                     cached[sr] = emb
+                    if sr == self.sample_rate:
+                        self._ref_speaker_emb = np.asarray(emb, dtype=np.float32)
                 return emb
             return orig_fn(audio, sr=sr)
 
         model.extract_speaker_embedding = _cached_extract
+        # Eagerly prime reference speaker embedding for fast (~5ms) ICL drift verification.
+        ref_emb = _cached_extract(ref_mx, sr=self.sample_rate)
+        self._ref_speaker_emb = np.asarray(ref_emb, dtype=np.float32)
+
+    def _prefill_speaker_similarity(self, audio: np.ndarray) -> float | None:
+        if (
+            self._ref_speaker_emb is None
+            or self._extract_speaker_emb_raw is None
+            or audio.size < int(self.sample_rate * 0.25)
+        ):
+            return None
+        emb = self._extract_speaker_emb_raw(
+            mx.array(np.ascontiguousarray(audio, dtype=np.float32)),
+            sr=self.sample_rate,
+        )
+        mx.eval(emb)
+        return _cosine_similarity(self._ref_speaker_emb, np.asarray(emb, dtype=np.float32))
 
     def _reset_decoder(self) -> None:
         tokenizer = getattr(self._model, "speech_tokenizer", None)
@@ -194,61 +233,196 @@ class QwenVoiceSynthesizer:
         for result in self._model.generate(
             text="Ready.",
             ref_audio=self._ref_audio_mx,
-            ref_text=self.ref_text,
+            ref_text=self._effective_ref_text,
+            lang_code=self.lang_code,
             stream=True,
             streaming_interval=self.streaming_interval,
             max_tokens=48,
+            temperature=self.temperature,
+            top_p=self.top_p,
+            split_pattern="",
         ):
             mx.eval(result.audio)
         self._warmed_up = True
-        logger.info("Qwen3-TTS warmup complete in %.2fs", time.perf_counter() - t0)
+        logger.info(
+            "Qwen3-TTS (%s) warmup complete in %.2fs",
+            self.clone_mode,
+            time.perf_counter() - t0,
+        )
+
+    def _iter_clean_chunks(
+        self,
+        stream: Iterator[object],
+        *,
+        cancel: threading.Event | None,
+        state: dict[str, object],
+    ) -> Iterator[np.ndarray]:
+        started_speech = bool(state.get("started_speech", False))
+        silent_samples = int(state.get("silent_samples", 0))
+        max_silent_samples = int(self.sample_rate * self.max_trailing_silence_sec)
+
+        for result in stream:
+            if cancel is not None and cancel.is_set():
+                state["early_stop"] = True
+                break
+            arr = np.asarray(getattr(result, "audio"), dtype=np.float32).reshape(-1)
+            if arr.size == 0:
+                continue
+            if cancel is not None and cancel.is_set():
+                state["early_stop"] = True
+                break
+            if not started_speech:
+                arr, started_speech = _trim_leading_silence(arr, self.sample_rate)
+                state["started_speech"] = started_speech
+                if not started_speech or arr.size == 0:
+                    continue
+            else:
+                if float(np.max(np.abs(arr))) < 0.005:
+                    silent_samples += arr.size
+                    state["silent_samples"] = silent_samples
+                    if max_silent_samples > 0 and silent_samples >= max_silent_samples:
+                        logger.warning(
+                            "Qwen3-TTS trailing silence exceeded %.1fs; ending utterance cleanly.",
+                            self.max_trailing_silence_sec,
+                        )
+                        state["early_stop"] = True
+                        break
+                else:
+                    silent_samples = 0
+                    state["silent_samples"] = 0
+            if getattr(result, "is_final_chunk", False):
+                arr = _trim_trailing_silence(arr, self.sample_rate)
+                if arr.size == 0:
+                    continue
+            yield arr
 
     def stream_pcm(
         self, text: str, *, cancel: threading.Event | None = None
     ) -> Iterator[bytes]:
         self._ensure_loaded()
         assert self._model is not None and self._ref_audio_mx is not None
-        text = text.strip()
+        text = " ".join(text.split())
         if not text:
             return
 
-        cancelled = False
-        started_speech = False
-        try:
-            # Never pass `voice`/speaker to Qwen3-TTS Base checkpoints.
+        use_speaker_guard = (
+            self.clone_mode == "icl"
+            and self._ref_speaker_emb is not None
+            and self._extract_speaker_emb_raw is not None
+            and self.speaker_lock_max_attempts > 1
+            and self.speaker_lock_threshold > 0.0
+        )
+
+        if not use_speaker_guard:
+            state: dict[str, object] = {}
+            try:
+                # Never pass `voice`/speaker to Qwen3-TTS Base checkpoints.
+                stream = self._model.generate(
+                    text=text,
+                    ref_audio=self._ref_audio_mx,
+                    ref_text=self._effective_ref_text,
+                    lang_code=self.lang_code,
+                    stream=True,
+                    streaming_interval=self.streaming_interval,
+                    max_tokens=self.max_tokens,
+                    temperature=self.temperature,
+                    top_p=self.top_p,
+                    split_pattern="",
+                )
+                for arr in self._iter_clean_chunks(stream, cancel=cancel, state=state):
+                    yield _to_pcm16(arr)
+            finally:
+                if state.get("early_stop"):
+                    self._reset_decoder()
+            return
+
+        # ICL speaker-identity guard: verify the first ~0.65s of speech against the cached
+        # reference speaker embedding (~5ms on GPU) BEFORE yielding any audio to LiveKit/Anam.
+        prefill_target = int(self.sample_rate * self.speaker_lock_prefill_sec)
+        max_attempts = self.speaker_lock_max_attempts
+        best_short_fallback: tuple[float, list[np.ndarray]] | None = None
+
+        for attempt in range(max_attempts):
+            if cancel is not None and cancel.is_set():
+                return
+            attempt_temp = min(0.95, self.temperature + attempt * 0.12)
+            attempt_top_p = min(0.98, self.top_p + attempt * 0.04)
+            state = {}
             stream = self._model.generate(
                 text=text,
                 ref_audio=self._ref_audio_mx,
-                ref_text=self.ref_text,
+                ref_text=self._effective_ref_text,
                 lang_code=self.lang_code,
                 stream=True,
                 streaming_interval=self.streaming_interval,
                 max_tokens=self.max_tokens,
-                temperature=self.temperature,
-                top_p=self.top_p,
+                temperature=attempt_temp,
+                top_p=attempt_top_p,
+                split_pattern="",
             )
-            for result in stream:
+            chunk_iter = self._iter_clean_chunks(stream, cancel=cancel, state=state)
+            buffered: list[np.ndarray] = []
+            buffered_samples = 0
+            finished_in_prefill = True
+
+            try:
+                for arr in chunk_iter:
+                    buffered.append(arr)
+                    buffered_samples += arr.size
+                    if buffered_samples >= prefill_target:
+                        finished_in_prefill = False
+                        break
+
                 if cancel is not None and cancel.is_set():
-                    cancelled = True
-                    break
-                arr = np.asarray(result.audio, dtype=np.float32).reshape(-1)
-                if arr.size == 0:
+                    state["early_stop"] = True
+                    return
+                if not buffered:
                     continue
-                if cancel is not None and cancel.is_set():
-                    cancelled = True
-                    break
-                if not started_speech:
-                    arr, started_speech = _trim_leading_silence(arr, self.sample_rate)
-                    if not started_speech or arr.size == 0:
-                        continue
-                if getattr(result, "is_final_chunk", False):
-                    arr = _trim_trailing_silence(arr, self.sample_rate)
-                    if arr.size == 0:
-                        continue
-                yield _to_pcm16(arr)
-        finally:
-            if cancelled:
-                self._reset_decoder()
+
+                prefill_audio = (
+                    buffered[0] if len(buffered) == 1 else np.concatenate(buffered)
+                )
+                sim = self._prefill_speaker_similarity(prefill_audio)
+                is_last = attempt == max_attempts - 1
+
+                if sim is not None and sim < self.speaker_lock_threshold and not is_last:
+                    logger.info(
+                        "Qwen3-TTS ICL prefill voice drift detected (sim=%.3f < %.2f); retrying (%d/%d).",
+                        sim,
+                        self.speaker_lock_threshold,
+                        attempt + 1,
+                        max_attempts,
+                    )
+                    if finished_in_prefill and (
+                        best_short_fallback is None or sim > best_short_fallback[0]
+                    ):
+                        best_short_fallback = (sim, buffered)
+                    if not finished_in_prefill:
+                        state["early_stop"] = True
+                    continue
+
+                if (
+                    is_last
+                    and sim is not None
+                    and sim < self.speaker_lock_threshold
+                    and best_short_fallback is not None
+                    and best_short_fallback[0] > sim
+                ):
+                    if not finished_in_prefill:
+                        state["early_stop"] = True
+                    for arr in best_short_fallback[1]:
+                        yield _to_pcm16(arr)
+                    return
+
+                for arr in buffered:
+                    yield _to_pcm16(arr)
+                if not finished_in_prefill:
+                    for arr in chunk_iter:
+                        yield _to_pcm16(arr)
+                return
+            finally:
+                if state.get("early_stop"):
+                    self._reset_decoder()
 
 
 class QwenLiveKitTTS(tts.TTS):

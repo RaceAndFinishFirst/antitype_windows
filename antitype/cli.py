@@ -148,8 +148,9 @@ def run_preflight(
     elif not wav_fmt_ok:
         warnings.append(f"Voice reference audio ({ref_audio}): {wav_msg}")
 
-    if not ref_text.is_file() or not ref_text.read_text(encoding="utf-8").strip():
-        errors.append(f"Voice reference transcript missing or empty: {ref_text}")
+    if cfg.voice.clone_mode.strip().lower() == "icl":
+        if not ref_text.is_file() or not ref_text.read_text(encoding="utf-8").strip():
+            errors.append(f"Voice reference transcript missing or empty: {ref_text}")
 
     has_ffmpeg = shutil.which("ffmpeg") is not None
     if snap_avatar and not has_ffmpeg:
@@ -237,8 +238,10 @@ def _cmd_onboard(config_path: Path | None = None) -> int:
 
     if ref_text.is_file() and ref_text.read_text(encoding="utf-8").strip():
         _ok(f"Voice TXT ({ref_text})", "OK")
+    elif cfg.voice.clone_mode.strip().lower() == "icl":
+        _fail(f"Voice TXT ({ref_text})", "MISSING or empty (required for clone_mode='icl')")
     else:
-        _fail(f"Voice TXT ({ref_text})", "MISSING or empty")
+        _ok(f"Voice TXT ({ref_text})", "optional (clone_mode='x_vector')")
 
     persona_path = cfg.resolve_path("data/persona.md")
     if not persona_path.is_file():
@@ -340,7 +343,11 @@ def _cmd_test_voice(config_path: Path | None = None) -> int:
     cfg = load_config(config_path)
     ref_audio = cfg.resolve_path(cfg.voice.ref_audio)
     ref_text_path = cfg.resolve_path(cfg.voice.ref_text_path)
-    ref_text = ref_text_path.read_text(encoding="utf-8").strip()
+    ref_text = (
+        ref_text_path.read_text(encoding="utf-8").strip()
+        if ref_text_path.is_file()
+        else ""
+    )
     spike_script = _REPO_ROOT / "spikes" / "gate_a_tts.py"
     cmd = [
         sys.executable,
@@ -349,13 +356,15 @@ def _cmd_test_voice(config_path: Path | None = None) -> int:
         cfg.voice.model,
         "--ref-audio",
         str(ref_audio),
-        "--ref-text",
-        ref_text,
+        "--clone-mode",
+        cfg.voice.clone_mode,
         "--streaming-interval",
         str(cfg.voice.streaming_interval),
         "--max-tokens",
         str(cfg.voice.max_tokens),
     ]
+    if ref_text:
+        cmd.extend(["--ref-text", ref_text])
     return subprocess.call(cmd)
 
 

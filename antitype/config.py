@@ -36,6 +36,7 @@ class VoiceConfig:
     model: str = "mlx-community/Qwen3-TTS-12Hz-1.7B-Base-bf16"
     ref_audio: str = "data/voice_ref.wav"
     ref_text_path: str = "data/voice_ref.txt"
+    clone_mode: str = "icl"
     streaming_interval: float = 0.32
     sample_rate: int = 24000
     max_tokens: int = 1024

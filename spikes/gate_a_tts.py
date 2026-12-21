@@ -32,8 +32,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--ref-text",
         type=str,
-        required=True,
-        help="Exact literal transcript of --ref-audio (not a file path).",
+        default="",
+        help="Exact literal transcript of --ref-audio (required only when --clone-mode=icl).",
+    )
+    parser.add_argument(
+        "--clone-mode",
+        type=str,
+        choices=("x_vector", "icl"),
+        default="icl",
+        help="Voice cloning mode: 'icl' (accent + speaker lock, default) or 'x_vector'.",
     )
     parser.add_argument(
         "--model",
@@ -93,8 +100,8 @@ def main() -> int:
         return 1
 
     ref_text = args.ref_text.strip()
-    if not ref_text:
-        print("ERROR: --ref-text must be a non-empty literal transcript.", file=sys.stderr)
+    if args.clone_mode == "icl" and not ref_text:
+        print("ERROR: --ref-text must be a non-empty literal transcript when --clone-mode=icl.", file=sys.stderr)
         return 1
     if ref_text.endswith(".txt") and Path(ref_text).is_file():
         print(
@@ -102,6 +109,7 @@ def main() -> int:
             '(e.g. --ref-text "$(cat voice_ref.txt)").',
             file=sys.stderr,
         )
+    effective_ref_text = ref_text if args.clone_mode == "icl" else None
 
     info = sf.info(str(args.ref_audio))
     if info.samplerate < 24000 or info.channels != 1:
@@ -120,16 +128,20 @@ def main() -> int:
 
     warmup_s: float | None = None
     if not args.no_warmup:
-        print("Running short warmup pass (priming Metal kernels + ICL cache)...")
+        print(f"Running short warmup pass (mode={args.clone_mode})...")
         t_warm = time.perf_counter()
         # Never pass a `voice`/speaker argument to Qwen3-TTS Base checkpoints.
         for result in model.generate(
             text="Ready now.",
             ref_audio=ref_audio_mx,
-            ref_text=ref_text,
+            ref_text=effective_ref_text,
+            lang_code="auto",
             stream=True,
             streaming_interval=args.streaming_interval,
             max_tokens=64,
+            temperature=0.6,
+            top_p=0.9,
+            split_pattern="",
         ):
             mx.eval(result.audio)
         warmup_s = time.perf_counter() - t_warm
@@ -140,18 +152,22 @@ def main() -> int:
     first_chunk_samples = 0
 
     print(
-        f"Streaming synthesis (interval={args.streaming_interval}s, "
+        f"Streaming synthesis (mode={args.clone_mode}, interval={args.streaming_interval}s, "
         f"max_tokens={args.max_tokens})..."
     )
     t_synth_start = time.perf_counter()
     # Never pass a `voice`/speaker argument to Qwen3-TTS Base checkpoints.
     stream = model.generate(
-        text=args.text,
+        text=args.text.strip(),
         ref_audio=ref_audio_mx,
-        ref_text=ref_text,
+        ref_text=effective_ref_text,
+        lang_code="auto",
         stream=True,
         streaming_interval=args.streaming_interval,
         max_tokens=args.max_tokens,
+        temperature=0.6,
+        top_p=0.9,
+        split_pattern="",
     )
 
     for result in stream:

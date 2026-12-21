@@ -817,6 +817,169 @@ class PreflightAndOnboardTests(unittest.TestCase):
                 {"accessibility": False, "screen_recording": True, "input_monitoring": False},
             )
 
+    def test_voice_clone_mode_defaults_to_icl_and_preflight_checks_icl_transcript(self) -> None:
+        import numpy as np
+        import soundfile as sf
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir = root / "data"
+            data_dir.mkdir(parents=True, exist_ok=True)
+            sf.write(data_dir / "voice_ref.wav", np.zeros(24000 * 5, dtype=np.float32), 24000)
+
+            cfg_default = root / "default.toml"
+            cfg_default.write_text(
+                '[avatar]\navatar_id = "avatar-123"\n'
+                '[voice]\nref_audio = "data/voice_ref.wav"\nref_text_path = "data/voice_ref.txt"\n',
+                encoding="utf-8",
+            )
+            cfg_xvec = root / "xvec.toml"
+            cfg_xvec.write_text(
+                '[avatar]\navatar_id = "avatar-123"\n'
+                '[voice]\nclone_mode = "x_vector"\nref_audio = "data/voice_ref.wav"\nref_text_path = "data/voice_ref.txt"\n',
+                encoding="utf-8",
+            )
+            env_ok = {
+                "LIVEKIT_URL": "wss://example.livekit.cloud",
+                "LIVEKIT_API_KEY": "k",
+                "LIVEKIT_API_SECRET": "s",
+                "ANTHROPIC_API_KEY": "a",
+                "ANAM_API_KEY": "n",
+            }
+            with (
+                mock.patch.dict(os.environ, env_ok, clear=False),
+                mock.patch("antitype.cli._is_hf_model_cached", return_value=True),
+            ):
+                loaded_default = load_config(cfg_default, dotenv_path=root / ".missing_env")
+                self.assertEqual(loaded_default.voice.clone_mode, "icl")
+                errs_icl, _ = run_preflight(loaded_default, no_hands=True)
+                self.assertTrue(any("transcript" in e.lower() for e in errs_icl))
+
+                loaded_xvec = load_config(cfg_xvec, dotenv_path=root / ".missing_env")
+                self.assertEqual(loaded_xvec.voice.clone_mode, "x_vector")
+                errs_xvec, _ = run_preflight(loaded_xvec, no_hands=True)
+                self.assertEqual(errs_xvec, [])
+
+    def test_qwen_synthesizer_icl_guard_retries_drifted_prefill_and_stops_trailing_silence(self) -> None:
+        import importlib
+        import sys
+        import types
+        import numpy as np
+        import soundfile as sf
+
+        fake_mx = types.ModuleType("mlx.core")
+        fake_mx.array = lambda arr, dtype=None: np.asarray(arr, dtype=np.float32)
+        fake_mx.eval = lambda *_a, **_kw: None
+
+        fake_mlx = types.ModuleType("mlx")
+        fake_mlx.core = fake_mx
+
+        class _FakeDecoder:
+            def __init__(self) -> None:
+                self.resets = 0
+
+            def reset_streaming_state(self) -> None:
+                self.resets += 1
+
+        class _FakeModel:
+            def __init__(self) -> None:
+                self.calls: list[dict] = []
+                self.speaker_encoder = object()
+                self.speech_tokenizer = types.SimpleNamespace(decoder=_FakeDecoder())
+
+            def extract_speaker_embedding(self, audio, sr: int = 24000):
+                arr = np.asarray(audio, dtype=np.float32)
+                # Reference audio (~0.2) and locked retry (~0.25) -> [1, 0];
+                # drifted attempt (~0.8) -> [0, 1] (cosine sim 0.0 -> triggers retry).
+                if float(np.mean(np.abs(arr))) > 0.5:
+                    return np.array([[0.0, 1.0]], dtype=np.float32)
+                return np.array([[1.0, 0.0]], dtype=np.float32)
+
+            def generate(self, **kwargs):
+                self.calls.append(kwargs)
+                idx = len(self.calls)
+                if idx == 1:
+                    # warmup
+                    yield types.SimpleNamespace(
+                        audio=np.full(4800, 0.25, dtype=np.float32), is_final_chunk=True
+                    )
+                    return
+                if idx == 2:
+                    # Attempt 1: drifted speaker prefill (>= 0.65s) followed by more chunks
+                    yield types.SimpleNamespace(
+                        audio=np.full(16000, 0.8, dtype=np.float32), is_final_chunk=False
+                    )
+                    yield types.SimpleNamespace(
+                        audio=np.full(16000, 0.8, dtype=np.float32), is_final_chunk=True
+                    )
+                    return
+                # Attempt 2: speaker-locked prefill followed by >1.5s trailing silence
+                yield types.SimpleNamespace(
+                    audio=np.full(16000, 0.25, dtype=np.float32), is_final_chunk=False
+                )
+                for _ in range(10):
+                    yield types.SimpleNamespace(
+                        audio=np.zeros(9600, dtype=np.float32), is_final_chunk=False
+                    )
+
+        fake_model = _FakeModel()
+        fake_utils = types.ModuleType("mlx_audio.tts.utils")
+        fake_utils.load_model = lambda _model_id: fake_model
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.dict(
+                sys.modules,
+                {
+                    "mlx": fake_mlx,
+                    "mlx.core": fake_mx,
+                    "mlx_audio": types.ModuleType("mlx_audio"),
+                    "mlx_audio.tts": types.ModuleType("mlx_audio.tts"),
+                    "mlx_audio.tts.utils": fake_utils,
+                },
+            ),
+        ):
+            sys.modules.pop("antitype.voice.qwen_tts", None)
+            qwen_mod = importlib.import_module("antitype.voice.qwen_tts")
+            wav_path = Path(tmp) / "voice_ref.wav"
+            sf.write(wav_path, np.full(24000, 0.2, dtype=np.float32), 24000)
+
+            synth = qwen_mod.QwenVoiceSynthesizer(
+                model_id="fake/model",
+                ref_audio_path=wav_path,
+                ref_text="Reference transcript.",
+            )
+            self.assertEqual(synth.clone_mode, "icl")
+            self.assertEqual(synth._effective_ref_text, "Reference transcript.")
+
+            synth.warmup()
+            self.assertEqual(fake_model.calls[0]["ref_text"], "Reference transcript.")
+            self.assertEqual(fake_model.calls[0]["lang_code"], "auto")
+            self.assertEqual(fake_model.calls[0]["split_pattern"], "")
+
+            chunks = list(synth.stream_pcm("Sure,\nI'll fix that right away."))
+            self.assertEqual(len(fake_model.calls), 3)  # warmup + drifted attempt 1 + locked attempt 2
+            self.assertEqual(fake_model.calls[1]["text"], "Sure, I'll fix that right away.")
+            self.assertEqual(fake_model.calls[2]["text"], "Sure, I'll fix that right away.")
+            self.assertGreater(fake_model.calls[2]["temperature"], fake_model.calls[1]["temperature"])
+            self.assertGreaterEqual(len(chunks), 1)
+            self.assertLess(len(chunks), 8)  # stopped early by trailing-silence watchdog
+            # First yielded audio must come from attempt 2 (~0.25 amplitude), never drifted attempt 1 (~0.8)
+            first_pcm = np.frombuffer(chunks[0], dtype="<i2").astype(np.float32) / 32768.0
+            self.assertLess(float(np.mean(np.abs(first_pcm))), 0.4)
+            # Decoder reset once for rejected prefill + once for trailing silence stop
+            self.assertEqual(fake_model.speech_tokenizer.decoder.resets, 2)
+
+            # Explicit x_vector mode omits ref_text even without a transcript file
+            xvec_synth = qwen_mod.QwenVoiceSynthesizer(
+                model_id="fake/model",
+                ref_audio_path=wav_path,
+                ref_text="",
+                clone_mode="x_vector",
+            )
+            self.assertIsNone(xvec_synth._effective_ref_text)
+            sys.modules.pop("antitype.voice.qwen_tts", None)
+
 
 if __name__ == "__main__":
     unittest.main()

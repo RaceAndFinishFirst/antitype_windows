@@ -5,7 +5,7 @@ import logging
 import threading
 import time
 from .config import LocalConfig
-from .audio import WhisperSTT, QwenVoice, SystemVoice, offline_environment
+from .audio import WhisperSTT, QwenVoice, SystemVoice, FliteVoice, offline_environment
 from .brain import OllamaBrain
 
 LOG = logging.getLogger(__name__)
@@ -21,7 +21,7 @@ class Conversation:
         offline_environment()
         self.brain = brain if brain is not None else OllamaBrain(cfg)
         self.stt = stt if stt is not None else WhisperSTT(cfg)
-        self.voice = voice if voice is not None else ({"qwen": QwenVoice, "system": SystemVoice}[cfg.voice_provider](cfg) if cfg.voice_provider != "off" else None)
+        self.voice = voice if voice is not None else ({"qwen": QwenVoice, "system": SystemVoice, "flite": FliteVoice}[cfg.voice_provider](cfg) if cfg.voice_provider != "off" else None)
         self.history: list[dict[str, str]] = []
         self.lock = threading.Lock()
 

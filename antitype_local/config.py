@@ -43,8 +43,8 @@ class LocalConfig:
             raise ValueError("Ollama endpoint must be an explicit loopback URL, e.g. http://127.0.0.1:11435.")
         if not re.fullmatch(r"[A-Za-z0-9_./:-]{1,100}", self.model) or "cloud" in self.model.lower():
             raise ValueError("Choose a local Ollama model, not a cloud model.")
-        if self.voice_provider not in {"qwen", "system", "off"}:
-            raise ValueError("Voice provider must be qwen, system, or off.")
+        if self.voice_provider not in {"qwen", "system", "flite", "off"}:
+            raise ValueError("Voice provider must be qwen, system, flite, or off.")
         limits = {
             "port": (self.port, 1024, 65535), "context_tokens": (self.context_tokens, 512, 4096),
             "max_reply_tokens": (self.max_reply_tokens, 16, 256), "keep_alive": (self.keep_alive, 0, 300),

@@ -30,7 +30,7 @@ The warm test retained the model for two minutes and requested immediate unload 
 - Added tests for bounded warm retention, CUDA voice unload, the CLI smoke report including WAV validity and speech failures, and malformed server responses.
 - Final test run: 27/27 local-runtime automated tests passed; Python and JavaScript syntax checks and all four Windows PowerShell script parser checks passed. The actual `start-local.ps1 -Smoke -Voice off -Model qwen2.5:3b` command completed successfully on the target machine with a 59.342-second cold text turn and clean server shutdown.
 
-## Remaining hardware gates
+## Initial hardware gates (before the connected installation)
 
 | Gate | Result |
 | --- | --- |
@@ -46,3 +46,18 @@ The warm test retained the model for two minutes and requested immediate unload 
 | Offline isolation | Ollama cloud-disabled flag and local endpoint verified; physical network-disconnect test not performed |
 
 Direct GitHub DNS access and package-index installation were unavailable in the managed session. This is a limitation of the observed execution environment, not proof that the user's normal PowerShell cannot access those services. First-time package and model installation require ordinary connected PowerShell access; after setup no mandatory cloud API is required. Do not merge the draft into `main` until the remaining gates are tested.
+
+## Follow-up: connected installation and actual speech backend tests
+
+The user ran the installer in ordinary Windows PowerShell. The first Whisper download was interrupted mid-transfer; rerunning setup completed the download and Ollama verified the Qwen3 digest. `pip check` now passes. The installed speech environment includes faster-whisper 1.2.1, CTranslate2 4.9.4, and a complete 483,546,902-byte Whisper Small model. The Qwen3 4B manifest is present.
+
+- Actual Whisper Small CPU INT8 transcription of a 4.665-second synthetic English sentence: 4.840 s cold and 2.213 s warm; the words were correctly recognized, with punctuation normalized. No microphone or personal recordings were used.
+- FFmpeg 9.1's installed libflite filter generated the synthetic PCM16 16 kHz audio in 0.123 s. SAPI still failed in the managed session. An explicit `flite` CPU voice provider now offers a basic local English fallback; its speech is not realistic voice cloning. Input text is passed only via a fixed-name file in a private temporary directory and safely removed afterwards.
+- Qwen3 4B (Q4_K_M) was successfully loaded entirely onto the RTX 3060, with `/api/ps` reporting size and size_vram both 2,876,160,081 bytes (about 2.68 GiB). Cloud-disable and CUDA discovery verified. A raw 8-token warm generation took 0.143 s, but consisted of unfinished reasoning and is **not** a valid conversational benchmark.
+- The installed Qwen3 template opens a thinking block even when `think=False`. Soft `/no_think` and hard-prefix experiments did not reliably suppress it. With `think=True`, the API returned reasoning separately and a final answer. A bounded 768-token generation returned `LOCAL OK.` in 55.764 s cold and answered a different question in 6.066 s warm. These remain controlled samples, not a conversational latency guarantee. The client now uses separated thinking for the original Qwen3 family only, applies a bounded additional generation allowance, discards reasoning, rejects length-exhausted turns, and keeps ordinary reply text capped. No reasoning is persisted or synthesized by the repaired runtime.
+  - Reference: [Qwen thinking controls](https://qwen.readthedocs.io/en/latest/inference/transformers.html) and [Ollama thinking output](https://docs.ollama.com/capabilities/thinking). The behavior above was verified on the installed version and template rather than assuming the soft switch works.
+- New smoke-test validation requires the expected answer and, with `-SyntheticAudio`, recognizable input and valid selected voice output. This catches incomplete reasoning or incorrect answers rather than crediting any nonempty response as success.
+- **Full synthetic voice pipeline passed:** `start-local.ps1 -Smoke -Voice flite -SyntheticAudio` with the installed default Qwen3 4B returned exit 0 and reported transcription, brain and voice all passed. Cold timings: Whisper 3.977 s, Qwen3 55.493 s, Flite 0.068 s, total 59.537 s. The response was the expected 10-character answer; its WAV was 1.31 seconds at 16 kHz. The launcher stopped its dedicated server on completion. This verifies the actual local pipeline, not the browser or physical microphone.
+- 33/33 automated tests pass; Python and JavaScript syntax and the four PowerShell script parser checks pass.
+
+The physical microphone, browser playback, avatar visual rendering, offline network-disconnect test and CUDA Qwen3 TTS voice cloning remain open. The user does not need to redownload the installed Whisper or Qwen3 models.

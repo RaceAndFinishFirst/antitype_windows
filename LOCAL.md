@@ -32,7 +32,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Smoke -Vo
 powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Voice off -Model qwen2.5:3b
 ```
 
-The `-Smoke` option starts its own cloud-disabled Ollama process, runs one real text turn, reports the result and timings as JSON, and stops that process. Use `-Voice system` or `-Voice qwen` to additionally require successful WAV synthesis. This smoke test does not exercise microphone capture or rendering. `-NoBrowser` starts the normal server without automatically opening a browser. `-TextOnly` does not install or prefetch Whisper/Qwen TTS; rerun normal setup to enable microphone/voice features. Test the Windows system voice independently with `.\.venv-local\Scripts\python.exe -m antitype_local test-voice --provider system`.
+The `-Smoke` option starts its own cloud-disabled Ollama process, runs one real text turn, reports the result and timings as JSON, and stops that process. It checks that the model returns the expected short answer, rather than simply accepting a nonempty output. Use `-Voice system`, `-Voice flite`, or `-Voice qwen` to additionally require successful WAV synthesis. `-NoBrowser` starts the normal server without automatically opening a browser. `-TextOnly` does not install or prefetch Whisper/Qwen TTS; rerun normal setup to enable microphone/voice features. Test the Windows system voice independently with `.\.venv-local\Scripts\python.exe -m antitype_local test-voice --provider system`.
+
+### Optional basic local voice and synthetic speech test
+
+If Windows SAPI is unavailable, `-Voice flite` uses the `flite` filter of an installed FFmpeg build to synthesize a basic English voice on CPU. It requires no additional model download or cloud calls, but it is not a realistic or cloned voice. The default remains system voice; explicitly select Flite when needed. The filter reads a fixed temporary text file rather than interpolating model output into a shell command or filter graph.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Smoke -Voice flite -SyntheticAudio
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Voice flite
+```
+
+`-SyntheticAudio` uses a locally generated test phrase to exercise actual Whisper, local Ollama, and selected audio synthesis. It neither records the microphone nor verifies the browser/avatar. The normal launch opens the local dashboard; use its microphone button for an interactive validation.
 
 ## 2. Enable CUDA voice cloning
 
@@ -50,11 +61,11 @@ Provide a clean, authorized recording (mono PCM16 WAV, 8–12 seconds suggested)
 powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Voice qwen
 ```
 
-The test writes `data/local-voice-test.wav` and reports actual time and real-time factor. The system voice (`-Voice system`) remains the low-memory fallback; `-Voice off` disables spoken replies. Qwen has a minimum-free-VRAM check before loading, uses BF16 or FP16 and SDPA rather than requiring FlashAttention, uses bounded text chunks, and releases model memory after a turn by default. In CUDA Qwen voice mode, Ollama always unloads after answering, leaving more space for TTS. Text and Windows system-voice turns instead retain the LLM for 120 seconds (configurable from 0 through 300) to avoid repeating cold loads. The real peak VRAM, speech quality and Qwen3 latency **must still be measured on the RTX 3060**.
+The test writes `data/local-voice-test.wav` and reports actual time and real-time factor. The system voice (`-Voice system`) and Flite (`-Voice flite`) are low-memory alternatives; `-Voice off` disables spoken replies. Qwen has a minimum-free-VRAM check before loading, uses BF16 or FP16 and SDPA rather than requiring FlashAttention, uses bounded text chunks, and releases model memory after a turn by default. In CUDA Qwen voice mode, Ollama always unloads after answering, leaving more space for TTS. Text and CPU-voice turns instead retain the LLM for 120 seconds (configurable from 0 through 300) to avoid repeating cold loads. The real peak VRAM and speech quality of Qwen TTS **must still be measured on the RTX 3060**.
 
 ## 3. Local model and security settings
 
-`antitype-local.toml` is independent of `antitype.toml`. The profile allows a locally installed 4B/8B model, but defaults to `qwen3:4b`, a 2,048-token context and 128 reply tokens. The endpoint must be an explicit HTTP loopback address. The launcher sets Ollama's official `OLLAMA_NO_CLOUD=1` environment flag; the client also rejects remote-model metadata, disables proxies and redirects, and never submits to a cloud endpoint. If running the Python server directly, manually start a trusted Ollama server with cloud disabled at the configured loopback URL. Do not connect a proxy or unofficial Ollama-compatible server that forwards prompts externally.
+`antitype-local.toml` is independent of `antitype.toml`. The profile allows a locally installed 4B/8B model, but defaults to `qwen3:4b`, a 2,048-token context and 128 nominal reply tokens. On the tested original Qwen3 model, the Ollama template emits thinking as plain text when thinking is disabled. Antitype requests separated thinking for that model family, adds up to 640 bounded generation tokens for its reasoning, discards the separate thinking field, and fails rather than speaking a truncated answer if the generation limit is reached. Other models retain the nominal reply-token limit. All returned answers remain capped at 800 characters. The endpoint must be an explicit HTTP loopback address. The launcher sets Ollama's official `OLLAMA_NO_CLOUD=1` environment flag; the client also rejects remote-model metadata, disables proxies and redirects, and never submits to a cloud endpoint. If running the Python server directly, manually start a trusted Ollama server with cloud disabled at the configured loopback URL. Do not connect a proxy or unofficial Ollama-compatible server that forwards prompts externally.
 
 Model download is explicit: `python -m antitype_local prefetch` downloads Whisper, `prefetch --qwen` also downloads Qwen. The assistant sets Hub/Transformers offline flags for inference and loads weights from local directories; it does not auto-download models. For strict air-gapped operation, install and prefetch first, then disconnect networking while keeping loopback active. Use `ollama ps` while the model is generating to inspect model placement; GPU use is selected by Ollama, not forced to fit an unmeasured budget.
 
@@ -67,7 +78,7 @@ python -m unittest discover -s tests -p test_local_runtime.py -v
 python -m compileall -q antitype_local
 ```
 
-Automated checks use mocked model backends to exercise text/voice pipeline behavior, offline model paths, loopback safeguards, request validation, serialized inference and history. JavaScript syntax is checked separately. These tests do **not** prove live NVIDIA inference, an installed Windows speech engine, microphone permission handling or WebGL rendering. A browser smoke test is included in `tests/browser_local_smoke.py` (optional Playwright + installed Chromium) and uses synthetic microphone audio. The target Windows PC has now completed a real CUDA-backed Ollama test with its pre-existing Qwen2.5 3B model; Qwen3, Whisper, Qwen TTS, browser and microphone gates remain open. See `VALIDATION_WINDOWS.md` for the hardware evidence, performance measurements and blockers.
+Automated checks use mocked model backends to exercise text/voice pipeline behavior, offline model paths, loopback safeguards, request validation, serialized inference and history. JavaScript syntax is checked separately. These tests do **not** prove live NVIDIA inference, an installed Windows speech engine, microphone permission handling or WebGL rendering. A browser smoke test is included in `tests/browser_local_smoke.py` (optional Playwright + installed Chromium) and uses synthetic microphone audio. The target Windows PC has passed real CUDA-backed tests for Qwen2.5 3B and Qwen3 4B, and an actual Whisper-to-Qwen3-to-Flite synthetic speech turn. Qwen TTS, Windows SAPI, browser and physical microphone gates remain open. See `VALIDATION_WINDOWS.md` for the hardware evidence, performance measurements and blockers.
 
 On the target Windows PC:
 

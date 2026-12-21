@@ -14,7 +14,7 @@ from unittest.mock import Mock, patch
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
-from antitype_local.audio import pcm_wav, read_wav, split_text, cuda_check, WhisperSTT, QwenVoice, GIB
+from antitype_local.audio import pcm_wav, read_wav, split_text, cuda_check, WhisperSTT, QwenVoice, FliteVoice, GIB
 from antitype_local.brain import OllamaBrain
 from antitype_local.config import LocalConfig, load_config
 from antitype_local.runtime import Conversation, BusyError
@@ -50,6 +50,26 @@ class ConfigTests(unittest.TestCase):
 
 
 class AudioTests(unittest.TestCase):
+    def test_flite_passes_text_via_temporary_file_not_arguments(self):
+        text="Hello: 'literal text'; $(echo not a command)"
+        temp_path=[]
+        def run(command, **kwargs):
+            directory=Path(kwargs["cwd"]); temp_path.append(directory)
+            self.assertEqual((directory/"speech.txt").read_text(encoding="utf-8"),text)
+            self.assertNotIn(text,command)
+            self.assertFalse(kwargs["shell"])
+            self.assertEqual(kwargs["timeout"],30)
+            (directory/"speech.wav").write_bytes(pcm_wav(b"\x00\x01"*16000,16000))
+            return Mock(returncode=0)
+        with patch("antitype_local.audio.shutil.which",return_value="ffmpeg"), patch("antitype_local.audio.subprocess.run",side_effect=run):
+            self.assertTrue(FliteVoice(cfg()).synthesize(text).startswith(b"RIFF"))
+        self.assertFalse(temp_path[0].exists())
+
+    def test_flite_missing_executable(self):
+        with patch("antitype_local.audio.shutil.which",return_value=None):
+            with self.assertRaisesRegex(RuntimeError,"FFmpeg is missing"):
+                FliteVoice(cfg()).synthesize("Hello")
+
     def test_pcm_validation(self):
         pcm = b"\x00\x01" * 16000
         audio = pcm_wav(pcm,16000)
@@ -99,17 +119,35 @@ class BrainTests(unittest.TestCase):
         brain=OllamaBrain(cfg(voice_provider="qwen")); brain._request=Mock(side_effect=[{"models":[{"name":"qwen3:4b","size":2500000000}]},{"model_info":{}},{"message":{"content":"Hello"}}])
         self.assertEqual(brain.reply([{"role":"user","content":"Hey"}]),"Hello")
         args=brain._request.call_args.args
-        self.assertEqual(args[0],"/api/chat"); self.assertEqual(args[1]["keep_alive"],0); self.assertFalse(args[1]["think"])
+        self.assertEqual(args[0],"/api/chat"); self.assertEqual(args[1]["keep_alive"],0); self.assertTrue(args[1]["think"])
         self.assertEqual(args[1]["options"]["num_ctx"],2048)
+        self.assertEqual(args[1]["options"]["num_predict"],768)
 
     def test_text_and_system_voice_keep_model_warm(self):
-        for provider in ("system","off"):
+        for provider in ("system","off","flite"):
             with self.subTest(provider=provider):
                 brain=OllamaBrain(cfg(voice_provider=provider,keep_alive=120))
                 brain.ensure_local_model=Mock()
                 brain._request=Mock(return_value={"message":{"content":"Hello"}})
                 brain.reply([{"role":"user","content":"Hey"}])
                 self.assertEqual(brain._request.call_args.args[1]["keep_alive"],120)
+
+    def test_qwen3_no_think_does_not_mutate_history_or_other_models(self):
+        original=[{"role":"user","content":"Hello"}]
+        for model, expected in (("qwen3:4b","Hello\n/no_think"),("qwen2.5:3b","Hello")):
+            brain=OllamaBrain(cfg(model=model)); brain.ensure_local_model=Mock()
+            brain._request=Mock(return_value={"message":{"content":"Hello"}})
+            brain.reply(original)
+            self.assertEqual(brain._request.call_args.args[1]["messages"][-1]["content"],expected)
+            self.assertEqual(original[-1]["content"],"Hello")
+
+    def test_qwen3_returns_final_answer_not_thinking_and_rejects_exhaustion(self):
+        brain=OllamaBrain(cfg()); brain.ensure_local_model=Mock()
+        brain._request=Mock(return_value={"message":{"thinking":"Internal reasoning", "content":"LOCAL OK."},"done_reason":"stop"})
+        self.assertEqual(brain.reply([{"role":"user","content":"Local test"}]),"LOCAL OK.")
+        brain._request.return_value={"message":{"thinking":"unfinished", "content":"partial"},"done_reason":"length"}
+        with self.assertRaisesRegex(RuntimeError,"generation limit"):
+            brain.reply([{"role":"user","content":"Local test"}])
 
     def test_cloud_model_rejected(self):
         brain=OllamaBrain(cfg()); brain._request=Mock(return_value={"models":[{"name":"qwen3:4b","size":1,"remote_host":"ollama.com"}]})
@@ -122,6 +160,23 @@ class BrainTests(unittest.TestCase):
 
 
 class CliSmokeTests(unittest.TestCase):
+    def test_smoke_rejects_unexpected_model_answer(self):
+        result={"reply":"Hmm, I should think about this", "audio":None, "warning":None, "timing":{"total_ms":12}}
+        with patch("antitype_local.__main__.Conversation") as conversation, redirect_stdout(StringIO()) as output:
+            conversation.return_value.turn.return_value=result
+            self.assertEqual(cli_main(["smoke"]),1)
+            self.assertEqual(json.loads(output.getvalue())["brain"],"unexpected response")
+
+    def test_synthetic_audio_smoke_validates_transcription(self):
+        sample=pcm_wav(b"\x00\x01"*16000,16000)
+        result={"transcript":"Reply with only the words local okay", "reply":"LOCAL OK", "audio":sample, "warning":None, "timing":{"total_ms":12}}
+        with patch("antitype_local.__main__.Conversation") as conversation, patch("antitype_local.__main__.FliteVoice") as flite, redirect_stdout(StringIO()) as output:
+            flite.return_value.synthesize.return_value=sample
+            conversation.return_value.turn.return_value=result
+            self.assertEqual(cli_main(["smoke","--synthetic-audio","--voice","flite"]),0)
+            conversation.return_value.turn.assert_called_once_with(audio=sample)
+            self.assertEqual(json.loads(output.getvalue())["transcription"],"passed")
+
     def test_text_only_smoke_reports_selected_model(self):
         result={"reply":"LOCAL OK", "audio":None, "warning":None, "timing":{"total_ms":12}}
         with patch("antitype_local.__main__.Conversation") as conversation, redirect_stdout(StringIO()) as output:

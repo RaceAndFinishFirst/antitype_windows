@@ -54,14 +54,25 @@ class OllamaBrain:
 
     def reply(self, messages: list[dict[str, str]]) -> str:
         self.ensure_local_model()
-        # System SAPI is CPU-only. Retain the LLM briefly for natural follow-ups,
+        # SAPI and Flite are CPU-only. Retain the LLM briefly for natural follow-ups,
         # but always release it before CUDA Qwen voice cloning.
         keep_alive = 0 if self.cfg.voice_provider == "qwen" else self.cfg.keep_alive
-        result = self._request("/api/chat", {"model": self.cfg.model, "messages": messages,
-            "stream": False, "think": False, "keep_alive": keep_alive,
-            "options": {"num_ctx": self.cfg.context_tokens, "num_predict": self.cfg.max_reply_tokens}})
+        # The tested original Qwen3 template starts a thinking block even when
+        # think=False, which can expose raw reasoning in message.content. Request
+        # separated thinking instead and allow a bounded additional token budget.
+        # The soft switch encourages direct replies, but isn't relied on as a guarantee.
+        outgoing = [dict(message) for message in messages]
+        qwen3 = self.cfg.model.rsplit("/", 1)[-1].split(":", 1)[0].lower() == "qwen3"
+        if qwen3 and outgoing and outgoing[-1].get("role") == "user":
+            outgoing[-1]["content"] += "\n/no_think"
+        generation_limit = self.cfg.max_reply_tokens + min(640, self.cfg.context_tokens // 3) if qwen3 else self.cfg.max_reply_tokens
+        result = self._request("/api/chat", {"model": self.cfg.model, "messages": outgoing,
+            "stream": False, "think": qwen3, "keep_alive": keep_alive,
+            "options": {"num_ctx": self.cfg.context_tokens, "num_predict": generation_limit}})
         message = result.get("message", {})
         answer = message.get("content", "") if isinstance(message, dict) else ""
+        if qwen3 and result.get("done_reason") == "length":
+            raise RuntimeError("Qwen3 reached its bounded generation limit before completing the final answer. Try a shorter request.")
         if not isinstance(answer, str) or not answer.strip():
             raise RuntimeError("The local model returned no answer.")
         return answer.strip()[:800]

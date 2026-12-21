@@ -6,6 +6,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -131,6 +132,39 @@ class SystemVoice:
                 raise RuntimeError("Synthesized audio exceeds its size limit.")
             audio = dest.read_bytes()
             read_wav(audio, 120, force_16k=False)
+            return audio
+
+
+class FliteVoice:
+    """Optional CPU-only English synthesis using an installed FFmpeg/libflite."""
+    def __init__(self, cfg: LocalConfig):
+        self.cfg = cfg
+
+    def synthesize(self, text: str) -> bytes:
+        if not isinstance(text, str) or not text.strip():
+            raise ValueError("No speech text provided.")
+        exe = shutil.which("ffmpeg")
+        if not exe:
+            raise RuntimeError("FFmpeg is missing. Choose system, qwen, or off.")
+        with tempfile.TemporaryDirectory(prefix="antitype-flite-") as tmp:
+            directory = Path(tmp)
+            # A fixed relative filename in a private directory keeps arbitrary model
+            # output out of FFmpeg's filter syntax and the process argument list.
+            (directory / "speech.txt").write_text(text[:800], encoding="utf-8")
+            output = directory / "speech.wav"
+            command = [exe, "-nostdin", "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+                       "-i", "flite=textfile=speech.txt:voice=slt", "-t", "120", "-ar", "16000",
+                       "-ac", "1", "-c:a", "pcm_s16le", "speech.wav"]
+            try:
+                result = subprocess.run(command, cwd=directory, shell=False, capture_output=True, timeout=30, check=False)
+            except subprocess.TimeoutExpired as exc:
+                raise RuntimeError("Local FFmpeg speech synthesis timed out.") from exc
+            if result.returncode or not output.is_file():
+                raise RuntimeError("FFmpeg local speech synthesis failed. Ensure its build includes the flite filter.")
+            if output.stat().st_size > 4_000_000:
+                raise RuntimeError("Synthesized audio exceeds its size limit.")
+            audio = output.read_bytes()
+            read_wav(audio, 120)
             return audio
 
 

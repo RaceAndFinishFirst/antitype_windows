@@ -8,6 +8,7 @@ max_input_chars = 2000
 endpoint = "http://127.0.0.1:11435"
 model = "qwen3:4b"
 context_tokens = 2048
+# Qwen3 adds a bounded allowance for its separate reasoning field; only the final answer is spoken.
 max_reply_tokens = 128
 # Stay warm for follow-up text/system-voice turns (seconds, 0-300).
 # Qwen CUDA voice always unloads the LLM before synthesis, regardless of this value.
@@ -20,6 +21,7 @@ max_recording_seconds = 25
 
 [voice]
 # 'qwen' clones an authorized recording. 'system' uses Windows SAPI locally.
+# 'flite' is a basic English CPU voice via an installed FFmpeg/libflite.
 # 'off' is a text-only option that requires no speech synthesis.
 provider = "system"
 qwen_path = "data/local-models/qwen-tts"

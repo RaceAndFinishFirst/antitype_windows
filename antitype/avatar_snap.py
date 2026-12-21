@@ -7,6 +7,7 @@ import mimetypes
 from pathlib import Path
 import re
 import shutil
+import struct
 import subprocess
 import time
 from typing import Any
@@ -19,6 +20,9 @@ logger = logging.getLogger(__name__)
 ANAM_API_BASE = "https://api.anam.ai"
 LAST_SNAP_ID_PATH = Path("data/last_snap_avatar_id.txt")
 DEFAULT_SNAP_IMAGE_PATH = Path("data/avatar_snap.jpg")
+DEFAULT_PRESERVE_IMAGE_PATH = Path("data/avatar_snap_preserve.png")
+PRESERVE_IMAGE_SIZE = 1152
+PRESERVE_MAX_BYTES = 4_500_000
 
 
 def _require_ffmpeg() -> str:
@@ -123,6 +127,157 @@ def capture_webcam_photo(
     )
 
 
+def _probe_image_dimensions(image_path: Path) -> tuple[int, int]:
+    """Return (width, height) of an image file via ffprobe or ffmpeg."""
+    ffprobe_bin = shutil.which("ffprobe")
+    if ffprobe_bin:
+        proc = subprocess.run(
+            [
+                ffprobe_bin,
+                "-v",
+                "error",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=width,height",
+                "-of",
+                "csv=s=x:p=0",
+                str(image_path),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        m = re.search(r"(\d+)x(\d+)", proc.stdout.strip())
+        if proc.returncode == 0 and m:
+            return int(m.group(1)), int(m.group(2))
+
+    ffmpeg_bin = _require_ffmpeg()
+    proc = subprocess.run(
+        [ffmpeg_bin, "-hide_banner", "-i", str(image_path)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    m = re.search(r"Video:.*?,\s*(\d{2,5})x(\d{2,5})(?:\D|$)", proc.stderr)
+    if m:
+        return int(m.group(1)), int(m.group(2))
+    raise RuntimeError(f"Could not determine dimensions for image: {image_path}")
+
+
+def _strip_png_metadata(png_path: Path) -> None:
+    """Remove EXIF/XMP/text/ancillary metadata chunks from a PNG in place."""
+    raw = png_path.read_bytes()
+    png_sig = b"\x89PNG\r\n\x1a\n"
+    if not raw.startswith(png_sig):
+        raise RuntimeError(f"Not a valid PNG file: {png_path}")
+
+    keep_chunks = {b"IHDR", b"sRGB", b"iCCP", b"IDAT", b"IEND"}
+    out = bytearray(png_sig)
+    pos = len(png_sig)
+    while pos + 8 <= len(raw):
+        length, ctype = struct.unpack(">I4s", raw[pos : pos + 8])
+        chunk_end = pos + 12 + length
+        if chunk_end > len(raw):
+            break
+        if ctype in keep_chunks:
+            out.extend(raw[pos:chunk_end])
+        pos = chunk_end
+    png_path.write_bytes(bytes(out))
+
+
+def prepare_preserve_image(
+    src_path: Path,
+    output_path: Path = DEFAULT_PRESERVE_IMAGE_PATH,
+    *,
+    trim: int = 0,
+) -> Path:
+    """Format an image as an exact 1152x1152 8-bit RGB PNG (no EXIF) for Anam imageProcessing='preserve'.
+
+    Landscape images are scaled to width 1152 and centered vertically inside the 1152x1152 square
+    (matching Anam's centered 1152x768 landscape crop) with edge-smeared top/bottom padding so
+    no harsh black borders appear.
+    """
+    if not src_path.is_file():
+        raise FileNotFoundError(f"Avatar source image not found: {src_path}")
+    if trim < 0:
+        raise ValueError(f"trim must be >= 0 (got {trim})")
+
+    raw_w, raw_h = _probe_image_dimensions(src_path)
+    eff_w = raw_w - 2 * trim
+    eff_h = raw_h - 2 * trim
+    if eff_w < 64 or eff_h < 64:
+        raise ValueError(
+            f"trim={trim}px leaves too little image area for {raw_w}x{raw_h} source."
+        )
+
+    scale = min(PRESERVE_IMAGE_SIZE / eff_w, PRESERVE_IMAGE_SIZE / eff_h)
+    scaled_w = max(2, min(PRESERVE_IMAGE_SIZE, round(eff_w * scale)))
+    scaled_h = max(2, min(PRESERVE_IMAGE_SIZE, round(eff_h * scale)))
+    pad_left = (PRESERVE_IMAGE_SIZE - scaled_w) // 2
+    pad_right = PRESERVE_IMAGE_SIZE - scaled_w - pad_left
+    pad_top = (PRESERVE_IMAGE_SIZE - scaled_h) // 2
+    pad_bottom = PRESERVE_IMAGE_SIZE - scaled_h - pad_top
+
+    filters: list[str] = []
+    if trim > 0:
+        filters.append(f"crop={eff_w}:{eff_h}:{trim}:{trim}")
+    filters.append(f"scale={scaled_w}:{scaled_h}:flags=lanczos")
+    if any(p > 0 for p in (pad_left, pad_right, pad_top, pad_bottom)):
+        filters.append(
+            f"pad={PRESERVE_IMAGE_SIZE}:{PRESERVE_IMAGE_SIZE}:{pad_left}:{pad_top}:black"
+        )
+        filters.append(
+            f"fillborders=left={pad_left}:right={pad_right}:top={pad_top}:bottom={pad_bottom}:mode=smear"
+        )
+    filters.append("format=rgb24")
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    ffmpeg_bin = _require_ffmpeg()
+    cmd = [
+        ffmpeg_bin,
+        "-y",
+        "-i",
+        str(src_path),
+        "-vf",
+        ",".join(filters),
+        "-frames:v",
+        "1",
+        "-pix_fmt",
+        "rgb24",
+        "-map_metadata",
+        "-1",
+        "-compression_level",
+        "9",
+        str(output_path),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if proc.returncode != 0 or not output_path.is_file() or output_path.stat().st_size == 0:
+        err = proc.stderr.strip().splitlines()[-1] if proc.stderr.strip() else f"rc={proc.returncode}"
+        raise RuntimeError(f"Failed to prepare 1152x1152 preserve PNG: {err}")
+
+    _strip_png_metadata(output_path)
+
+    size_bytes = output_path.stat().st_size
+    if size_bytes > PRESERVE_MAX_BYTES:
+        raise RuntimeError(
+            f"Prepared preserve PNG is {size_bytes:,} bytes, exceeding Anam's {PRESERVE_MAX_BYTES:,}-byte limit."
+        )
+
+    logger.info(
+        "Prepared preserve PNG: %s (%dx%d -> %dx%d padded to %dx%d, %d bytes)",
+        output_path,
+        raw_w,
+        raw_h,
+        scaled_w,
+        scaled_h,
+        PRESERVE_IMAGE_SIZE,
+        PRESERVE_IMAGE_SIZE,
+        size_bytes,
+    )
+    return output_path
+
+
 def create_anam_avatar(
     image_path: Path,
     *,
@@ -136,9 +291,13 @@ def create_anam_avatar(
         raise FileNotFoundError(f"Avatar source image not found: {image_path}")
 
     headers = {"Authorization": f"Bearer {api_key}"}
-    mime = mimetypes.guess_type(str(image_path))[0] or "image/jpeg"
+    mime = "image/png" if image_processing == "preserve" else (mimetypes.guess_type(str(image_path))[0] or "image/jpeg")
 
-    logger.info("Uploading %s to Anam One-Shot Avatar API...", image_path)
+    logger.info(
+        "Uploading %s to Anam One-Shot Avatar API (imageProcessing=%s)...",
+        image_path,
+        image_processing,
+    )
     with image_path.open("rb") as fh:
         resp = requests.post(
             f"{ANAM_API_BASE}/v1/avatars",
@@ -236,6 +395,8 @@ def snap_and_register_avatar(
     countdown: int = 3,
     image_path: Path | None = None,
     display_name: str = "Antitype Clone",
+    preserve: bool = False,
+    trim: int = 0,
     save_to_config: bool = True,
     keep_previous: bool = False,
     config_path: Path = Path("antitype.toml"),
@@ -244,16 +405,27 @@ def snap_and_register_avatar(
     """Capture (or read) a photo, create a one-shot Anam avatar, and optionally save/cleanup."""
     root = base_dir if base_dir is not None else config_path.resolve().parent
     snap_img_path = root / DEFAULT_SNAP_IMAGE_PATH
+    preserve_img_path = root / DEFAULT_PRESERVE_IMAGE_PATH
     last_id_path = root / LAST_SNAP_ID_PATH
     src_image = (
-        image_path
+        image_path.expanduser()
         if image_path is not None
         else capture_webcam_photo(
             snap_img_path, camera=camera, countdown=countdown
         )
     )
+    upload_image = src_image
+    image_processing = "auto"
+    if preserve:
+        upload_image = prepare_preserve_image(
+            src_image, preserve_img_path, trim=trim
+        )
+        image_processing = "preserve"
     info = create_anam_avatar(
-        src_image, api_key=api_key, display_name=display_name
+        upload_image,
+        api_key=api_key,
+        display_name=display_name,
+        image_processing=image_processing,
     )
     new_id = str(info["id"])
 

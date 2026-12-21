@@ -785,15 +785,19 @@ def _cmd_snap_avatar(
     image: Path | None,
     countdown: int,
     name: str,
+    preserve: bool = False,
+    trim: int = 0,
     save: bool,
     keep_previous: bool,
     preview_only: bool = False,
     config_path: Path | None = None,
 ) -> int:
     from antitype.avatar_snap import (
+        DEFAULT_PRESERVE_IMAGE_PATH,
         DEFAULT_SNAP_IMAGE_PATH,
         capture_webcam_photo,
         list_cameras,
+        prepare_preserve_image,
         snap_and_register_avatar,
     )
 
@@ -809,8 +813,19 @@ def _cmd_snap_avatar(
 
     cfg = load_config(config_path)
     if preview_only:
-        out = capture_webcam_photo(
-            cfg.resolve_path(DEFAULT_SNAP_IMAGE_PATH), camera=camera, countdown=countdown
+        src = (
+            image.expanduser()
+            if image is not None
+            else capture_webcam_photo(
+                cfg.resolve_path(DEFAULT_SNAP_IMAGE_PATH), camera=camera, countdown=countdown
+            )
+        )
+        out = (
+            prepare_preserve_image(
+                src, cfg.resolve_path(DEFAULT_PRESERVE_IMAGE_PATH), trim=trim
+            )
+            if preserve
+            else src
         )
         print(f"\nSaved local preview (not uploaded): {out.resolve()}")
         return 0
@@ -822,6 +837,8 @@ def _cmd_snap_avatar(
         countdown=countdown,
         image_path=image,
         display_name=name,
+        preserve=preserve,
+        trim=trim,
         save_to_config=save,
         keep_previous=keep_previous,
         config_path=cfg.config_path,
@@ -1087,6 +1104,17 @@ def _build_parser() -> argparse.ArgumentParser:
     snap_p.add_argument("--image", type=Path, default=None, help="Upload an existing image instead of snapping webcam.")
     snap_p.add_argument("--countdown", type=int, default=3, help="Countdown seconds before capture (default: 3).")
     snap_p.add_argument("--name", default="Antitype Clone", help="Anam avatar displayName.")
+    snap_p.add_argument(
+        "--preserve",
+        action="store_true",
+        help="Format as exact 1152x1152 8-bit RGB PNG and upload with Anam imageProcessing=preserve (no auto-crop/refinement).",
+    )
+    snap_p.add_argument(
+        "--trim",
+        type=int,
+        default=0,
+        help="Pixels to trim from each edge before --preserve formatting (default: 0).",
+    )
     snap_p.add_argument("--no-save", action="store_true", help="Do not update [avatar].avatar_id in antitype.toml.")
     snap_p.add_argument("--keep-previous", action="store_true", help="Keep previous snapshot avatar in Anam.")
     snap_p.add_argument("--preview-only", action="store_true", help="Save local webcam photo without uploading to Anam.")
@@ -1138,6 +1166,8 @@ def main() -> int:
             image=args.image,
             countdown=args.countdown,
             name=args.name,
+            preserve=args.preserve,
+            trim=args.trim,
             save=not args.no_save,
             keep_previous=args.keep_previous,
             preview_only=args.preview_only,

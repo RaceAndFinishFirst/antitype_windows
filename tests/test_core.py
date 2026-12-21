@@ -980,6 +980,37 @@ class PreflightAndOnboardTests(unittest.TestCase):
             self.assertIsNone(xvec_synth._effective_ref_text)
             sys.modules.pop("antitype.voice.qwen_tts", None)
 
+    def test_snap_avatar_preserve_cli_and_png_formatting(self) -> None:
+        import shutil
+        from antitype.avatar_snap import PRESERVE_IMAGE_SIZE, _probe_image_dimensions, prepare_preserve_image
+        from antitype.cli import _build_parser
+
+        parser = _build_parser()
+        args = parser.parse_args(
+            ["snap-avatar", "--image", "foo.png", "--preserve", "--trim", "16", "--preview-only"]
+        )
+        self.assertTrue(args.preserve)
+        self.assertEqual(args.trim, 16)
+        self.assertTrue(args.preview_only)
+
+        src = Path("data/avatar_snap.jpg")
+        if src.is_file() and shutil.which("ffmpeg"):
+            import struct
+
+            with tempfile.TemporaryDirectory() as tmp:
+                out = prepare_preserve_image(src, Path(tmp) / "out.png", trim=16)
+                self.assertEqual(_probe_image_dimensions(out), (PRESERVE_IMAGE_SIZE, PRESERVE_IMAGE_SIZE))
+                self.assertLessEqual(out.stat().st_size, 4_500_000)
+                raw = out.read_bytes()
+                pos = 8
+                chunk_types: set[bytes] = set()
+                while pos + 8 <= len(raw):
+                    length, ctype = struct.unpack(">I4s", raw[pos : pos + 8])
+                    chunk_types.add(ctype)
+                    pos += 12 + length
+                self.assertTrue({b"IHDR", b"IDAT", b"IEND"}.issubset(chunk_types))
+                self.assertFalse(chunk_types & {b"eXIf", b"tEXt", b"iTXt", b"zTXt"})
+
 
 if __name__ == "__main__":
     unittest.main()

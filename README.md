@@ -1,5 +1,7 @@
 # Antitype
 
+**A live AI clone with your face, voice, and computer.**
+
 Live, interactive digital clone runtime for Apple Silicon (M1 Max, 64 GB, macOS). Combines local zero-shot voice cloning, local speech-to-text, cloud real-time avatar lip-sync, and native macOS computer use behind a single LiveKit Cloud room.
 
 ## Features

@@ -19,6 +19,7 @@ from antitype_local.brain import OllamaBrain
 from antitype_local.config import LocalConfig, load_config
 from antitype_local.runtime import Conversation, BusyError
 from antitype_local.server import LocalServer
+from antitype_local.telemetry import Telemetry, sample_gpu, sample_model
 from antitype_local.__main__ import main as cli_main
 
 
@@ -242,6 +243,52 @@ class ConversationTests(unittest.TestCase):
         self.brain.reply.side_effect=RuntimeError("No model")
         with self.assertRaises(RuntimeError):self.convo.turn(text="Oops")
         self.assertEqual(self.convo.history,[])
+        self.assertEqual(self.convo.progress(),{"phase":"idle","elapsed_ms":0})
+
+    def test_progress_tracks_each_phase_and_resets(self):
+        def transcribe(_):
+            self.assertEqual(self.convo.progress()["phase"],"transcribing")
+            return "Hello"
+        def reply(_):
+            self.assertEqual(self.convo.progress()["phase"],"thinking")
+            self.assertGreaterEqual(self.convo.progress()["elapsed_ms"],0)
+            return "Reply"
+        def synthesize(_):
+            self.assertEqual(self.convo.progress()["phase"],"synthesizing")
+            return pcm_wav(b'\x00\x01'*16000,16000)
+        self.stt.transcribe.side_effect=transcribe;self.brain.reply.side_effect=reply;self.voice.synthesize.side_effect=synthesize
+        self.convo.turn(audio=b"test")
+        self.assertEqual(self.convo.progress(),{"phase":"idle","elapsed_ms":0})
+
+
+class TelemetryTests(unittest.TestCase):
+    def test_gpu_parses_measured_values(self):
+        result=Mock(returncode=0,stdout="NVIDIA GeForce RTX 3060, 3752, 12288, 97\n")
+        with patch("antitype_local.telemetry.shutil.which",return_value="nvidia-smi"), patch("antitype_local.telemetry.subprocess.run",return_value=result) as run:
+            self.assertEqual(sample_gpu(),{"name":"NVIDIA GeForce RTX 3060","used_mib":3752,"total_mib":12288,"utilization_pct":97})
+            self.assertIn("--id=0",run.call_args.args[0]);self.assertEqual(run.call_args.kwargs["timeout"],2)
+
+    def test_gpu_missing_or_invalid_is_unavailable(self):
+        with patch("antitype_local.telemetry.shutil.which",return_value=None): self.assertIsNone(sample_gpu())
+        for output in ("invalid", "GPU, 13000, 12288, 100", "GPU, N/A, 12288, 17"):
+            with patch("antitype_local.telemetry.shutil.which",return_value="nvidia-smi"), patch("antitype_local.telemetry.subprocess.run",return_value=Mock(returncode=0,stdout=output)):
+                self.assertIsNone(sample_gpu())
+
+    def test_model_residency_loaded_unloaded_unavailable(self):
+        b=OllamaBrain(cfg());b._request=Mock(return_value={"models":[{"name":"qwen3:4b","size_vram":2876160081}]})
+        self.assertEqual(sample_model(b),{"state":"loaded","vram_bytes":2876160081})
+        b._request.assert_called_once_with('/api/ps',timeout=2)
+        b._request.return_value={"models":[]};self.assertEqual(sample_model(b),{"state":"not_loaded"})
+        b._request.side_effect=RuntimeError("offline");self.assertEqual(sample_model(b),{"state":"unavailable"})
+
+    def test_telemetry_cache_and_concurrent_probe(self):
+        monitor=Telemetry(cfg())
+        with patch("antitype_local.telemetry.sample_gpu",return_value=None) as gpu, patch("antitype_local.telemetry.sample_model",return_value={"state":"loaded"}) as model:
+            self.assertEqual(monitor.snapshot(),monitor.snapshot());gpu.assert_called_once();model.assert_called_once()
+            monitor._sampled_at=None
+            monitor._lock.acquire()
+            try: self.assertEqual(monitor.snapshot()["model"],{"state":"loaded"});gpu.assert_called_once()
+            finally: monitor._lock.release()
 
 
 class HttpTests(unittest.TestCase):
@@ -272,10 +319,28 @@ class HttpTests(unittest.TestCase):
         for path in ("/app.js","/avatar.js","/styles.css","/pcm-worklet.js"):
             self.assertEqual(self.request(path)[0],200)
         self.assertEqual(self.request("/../config.py")[0],404)
+        self.assertIn(b'id="gpu-memory"',body);self.assertIn(b'id="activity-progress"',body)
 
     def test_origin_token_and_host_checks(self):
         for header in ({"Origin":"https://evil.example"},{"X-Local-Token":"bad"},{"Host":"evil.example"}):
             self.assertEqual(self.request("/api/turn",{"message":"Hello"},header)[0],403)
+
+    def test_progress_requires_token_and_observes_running_turn(self):
+        for header in ({"Origin":"https://evil.example"},{"X-Local-Token":"bad"},{"Host":"evil.example"}):
+            self.assertEqual(self.request("/api/progress",headers=header)[0],403)
+        active=threading.Event();release=threading.Event()
+        def reply(_):
+            active.set();release.wait(4);return "Local reply"
+        with patch.object(self.conversation.brain,"reply",side_effect=reply), patch.object(self.server.telemetry,"snapshot",return_value={"gpu":{"used_mib":100,"total_mib":1000},"model":{"state":"loaded"}}):
+            worker=threading.Thread(target=lambda:self.request("/api/turn",{"message":"test private content"}),daemon=True);worker.start()
+            try:
+                self.assertTrue(active.wait(2))
+                code,body,_=self.request("/api/progress");self.assertEqual(code,200)
+                status=json.loads(body);self.assertEqual(status["phase"],"thinking");self.assertEqual(status["gpu"]["used_mib"],100)
+                self.assertNotIn(b'test private content',body)
+            finally:release.set();worker.join(5)
+            self.assertFalse(worker.is_alive())
+            self.assertEqual(json.loads(self.request("/api/progress")[1])["phase"],"idle")
 
     def test_turn_and_reset(self):
         code,body,_=self.request("/api/turn",{"message":"Hello","speak":True})

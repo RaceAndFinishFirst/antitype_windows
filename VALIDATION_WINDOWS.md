@@ -61,3 +61,10 @@ The user ran the installer in ordinary Windows PowerShell. The first Whisper dow
 - 33/33 automated tests pass; Python and JavaScript syntax and the four PowerShell script parser checks pass.
 
 The physical microphone, browser playback, avatar visual rendering, offline network-disconnect test and CUDA Qwen3 TTS voice cloning remain open. The user does not need to redownload the installed Whisper or Qwen3 models.
+
+## Live processing telemetry follow-up
+
+- The conversation runtime now exposes a thread-safe phase and elapsed-time snapshot independent of the inference lock. A launch-token-protected `/api/progress` endpoint adds cached read-only NVIDIA GPU 0 memory/utilization and Ollama model residency. Hardware or server failures are represented as unavailable, not as false zero usage; telemetry probes have two-second timeouts and do not load or change the model.
+- The dashboard shows actual VRAM usage (used/total GiB, including other processes), compute utilization when reported, model residency and an indeterminate activity bar for model preparation, answer generation, transcription and voice synthesis. The bar is not an estimated model-load completion percentage. It polls in the background without overlapping requests and slows polling when the browser is hidden.
+- Tests validated measured GPU data, malformed or unavailable telemetry, model state and caching, token/Host/Origin protections, and concurrent phase reporting during a held inference request. All 39 local-runtime tests, Python compilation and JavaScript syntax checks passed. A real `nvidia-smi` sample from this PC reported 967 of 12,288 MiB on the RTX 3060. Visual confirmation in the interactive browser is still pending; the existing running session was intentionally not restarted.
+- The user reported no physical microphone or webcam. Typed conversation, audio playback and procedural avatar do not require them; physical microphone verification is deferred until hardware is available.

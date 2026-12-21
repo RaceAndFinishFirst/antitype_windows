@@ -9,6 +9,7 @@ import logging
 from pathlib import Path
 import secrets
 from .runtime import Conversation, BusyError
+from .telemetry import Telemetry
 
 WEB = Path(__file__).with_name("web")
 LOG = logging.getLogger(__name__)
@@ -23,6 +24,7 @@ class LocalServer(ThreadingHTTPServer):
 
     def __init__(self, conversation: Conversation, port: int | None = None):
         self.conversation = conversation
+        self.telemetry = Telemetry(conversation.cfg)
         self.token = secrets.token_urlsafe(32)
         super().__init__(("127.0.0.1", conversation.cfg.port if port is None else port), Handler)
         self.origin = f"http://127.0.0.1:{self.server_port}"
@@ -72,6 +74,15 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"mode":"local", "model":cfg.model, "voice":cfg.voice_provider,
                              "max_recording_seconds":cfg.max_recording_seconds, "max_input_chars":cfg.max_input_chars,
                              "desktop":False})
+            return
+        if self.path == "/api/progress":
+            # Same-origin GETs may omit Origin, but the launch token is required.
+            origin = self.headers.get("Origin")
+            if (origin is not None and origin != self.server.origin) or not secrets.compare_digest(self.headers.get("X-Local-Token", ""), self.server.token):
+                self._json(403, {"error":"Local request authorization failed."})
+                return
+            sample = self.server.telemetry.snapshot()
+            self._json(200, {**self.server.conversation.progress(), **sample})
             return
         route = STATIC.get(self.path)
         if route is None:

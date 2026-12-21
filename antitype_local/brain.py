@@ -17,7 +17,7 @@ class OllamaBrain:
         self.cfg = config.validated()
         self.opener = build_opener(ProxyHandler({}), NoRedirect())
 
-    def _request(self, route: str, payload: dict | None = None) -> dict:
+    def _request(self, route: str, payload: dict | None = None, *, timeout: float | None = None) -> dict:
         if route not in ("/api/tags", "/api/chat", "/api/show", "/api/ps"):
             raise ValueError("Unrecognized Ollama endpoint.")
         req = Request(self.cfg.endpoint.rstrip("/") + route,
@@ -25,7 +25,7 @@ class OllamaBrain:
                       headers={"Content-Type": "application/json"})
         try:
             # A missing local server should fail quickly; a cold model may need longer.
-            with self.opener.open(req, timeout=120 if route == "/api/chat" else 10) as response:
+            with self.opener.open(req, timeout=timeout if timeout is not None else (120 if route == "/api/chat" else 10)) as response:
                 body = response.read(2_000_001)
                 if len(body) > 2_000_000:
                     raise RuntimeError("Ollama returned an oversized response.")

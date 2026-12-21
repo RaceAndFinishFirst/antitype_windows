@@ -24,6 +24,23 @@ class Conversation:
         self.voice = voice if voice is not None else ({"qwen": QwenVoice, "system": SystemVoice, "flite": FliteVoice}[cfg.voice_provider](cfg) if cfg.voice_provider != "off" else None)
         self.history: list[dict[str, str]] = []
         self.lock = threading.Lock()
+        self._progress_lock = threading.Lock()
+        self._phase = "idle"
+        self._turn_started = None
+
+    def _set_phase(self, phase: str) -> None:
+        with self._progress_lock:
+            if phase == "idle":
+                self._turn_started = None
+            elif self._turn_started is None:
+                self._turn_started = time.perf_counter()
+            self._phase = phase
+
+    def progress(self) -> dict:
+        """Small thread-safe status only; never waits for the inference lock."""
+        with self._progress_lock:
+            elapsed = 0 if self._turn_started is None else round((time.perf_counter() - self._turn_started)*1000)
+            return {"phase":self._phase, "elapsed_ms":elapsed}
 
     def turn(self, *, text: str | None = None, audio: bytes | None = None, speak: bool = True) -> dict:
         if (text is None) == (audio is None):
@@ -32,6 +49,7 @@ class Conversation:
             raise BusyError("A local turn is already running. Wait for it to finish.")
         try:
             tick = time.perf_counter()
+            self._set_phase("transcribing" if audio is not None else "thinking")
             if audio is not None:
                 text = self.stt.transcribe(audio)
             stt_ms = round((time.perf_counter() - tick)*1000) if audio is not None else 0
@@ -41,6 +59,7 @@ class Conversation:
             messages = [{"role":"system", "content": self.cfg.system_prompt}, *self.history,
                         {"role":"user", "content": text}]
             started = time.perf_counter()
+            self._set_phase("thinking")
             answer = self.brain.reply(messages)
             llm_ms = round((time.perf_counter() - started)*1000)
             history = self.history + [{"role":"user", "content":text}, {"role":"assistant", "content":answer}]
@@ -50,6 +69,7 @@ class Conversation:
             warning = None
             started = time.perf_counter()
             if speak and self.voice is not None:
+                self._set_phase("synthesizing")
                 try:
                     wave = self.voice.synthesize(answer)
                 except (RuntimeError, ValueError, ImportError, OSError, TimeoutError) as exc:
@@ -58,6 +78,7 @@ class Conversation:
             return {"transcript": text, "reply": answer, "audio": wave, "warning": warning,
                     "timing": {"stt_ms": stt_ms, "brain_ms": llm_ms, "voice_ms": round((time.perf_counter()-started)*1000), "total_ms": round((time.perf_counter()-tick)*1000)}}
         finally:
+            self._set_phase("idle")
             self.lock.release()
 
     def reset(self) -> None:

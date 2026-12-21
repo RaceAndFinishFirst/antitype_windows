@@ -45,6 +45,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Voice fli
 
 `-SyntheticAudio` uses a locally generated test phrase to exercise actual Whisper, local Ollama, and selected audio synthesis. It neither records the microphone nor verifies the browser/avatar. The normal launch opens the local dashboard; use its microphone button for an interactive validation.
 
+### Live status while a turn runs
+
+The dashboard's GPU memory meter samples NVIDIA GPU 0 with `nvidia-smi` (total device usage, including other applications) and checks model residency through local Ollama. The activity indicator shows the current stage and elapsed time while transcription, inference or audio generation is underway. It is deliberately indeterminate: Ollama does not expose an accurate model-loading or generation completion percentage to this runtime. If GPU or model telemetry is unavailable, the dashboard labels it as such rather than reporting fabricated progress. Telemetry is read-only, launch-token protected, cached, and uses short probe timeouts; no conversation or audio data is included.
+
+Typed chat, spoken replies, and the procedural avatar do not require a microphone or webcam. A microphone is necessary only to validate physical voice input; high-quality cloning can use a separate authorized reference recording.
+
 ## 2. Enable CUDA voice cloning
 
 Once the basic system voice works, install matched NVIDIA CUDA 12.8 PyTorch and Qwen packages into the same local environment:

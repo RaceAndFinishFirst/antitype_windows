@@ -3,16 +3,27 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Antitype — Phone</title>
+  <title>Antitype — Call</title>
   <style>
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+    :root {
+      --glass-bg: rgba(16, 17, 21, 0.58);
+      --glass-bg-strong: rgba(20, 22, 27, 0.76);
+      --glass-border: rgba(255, 255, 255, 0.13);
+      --text-primary: rgba(255, 255, 255, 0.94);
+      --text-secondary: rgba(255, 255, 255, 0.58);
+      --green: #30d158;
+      --red: #ff453a;
+      --amber: #fbbf24;
+    }
     html, body {
       width: 100%;
       height: 100%;
       overflow: hidden;
-      background: #05070b;
-      color: #e6f7ff;
-      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", sans-serif;
+      background: #08090c;
+      color: var(--text-primary);
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Inter", sans-serif;
+      -webkit-font-smoothing: antialiased;
     }
     #avatar {
       position: fixed;
@@ -20,201 +31,387 @@
       width: 100%;
       height: 100%;
       object-fit: cover;
-      background: radial-gradient(circle at 50% 35%, #102030, #05070b 70%);
+      background: radial-gradient(circle at 50% 38%, #15171d 0%, #090a0d 68%);
     }
-    #scanBar {
+    .scrim-top,
+    .scrim-bottom {
       position: fixed;
       left: 0;
       right: 0;
-      height: 76px;
-      bottom: -90px;
       pointer-events: none;
-      background: linear-gradient(
-        to top,
-        rgba(78, 242, 255, 0) 0%,
-        rgba(78, 242, 255, 0.22) 45%,
-        rgba(235, 252, 255, 0.42) 50%,
-        rgba(78, 242, 255, 0.22) 55%,
-        rgba(78, 242, 255, 0) 100%
-      );
+      z-index: 2;
+    }
+    .scrim-top {
+      top: 0;
+      height: 130px;
+      background: linear-gradient(to bottom, rgba(0, 0, 0, 0.52), rgba(0, 0, 0, 0));
+    }
+    .scrim-bottom {
+      bottom: 0;
+      height: 220px;
+      background: linear-gradient(to top, rgba(0, 0, 0, 0.72), rgba(0, 0, 0, 0));
+    }
+    #holo {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      display: block;
+      z-index: 1;
+      pointer-events: none;
+    }
+
+    /* Idle centered prompt before video connects */
+    #idleState {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 32px;
+      text-align: center;
+      pointer-events: none;
+      z-index: 4;
+      transition: opacity 260ms ease, transform 260ms ease;
+    }
+    body.has-video #idleState {
       opacity: 0;
+      transform: scale(0.98);
     }
-    #scanBar.sweeping {
-      animation: sweepUp 0.8s cubic-bezier(0.25, 0.8, 0.25, 1) forwards;
+    .idle-avatar-ring {
+      width: 64px;
+      height: 64px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      color: rgba(255, 255, 255, 0.72);
+      margin-bottom: 4px;
     }
-    @keyframes sweepUp {
-      0% { transform: translateY(0); opacity: 0.95; }
-      100% { transform: translateY(calc(-100vh - 110px)); opacity: 0; }
+    .idle-title {
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      color: var(--text-primary);
     }
+    .idle-sub {
+      font-size: 14px;
+      color: var(--text-secondary);
+      max-width: 240px;
+      line-height: 1.4;
+    }
+
+    /* Top bar — mirrors /stage HUD aesthetic */
     .top-bar {
       position: fixed;
-      top: max(14px, env(safe-area-inset-top));
+      top: max(16px, env(safe-area-inset-top));
       left: 16px;
       right: 16px;
       display: flex;
       justify-content: space-between;
       align-items: center;
+      gap: 10px;
       z-index: 10;
     }
     .badge {
       display: inline-flex;
       align-items: center;
-      gap: 8px;
-      padding: 8px 12px;
+      gap: 7px;
+      padding: 8px 13px;
       border-radius: 999px;
-      background: rgba(6, 12, 22, 0.62);
-      border: 1px solid rgba(110, 235, 255, 0.3);
-      backdrop-filter: blur(10px);
-      -webkit-backdrop-filter: blur(10px);
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.12em;
-      text-transform: uppercase;
-      color: #9bf3ff;
+      background: var(--glass-bg);
+      border: 1px solid var(--glass-border);
+      backdrop-filter: blur(16px) saturate(140%);
+      -webkit-backdrop-filter: blur(16px) saturate(140%);
+      font-size: 12px;
+      font-weight: 500;
+      letter-spacing: 0.01em;
+      color: var(--text-secondary);
+    }
+    .badge-name {
+      color: var(--text-primary);
+      font-weight: 600;
     }
     .dot {
-      width: 8px;
-      height: 8px;
+      width: 7px;
+      height: 7px;
       border-radius: 50%;
-      background: #4ef2ff;
-      box-shadow: 0 0 8px #4ef2ff;
+      background: rgba(255, 255, 255, 0.4);
+      flex-shrink: 0;
+      transition: background 180ms ease, box-shadow 180ms ease;
     }
+    .dot.live {
+      background: #34d399;
+      box-shadow: 0 0 8px rgba(52, 211, 153, 0.7);
+    }
+    .dot.warn {
+      background: var(--amber);
+    }
+    .dot.danger {
+      background: var(--red);
+    }
+
     #httpsWarn {
       display: none;
       position: fixed;
-      top: max(68px, calc(env(safe-area-inset-top) + 52px));
+      top: max(68px, calc(env(safe-area-inset-top) + 54px));
       left: 16px;
       right: 16px;
-      padding: 10px 12px;
-      border-radius: 10px;
-      background: rgba(180, 45, 45, 0.88);
-      font-size: 12px;
-      line-height: 1.4;
+      max-width: 440px;
+      margin: 0 auto;
+      padding: 11px 14px;
+      border-radius: 14px;
+      background: rgba(45, 16, 18, 0.84);
+      border: 1px solid rgba(255, 69, 58, 0.35);
+      backdrop-filter: blur(16px);
+      -webkit-backdrop-filter: blur(16px);
+      color: rgba(255, 232, 230, 0.94);
+      font-size: 12.5px;
+      line-height: 1.45;
       z-index: 20;
     }
+    #httpsWarn code {
+      font-family: ui-monospace, "SF Mono", Menlo, monospace;
+      font-size: 11.5px;
+      background: rgba(255, 255, 255, 0.1);
+      padding: 1px 5px;
+      border-radius: 5px;
+    }
+
+    /* Bottom controls dock */
     .controls {
       position: fixed;
       left: 16px;
       right: 16px;
-      bottom: max(22px, env(safe-area-inset-bottom));
+      bottom: max(24px, env(safe-area-inset-bottom));
       display: flex;
       flex-direction: column;
+      align-items: center;
       gap: 12px;
       z-index: 10;
     }
-    .row {
-      display: flex;
-      gap: 10px;
-      justify-content: center;
-    }
     button {
+      font-family: inherit;
       border: none;
-      border-radius: 999px;
-      font-size: 16px;
-      font-weight: 700;
-      padding: 16px 24px;
       cursor: pointer;
       user-select: none;
       -webkit-user-select: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      transition: transform 110ms ease, background 150ms ease, border-color 150ms ease, opacity 150ms ease, color 150ms ease;
     }
-    #callBtn {
-      flex: 1;
-      background: #18c97e;
-      color: #04130c;
+    button:active:not(:disabled) {
+      transform: scale(0.97);
     }
-    #callBtn.live {
-      background: #e5484d;
-      color: #ffffff;
+    button svg {
+      width: 17px;
+      height: 17px;
+      flex-shrink: 0;
     }
+
     #pttToggle {
-      background: rgba(10, 18, 30, 0.72);
-      border: 1px solid rgba(110, 235, 255, 0.3);
-      color: #cfefff;
-      font-size: 13px;
-      padding: 12px 16px;
+      padding: 8px 13px;
+      border-radius: 999px;
+      background: var(--glass-bg);
+      border: 1px solid var(--glass-border);
+      backdrop-filter: blur(16px) saturate(140%);
+      -webkit-backdrop-filter: blur(16px) saturate(140%);
+      color: rgba(255, 255, 255, 0.86);
+      font-size: 12px;
+      font-weight: 500;
     }
+    #pttToggle svg {
+      width: 14px;
+      height: 14px;
+      opacity: 0.8;
+    }
+
     #pttBtn {
       display: none;
       width: 100%;
-      background: rgba(78, 242, 255, 0.22);
-      border: 1.5px solid #4ef2ff;
-      color: #e6f7ff;
-      padding: 20px;
-      font-size: 17px;
+      max-width: 360px;
+      padding: 16px 22px;
+      border-radius: 999px;
+      background: var(--glass-bg-strong);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      backdrop-filter: blur(20px) saturate(150%);
+      -webkit-backdrop-filter: blur(20px) saturate(150%);
+      color: var(--text-primary);
+      font-size: 15px;
+      font-weight: 600;
     }
     #pttBtn.active {
-      background: #4ef2ff;
-      color: #041218;
+      background: rgba(255, 255, 255, 0.96);
+      border-color: rgba(255, 255, 255, 0.96);
+      color: #0b0c0f;
     }
+
+    .dock {
+      width: 100%;
+      max-width: 360px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+    }
+    body.in-call .dock {
+      padding: 8px;
+      border-radius: 999px;
+      background: var(--glass-bg-strong);
+      border: 1px solid var(--glass-border);
+      backdrop-filter: blur(22px) saturate(150%);
+      -webkit-backdrop-filter: blur(22px) saturate(150%);
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.42);
+    }
+
     #handsControls {
       display: none;
+      flex: 1;
+      gap: 8px;
+      align-items: center;
     }
     #pauseBtn, #haltBtn {
       flex: 1;
-      padding: 13px 16px;
-      font-size: 14px;
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
-      transition: background 140ms ease, border-color 140ms ease, opacity 140ms ease;
-    }
-    #pauseBtn {
-      background: rgba(14, 22, 34, 0.72);
-      border: 1px solid rgba(251, 191, 36, 0.45);
-      color: #fde68a;
+      height: 46px;
+      padding: 0 14px;
+      border-radius: 999px;
+      font-size: 13.5px;
+      font-weight: 600;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      color: var(--text-primary);
+      white-space: nowrap;
     }
     #pauseBtn.paused {
-      background: rgba(24, 201, 126, 0.24);
-      border-color: rgba(52, 211, 153, 0.75);
-      color: #a7f3d0;
+      background: rgba(251, 191, 36, 0.16);
+      border-color: rgba(251, 191, 36, 0.34);
+      color: #fde68a;
     }
     #haltBtn {
-      background: rgba(40, 12, 16, 0.72);
-      border: 1px solid rgba(248, 113, 113, 0.55);
-      color: #fecaca;
+      color: rgba(255, 255, 255, 0.84);
     }
     #haltBtn.armed {
-      background: #e5484d;
-      border-color: #ff8a8e;
+      background: var(--red);
+      border-color: var(--red);
       color: #ffffff;
     }
     #pauseBtn:disabled, #haltBtn:disabled {
-      opacity: 0.42;
+      opacity: 0.36;
       cursor: default;
+    }
+
+    #callBtn {
+      width: 100%;
+      max-width: 240px;
+      height: 54px;
+      padding: 0 28px;
+      border-radius: 999px;
+      background: #ffffff;
+      color: #0b0c0f;
+      font-size: 15.5px;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.38);
+    }
+    #callBtn.live {
+      width: 46px;
+      min-width: 46px;
+      max-width: 46px;
+      height: 46px;
+      padding: 0;
+      background: var(--red);
+      color: #ffffff;
+      box-shadow: none;
+    }
+    #callBtn.live .call-label {
+      display: none;
+    }
+    #callBtn .icon-hangup {
+      display: none;
+    }
+    #callBtn.live .icon-call {
+      display: none;
+    }
+    #callBtn.live .icon-hangup {
+      display: block;
     }
   </style>
 </head>
 <body>
   <video id="avatar" autoplay playsinline></video>
-  <div id="scanBar"></div>
+  <canvas id="holo"></canvas>
+  <div class="scrim-top"></div>
+  <div class="scrim-bottom"></div>
+
+  <div id="idleState">
+    <div class="idle-avatar-ring" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14"/>
+        <rect x="3" y="6" width="12" height="12" rx="2.5"/>
+      </svg>
+    </div>
+    <div class="idle-title">Clone</div>
+    <div class="idle-sub" id="idleSub">Start a live video call to talk or redirect your session.</div>
+  </div>
 
   <div class="top-bar">
-    <div class="badge"><span class="dot"></span><span>AI CLONE · </span><span id="status">IDLE</span></div>
-    <button id="pttToggle" type="button">Hands-Free</button>
+    <div class="badge">
+      <span id="statusDot" class="dot"></span>
+      <span class="badge-name">Clone</span>
+      <span>·</span>
+      <span id="status">Ready</span>
+    </div>
+    <button id="pttToggle" type="button" aria-label="Toggle microphone mode">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="9" y="2" width="6" height="12" rx="3"/>
+        <path d="M5 10a7 7 0 0014 0"/>
+        <line x1="12" y1="17" x2="12" y2="22"/>
+      </svg>
+      <span id="pttToggleLabel">Hands-Free</span>
+    </button>
   </div>
 
   <div id="httpsWarn">
     iPhone Safari blocks microphone access on non-HTTPS origins. Serve this page over HTTPS
-    (e.g. <code>cloudflared tunnel --url http://127.0.0.1:8787</code> or <code>tailscale serve</code>).
+    (e.g. <code>tailscale serve</code> or <code>cloudflared tunnel --url http://127.0.0.1:8787</code>).
   </div>
 
   <div class="controls">
-    <button id="pttBtn" type="button">Hold to Talk</button>
-    <div id="handsControls" class="row">
-      <button id="pauseBtn" type="button">Pause Hands</button>
-      <button id="haltBtn" type="button">Halt</button>
-    </div>
-    <div class="row">
-      <button id="callBtn" type="button">Call Clone</button>
+    <button id="pttBtn" type="button">Hold to talk</button>
+    <div class="dock">
+      <div id="handsControls">
+        <button id="pauseBtn" type="button">Pause</button>
+        <button id="haltBtn" type="button">Stop</button>
+      </div>
+      <button id="callBtn" type="button" aria-label="Call Clone">
+        <svg class="icon-call" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M22 16.92v3a2 2 0 01-2.18 2 19.79 19.79 0 01-8.63-3.07 19.5 19.5 0 01-6-6 19.79 19.79 0 01-3.07-8.67A2 2 0 014.11 2h3a2 2 0 012 1.72 12.84 12.84 0 00.7 2.81 2 2 0 01-.45 2.11L8.09 9.91a16 16 0 006 6l1.27-1.27a2 2 0 012.11-.45 12.84 12.84 0 002.81.7A2 2 0 0122 16.92z"/>
+        </svg>
+        <svg class="icon-hangup" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M10.68 13.31a16 16 0 003.41 2.6l1.27-1.27a2 2 0 012.11-.45 12.84 12.84 0 002.81.7 2 2 0 011.72 2v3a2 2 0 01-2.18 2 19.79 19.79 0 01-8.63-3.07 19.42 19.42 0 01-6-6 19.79 19.79 0 01-3.07-8.67A2 2 0 014.11 2h3a2 2 0 012 1.72 12.84 12.84 0 00.7 2.81 2 2 0 01-.45 2.11L8.09 9.91"/>
+          <line x1="23" y1="1" x2="1" y2="23"/>
+        </svg>
+        <span class="call-label">Start Call</span>
+      </button>
     </div>
   </div>
 
   <script src="https://cdn.jsdelivr.net/npm/livekit-client@2/dist/livekit-client.umd.min.js"></script>
-  <script>
+  <script type="module">
     const videoEl = document.getElementById("avatar");
-    const scanBar = document.getElementById("scanBar");
+    const canvas = document.getElementById("holo");
     const statusEl = document.getElementById("status");
+    const statusDot = document.getElementById("statusDot");
+    const idleSub = document.getElementById("idleSub");
     const callBtn = document.getElementById("callBtn");
     const pttToggle = document.getElementById("pttToggle");
+    const pttToggleLabel = document.getElementById("pttToggleLabel");
     const pttBtn = document.getElementById("pttBtn");
     const handsControls = document.getElementById("handsControls");
     const pauseBtn = document.getElementById("pauseBtn");
@@ -234,24 +431,404 @@
     let syncedState = false;
     let haltArmedTimer = null;
 
-    function triggerScan() {
-      scanBar.classList.remove("sweeping");
-      void scanBar.offsetWidth;
-      scanBar.classList.add("sweeping");
+    function setStatus(label, tone = "idle") {
+      statusEl.textContent = label;
+      statusDot.classList.remove("live", "warn", "danger");
+      if (tone === "live" || tone === "warn" || tone === "danger") {
+        statusDot.classList.add(tone);
+      }
     }
+
+    function showNotice(msg) {
+      httpsWarn.textContent = msg;
+      httpsWarn.style.display = "block";
+    }
+
+    function hideNotice() {
+      if (window.isSecureContext || location.hostname === "localhost" || location.hostname === "127.0.0.1") {
+        httpsWarn.style.display = "none";
+      }
+    }
+
+    // --- Single-Pass 60 FPS WebGL Renderer (Video + Body-Only Gaussian Hologram Scan, matching /stage) ---
+    const gl = canvas.getContext("webgl", { alpha: true, antialias: false, powerPreference: "high-performance" });
+    let program = null;
+    let videoTex = null;
+    let maskTex = null;
+    let uVideoLoc, uMaskLoc, uScanY, uIntensity, uRes, uTime, uHasVideo, uUseMask, uVideoAspect, uCanvasAspect, uMaskTexel;
+
+    function initWebGL() {
+      if (!gl) return;
+      const vsSrc = `
+        attribute vec2 aPos;
+        varying vec2 vUv;
+        void main() {
+          vUv = vec2((aPos.x + 1.0) * 0.5, 1.0 - (aPos.y + 1.0) * 0.5);
+          gl_Position = vec4(aPos, 0.0, 1.0);
+        }
+      `;
+      const fsSrc = `
+        precision mediump float;
+        varying vec2 vUv;
+        uniform sampler2D uVideo;
+        uniform sampler2D uMask;
+        uniform float uScanY;
+        uniform float uIntensity;
+        uniform vec2 uRes;
+        uniform float uTime;
+        uniform float uHasVideo;
+        uniform float uUseMask;
+        uniform float uVideoAspect;
+        uniform float uCanvasAspect;
+        uniform vec2 uMaskTexel;
+
+        vec2 coverUv(vec2 uv) {
+          vec2 outUv = uv;
+          if (uCanvasAspect > uVideoAspect) {
+            float scale = uVideoAspect / max(0.001, uCanvasAspect);
+            outUv.y = (uv.y - 0.5) * scale + 0.5;
+          } else {
+            float scale = uCanvasAspect / max(0.001, uVideoAspect);
+            outUv.x = (uv.x - 0.5) * scale + 0.5;
+          }
+          return clamp(outUv, 0.0, 1.0);
+        }
+
+        void main() {
+          if (uHasVideo < 0.5) {
+            gl_FragColor = vec4(0.0, 0.0, 0.0, 0.0);
+            return;
+          }
+
+          vec2 uv = coverUv(vUv);
+          vec3 baseCol = texture2D(uVideo, uv).rgb;
+
+          if (uIntensity <= 0.001) {
+            gl_FragColor = vec4(baseCol, 1.0);
+            return;
+          }
+
+          // Smooth body silhouette mask + contour rim gradient
+          float bodyMask = 1.0;
+          float rimEdge = 0.0;
+          if (uUseMask > 0.5) {
+            vec2 d = uMaskTexel * 1.5;
+            float mC = texture2D(uMask, uv).r;
+            float mL = texture2D(uMask, clamp(uv - vec2(d.x, 0.0), 0.0, 1.0)).r;
+            float mR = texture2D(uMask, clamp(uv + vec2(d.x, 0.0), 0.0, 1.0)).r;
+            float mU = texture2D(uMask, clamp(uv - vec2(0.0, d.y), 0.0, 1.0)).r;
+            float mD = texture2D(uMask, clamp(uv + vec2(0.0, d.y), 0.0, 1.0)).r;
+            float mSmooth = mC * 0.4 + (mL + mR + mU + mD) * 0.15;
+            bodyMask = smoothstep(0.32, 0.72, mSmooth);
+            rimEdge = clamp(length(vec2(mR - mL, mD - mU)) * 2.4, 0.0, 1.0);
+          }
+
+          // Smooth Gaussian profiles (zero hard horizontal box cutoffs)
+          float dist = vUv.y - uScanY;
+          float aura = exp(-dist * dist * 380.0);
+          float core = exp(-dist * dist * 9000.0);
+          float rimBand = exp(-dist * dist * 160.0);
+          float scanline = 0.90 + 0.10 * sin(vUv.y * uRes.y * 0.85 + uTime * 22.0);
+
+          // Localized +/-2.5px horizontal RGB chromatic split strictly inside the body mask
+          float shift = (2.5 / max(1.0, uRes.x)) * aura * uIntensity * bodyMask;
+          vec3 col = baseCol;
+          if (shift > 0.00005) {
+            float r = texture2D(uVideo, clamp(uv + vec2(shift, 0.0), 0.0, 1.0)).r;
+            float b = texture2D(uVideo, clamp(uv - vec2(shift, 0.0), 0.0, 1.0)).b;
+            col = vec3(r, baseCol.g, b);
+          }
+
+          vec3 cyan = vec3(0.32, 0.94, 1.0);
+          vec3 white = vec3(0.94, 0.99, 1.0);
+
+          // Subtle translucent cyan aura (~14%) + crisp thin core hairline (~38%) strictly on body
+          float bodyEffect = uIntensity * bodyMask;
+          col = mix(col, cyan * scanline, aura * bodyEffect * 0.14);
+          col = mix(col, white, core * bodyEffect * 0.38);
+
+          // Electric cyan/white silhouette rim glow along head & shoulders
+          float rimGlow = rimEdge * rimBand * uIntensity * 0.48;
+          col = mix(col, mix(cyan, white, 0.4), rimGlow);
+
+          gl_FragColor = vec4(col, 1.0);
+        }
+      `;
+
+      function compile(type, src) {
+        const s = gl.createShader(type);
+        gl.shaderSource(s, src);
+        gl.compileShader(s);
+        if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+          console.error("WebGL shader error:", gl.getShaderInfoLog(s));
+        }
+        return s;
+      }
+
+      program = gl.createProgram();
+      gl.attachShader(program, compile(gl.VERTEX_SHADER, vsSrc));
+      gl.attachShader(program, compile(gl.FRAGMENT_SHADER, fsSrc));
+      gl.linkProgram(program);
+      gl.useProgram(program);
+
+      const buf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+      const loc = gl.getAttribLocation(program, "aPos");
+      gl.enableVertexAttribArray(loc);
+      gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+      function makeTex(unit) {
+        gl.activeTexture(gl.TEXTURE0 + unit);
+        const t = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, t);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        return t;
+      }
+
+      videoTex = makeTex(0);
+      maskTex = makeTex(1);
+
+      uVideoLoc = gl.getUniformLocation(program, "uVideo");
+      uMaskLoc = gl.getUniformLocation(program, "uMask");
+      uScanY = gl.getUniformLocation(program, "uScanY");
+      uIntensity = gl.getUniformLocation(program, "uIntensity");
+      uRes = gl.getUniformLocation(program, "uRes");
+      uTime = gl.getUniformLocation(program, "uTime");
+      uHasVideo = gl.getUniformLocation(program, "uHasVideo");
+      uUseMask = gl.getUniformLocation(program, "uUseMask");
+      uVideoAspect = gl.getUniformLocation(program, "uVideoAspect");
+      uCanvasAspect = gl.getUniformLocation(program, "uCanvasAspect");
+      uMaskTexel = gl.getUniformLocation(program, "uMaskTexel");
+
+      gl.uniform1i(uVideoLoc, 0);
+      gl.uniform1i(uMaskLoc, 1);
+    }
+
+    // --- Lightweight Offscreen MediaPipe Selfie Segmentation (CPU WASM, active ONLY during sweeps) ---
+    const segCanvas = document.createElement("canvas");
+    segCanvas.width = 160;
+    segCanvas.height = 90;
+    const segCtx = segCanvas.getContext("2d", { willReadFrequently: false });
+
+    let segmenter = null;
+    let segmenterInitPromise = null;
+    let bodyMaskEnabled = true;
+    let maskReady = false;
+    let invertMask = false;
+    let maskW = 160;
+    let maskH = 90;
+    let smoothBuf = null;
+    let uploadBytes = null;
+    let lastSegMs = 0;
+    const SEG_INTERVAL_MS = 65;
+
+    function initSegmenter() {
+      if (!bodyMaskEnabled || segmenter) return Promise.resolve();
+      if (segmenterInitPromise) return segmenterInitPromise;
+      segmenterInitPromise = (async () => {
+        try {
+          const visionMod = await import(
+            "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/vision_bundle.mjs"
+          );
+          const fileset = await visionMod.FilesetResolver.forVisionTasks(
+            "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm"
+          );
+          const modelUrl =
+            "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_segmenter/float16/latest/selfie_segmenter.tflite";
+          segmenter = await visionMod.ImageSegmenter.createFromOptions(fileset, {
+            baseOptions: { modelAssetPath: modelUrl, delegate: "CPU" },
+            runningMode: "VIDEO",
+            outputCategoryMask: false,
+            outputConfidenceMasks: true,
+          });
+          const labels = typeof segmenter.getLabels === "function" ? segmenter.getLabels() : [];
+          if (labels.length === 1 && /background/i.test(labels[0])) {
+            invertMask = true;
+          }
+        } catch (err) {
+          console.warn("[Antitype] MediaPipe unavailable; using full-frame scan:", err);
+          bodyMaskEnabled = false;
+        }
+      })();
+      return segmenterInitPromise;
+    }
+
+    function updateSegmentation(now) {
+      if (!segmenter || !bodyMaskEnabled || !gl) return;
+      if (videoEl.readyState < 2 || videoEl.videoWidth === 0) return;
+      if (now - lastSegMs < SEG_INTERVAL_MS) return;
+      lastSegMs = now;
+
+      segCtx.drawImage(videoEl, 0, 0, segCanvas.width, segCanvas.height);
+
+      let result = null;
+      try {
+        result = segmenter.segmentForVideo(segCanvas, now);
+        const masks = result.confidenceMasks;
+        if (!masks || masks.length === 0) return;
+        const personMask = masks.length > 1 ? masks[1] : masks[0];
+        const w = personMask.width;
+        const h = personMask.height;
+        const raw = personMask.getAsFloat32Array();
+        const n = w * h;
+
+        if (!smoothBuf || smoothBuf.length !== n) {
+          smoothBuf = new Float32Array(n);
+          uploadBytes = new Uint8Array(n);
+          for (let i = 0; i < n; i++) {
+            const v = invertMask ? 1.0 - raw[i] : raw[i];
+            smoothBuf[i] = v;
+            uploadBytes[i] = Math.max(0, Math.min(255, (v * 255) | 0));
+          }
+        } else {
+          for (let i = 0; i < n; i++) {
+            const sample = invertMask ? 1.0 - raw[i] : raw[i];
+            const v = smoothBuf[i] * 0.35 + sample * 0.65;
+            smoothBuf[i] = v;
+            uploadBytes[i] = Math.max(0, Math.min(255, (v * 255) | 0));
+          }
+        }
+
+        maskW = w;
+        maskH = h;
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, maskTex);
+        gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, w, h, 0, gl.LUMINANCE, gl.UNSIGNED_BYTE, uploadBytes);
+        maskReady = true;
+      } catch (err) {
+        console.warn("[Antitype] Segmentation frame error:", err);
+      } finally {
+        if (result && typeof result.close === "function") result.close();
+      }
+    }
+
+    // --- Sweep & Layout (zero idle rAF; WebGL runs ONLY during active 0.9s sweeps) ---
+    let sweepStartMs = -1;
+    let lastSweepEndMs = 0;
+    const SWEEP_DUR_MS = 900;
+    const MIN_SWEEP_GAP_MS = 1800;
+    let rafId = null;
+
+    function clearOverlay() {
+      if (!gl) return;
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+
+    function resizeHolo() {
+      const rect = videoEl.getBoundingClientRect();
+      canvas.width = Math.max(2, Math.floor(rect.width || window.innerWidth));
+      canvas.height = Math.max(2, Math.floor(rect.height || window.innerHeight));
+      if (gl) gl.viewport(0, 0, canvas.width, canvas.height);
+    }
+    window.addEventListener("resize", resizeHolo);
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", resizeHolo);
+    }
+    videoEl.addEventListener("loadeddata", () => {
+      resizeHolo();
+      if (room) triggerScan(true);
+    });
+
+    function renderLoop(now) {
+      rafId = null;
+      if (!room || sweepStartMs < 0 || !gl || !program) {
+        clearOverlay();
+        if (room) scheduleAmbient();
+        return;
+      }
+
+      const p = (now - sweepStartMs) / SWEEP_DUR_MS;
+      if (p >= 1.0) {
+        sweepStartMs = -1;
+        lastSweepEndMs = now;
+        clearOverlay();
+        scheduleAmbient();
+        return;
+      }
+
+      updateSegmentation(now);
+
+      const scanY = 1.12 - p * 1.24;
+      const intensity = Math.sin(p * Math.PI);
+      let hasVideo = videoEl.readyState >= 2 && videoEl.videoWidth > 0;
+      if (hasVideo) {
+        try {
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, videoTex);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, videoEl);
+        } catch (_) {
+          hasVideo = false;
+        }
+      }
+
+      const vAspect = hasVideo ? videoEl.videoWidth / Math.max(1, videoEl.videoHeight) : 16 / 9;
+      const cAspect = canvas.width / Math.max(1, canvas.height);
+
+      gl.uniform1f(uScanY, scanY);
+      gl.uniform1f(uIntensity, intensity);
+      gl.uniform2f(uRes, canvas.width, canvas.height);
+      gl.uniform1f(uTime, now * 0.001);
+      gl.uniform1f(uHasVideo, hasVideo ? 1.0 : 0.0);
+      gl.uniform1f(uUseMask, bodyMaskEnabled && maskReady ? 1.0 : 0.0);
+      gl.uniform1f(uVideoAspect, vAspect);
+      gl.uniform1f(uCanvasAspect, cAspect);
+      gl.uniform2f(uMaskTexel, 1.0 / Math.max(1, maskW), 1.0 / Math.max(1, maskH));
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+      rafId = requestAnimationFrame(renderLoop);
+    }
+
+    initWebGL();
+    resizeHolo();
+    clearOverlay();
 
     function stopAmbient() {
       if (ambientTimer !== null) {
-        clearInterval(ambientTimer);
+        clearTimeout(ambientTimer);
         ambientTimer = null;
       }
     }
 
-    function startAmbient() {
+    function scheduleAmbient() {
       stopAmbient();
-      ambientTimer = setInterval(() => {
-        if (room) triggerScan();
+      if (!room) return;
+      ambientTimer = setTimeout(() => {
+        ambientTimer = null;
+        if (room) triggerScan(true);
       }, ambientIntervalMs);
+    }
+
+    function stopScan() {
+      stopAmbient();
+      sweepStartMs = -1;
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      clearOverlay();
+    }
+
+    function triggerScan(force = false) {
+      if (!room || !gl || !program) return;
+      if (videoEl.readyState < 2 || videoEl.videoWidth === 0) {
+        scheduleAmbient();
+        return;
+      }
+      const now = performance.now();
+      if (sweepStartMs >= 0) return;
+      if (!force && now - lastSweepEndMs < MIN_SWEEP_GAP_MS) return;
+      updateSegmentation(now);
+      sweepStartMs = now;
+      stopAmbient();
+      if (rafId === null) {
+        rafId = requestAnimationFrame(renderLoop);
+      }
     }
 
     function queueMicEnabled(enabled) {
@@ -262,11 +839,11 @@
     }
 
     function updatePttUI() {
-      pttToggle.textContent = pttMode ? "Push-to-Talk" : "Hands-Free";
-      pttBtn.style.display = room && pttMode ? "block" : "none";
+      pttToggleLabel.textContent = pttMode ? "Push-to-Talk" : "Hands-Free";
+      pttBtn.style.display = room && pttMode ? "inline-flex" : "none";
       if (!pttMode) {
         pttBtn.classList.remove("active");
-        pttBtn.textContent = "Hold to Talk";
+        pttBtn.textContent = "Hold to talk";
       }
     }
 
@@ -281,7 +858,7 @@
     function setPttSpeaking(active) {
       if (!room || !pttMode) return;
       pttBtn.classList.toggle("active", active);
-      pttBtn.textContent = active ? "Listening…" : "Hold to Talk";
+      pttBtn.textContent = active ? "Listening…" : "Hold to talk";
       queueMicEnabled(active);
     }
 
@@ -301,7 +878,7 @@
         haltArmedTimer = null;
       }
       haltBtn.classList.remove("armed");
-      haltBtn.textContent = handsState === "halted" ? "Halted" : "Halt";
+      haltBtn.textContent = handsState === "halted" ? "Stopped" : "Stop";
     }
 
     function applyTaskStatus(nextStatus) {
@@ -309,15 +886,15 @@
       syncedState = true;
       handsState = nextStatus;
       if (nextStatus === "paused") {
-        statusEl.textContent = "PAUSED";
+        setStatus("Paused", "warn");
       } else if (nextStatus === "halted") {
-        statusEl.textContent = "HALTED";
+        setStatus("Stopped", "danger");
       } else if (nextStatus === "done") {
-        statusEl.textContent = "DONE";
+        setStatus("Done", "idle");
       } else if (nextStatus === "error") {
-        statusEl.textContent = "ERROR";
+        setStatus("Error", "danger");
       } else if (nextStatus === "running" || nextStatus === "idle") {
-        statusEl.textContent = "LIVE";
+        setStatus("Live", "live");
       }
     }
 
@@ -328,12 +905,12 @@
       const isDone = handsState === "done" || handsState === "error";
       pauseBtn.disabled = !room || isHalted || isDone;
       pauseBtn.classList.toggle("paused", isPaused);
-      pauseBtn.textContent = isPaused ? "Resume Hands" : "Pause Hands";
+      pauseBtn.textContent = isPaused ? "Resume" : "Pause";
       haltBtn.disabled = !room || isHalted;
       if (isHalted) {
         disarmHalt();
       } else if (haltArmedTimer === null && !haltBtn.classList.contains("armed")) {
-        haltBtn.textContent = "Halt";
+        haltBtn.textContent = "Stop";
       }
     }
 
@@ -356,14 +933,21 @@
       if (!room || handsState === "halted" || handsState === "done" || handsState === "error") return;
       const prevHandsState = handsState;
       const prevStatusText = statusEl.textContent;
+      const prevTone = statusDot.classList.contains("live")
+        ? "live"
+        : statusDot.classList.contains("warn")
+          ? "warn"
+          : statusDot.classList.contains("danger")
+            ? "danger"
+            : "idle";
       const action = handsState === "paused" ? "resume" : "pause";
       handsState = action === "pause" ? "paused" : "running";
-      statusEl.textContent = action === "pause" ? "PAUSED" : "LIVE";
+      setStatus(action === "pause" ? "Paused" : "Live", action === "pause" ? "warn" : "live");
       updateHandsUI();
       const ok = await sendControl(action);
       if (!ok) {
         handsState = prevHandsState;
-        statusEl.textContent = prevStatusText;
+        setStatus(prevStatusText, prevTone);
         updateHandsUI();
       }
     });
@@ -372,7 +956,7 @@
       if (!room || handsState === "halted") return;
       if (haltArmedTimer === null && !haltBtn.classList.contains("armed")) {
         haltBtn.classList.add("armed");
-        haltBtn.textContent = "Tap again to Halt";
+        haltBtn.textContent = "Tap to stop";
         haltArmedTimer = setTimeout(disarmHalt, 3000);
         return;
       }
@@ -381,16 +965,16 @@
         haltArmedTimer = null;
       }
       haltBtn.disabled = true;
-      haltBtn.textContent = "Halting…";
+      haltBtn.textContent = "Stopping…";
       const ok = await sendControl("halt");
       if (ok) {
         handsState = "halted";
-        statusEl.textContent = "HALTED";
+        setStatus("Stopped", "danger");
         updateHandsUI();
       } else {
         haltBtn.disabled = false;
         haltBtn.classList.add("armed");
-        haltBtn.textContent = "Send failed — Retry";
+        haltBtn.textContent = "Retry stop";
       }
     });
 
@@ -399,11 +983,15 @@
       handsState = "running";
       syncedState = false;
       disarmHalt();
-      stopAmbient();
+      stopScan();
+      maskReady = false;
+      smoothBuf = null;
       videoEl.srcObject = null;
-      callBtn.textContent = "Call Clone";
+      document.body.classList.remove("in-call", "has-video");
       callBtn.classList.remove("live");
-      statusEl.textContent = "IDLE";
+      callBtn.setAttribute("aria-label", "Start Call");
+      idleSub.textContent = "Start a live video call to talk or redirect your session.";
+      setStatus("Ready", "idle");
       updatePttUI();
       updateHandsUI();
     }
@@ -417,16 +1005,16 @@
       }
 
       try {
-        statusEl.textContent = "CONNECTING";
+        hideNotice();
+        setStatus("Connecting", "warn");
+        idleSub.textContent = "Connecting to your live session…";
         const authKey = new URLSearchParams(location.search).get("k") || "";
         const resp = await fetch("/api/token?role=phone", {
           headers: authKey ? { Authorization: "Bearer " + authKey } : {},
         });
         if (resp.status === 401) {
-          statusEl.textContent = "UNAUTHORIZED";
-          httpsWarn.textContent =
-            "Unauthorized — open the full /phone?k=... URL printed by antitype spawn.";
-          httpsWarn.style.display = "block";
+          setStatus("Unauthorized", "danger");
+          showNotice("Unauthorized — open the full /phone?k=... URL printed by antitype spawn.");
           return;
         }
         if (!resp.ok) {
@@ -438,7 +1026,9 @@
           if (cfg.ui.hologram_ambient_interval_sec) {
             ambientIntervalMs = cfg.ui.hologram_ambient_interval_sec * 1000;
           }
+          bodyMaskEnabled = cfg.ui.body_masked_scan !== false;
         }
+        initSegmenter();
 
         // Unified MediaStream keeps WebRTC RTCP audio+video lip-sync locked on iOS Safari
         const avStream = new MediaStream();
@@ -449,8 +1039,9 @@
           if (track.kind === LivekitClient.Track.Kind.Video) {
             avStream.getVideoTracks().forEach((t) => avStream.removeTrack(t));
             avStream.addTrack(track.mediaStreamTrack);
+            document.body.classList.add("has-video");
             videoEl.play().catch(() => {});
-            triggerScan();
+            triggerScan(true);
           } else if (track.kind === LivekitClient.Track.Kind.Audio) {
             avStream.getAudioTracks().forEach((t) => avStream.removeTrack(t));
             avStream.addTrack(track.mediaStreamTrack);
@@ -465,9 +1056,11 @@
               if (handsState !== "halted" && handsState !== "error") {
                 syncedState = true;
                 handsState = "running";
-                statusEl.textContent = "REDIRECTING";
-                triggerScan();
+                setStatus("Redirecting", "warn");
+                triggerScan(true);
               }
+            } else if (ev.kind === "speaking_start") {
+              triggerScan(false);
             } else if (ev.kind === "task_paused") {
               if (handsState !== "halted" && handsState !== "error") applyTaskStatus("paused");
             } else if (ev.kind === "task_resumed" || ev.kind === "task_step") {
@@ -477,16 +1070,16 @@
             } else if (ev.kind === "task_blocked") {
               if (handsState !== "halted" && handsState !== "error") {
                 syncedState = true;
-                statusEl.textContent = "BLOCKED";
+                setStatus("Blocked", "warn");
               }
             } else if (ev.kind === "task_halted") {
               applyTaskStatus("halted");
             } else if (ev.kind === "task_error") {
               if (handsState !== "halted") applyTaskStatus("error");
-            } else if (
-              (ev.kind === "task_state" || ev.kind === "call_connected") &&
-              ev.payload?.status
-            ) {
+            } else if (ev.kind === "call_connected") {
+              if (ev.payload?.status) applyTaskStatus(ev.payload.status);
+              triggerScan(true);
+            } else if (ev.kind === "task_state" && ev.payload?.status) {
               applyTaskStatus(ev.payload.status);
             }
             updateHandsUI();
@@ -501,19 +1094,22 @@
         // Unlock iOS Safari mic & audio playback inside user gesture
         await videoEl.play().catch(() => {});
         await queueMicEnabled(!pttMode);
-        callBtn.textContent = "Hang Up";
+        document.body.classList.add("in-call");
         callBtn.classList.add("live");
+        callBtn.setAttribute("aria-label", "End Call");
+        idleSub.textContent = "Waiting for video…";
         if (!syncedState) {
-          statusEl.textContent = "LIVE";
+          setStatus("Live", "live");
           handsState = "running";
         }
         updatePttUI();
         updateHandsUI();
-        triggerScan();
-        startAmbient();
+        triggerScan(true);
+        scheduleAmbient();
       } catch (err) {
-        statusEl.textContent = "ERROR";
-        alert("Call failed: " + err);
+        setStatus("Error", "danger");
+        idleSub.textContent = "Start a live video call to talk or redirect your session.";
+        showNotice("Call failed: " + (err?.message || err));
       }
     });
   </script>

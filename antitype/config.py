@@ -53,6 +53,9 @@ class AvatarConfig:
     api_key_env: str = "ANAM_API_KEY"
     avatar_id: str = ""
     avatar_model: str = "cara-4.1-express"
+    expressivity: float | None = None
+    preset_style: str = ""
+    custom_style_prompt: str = ""
     resume_false_interruption: bool = False
     allow_interruptions: bool = True
 

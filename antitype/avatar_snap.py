@@ -22,7 +22,9 @@ LAST_SNAP_ID_PATH = Path("data/last_snap_avatar_id.txt")
 DEFAULT_SNAP_IMAGE_PATH = Path("data/avatar_snap.jpg")
 DEFAULT_PRESERVE_IMAGE_PATH = Path("data/avatar_snap_preserve.png")
 PRESERVE_IMAGE_SIZE = 1152
+PRESERVE_LANDSCAPE_HEIGHT = 768
 PRESERVE_MAX_BYTES = 4_500_000
+WIDER_PERCENT_MAX = 40
 
 
 def _require_ffmpeg() -> str:
@@ -73,8 +75,9 @@ def capture_webcam_photo(
     """Capture a crisp, auto-exposure-settled JPEG frame from the macOS webcam."""
     output_path.parent.mkdir(parents=True, exist_ok=True)
     print(
-        "\nFraming tip: look at the camera, relaxed neutral expression, closed mouth, "
-        "hands out of frame, head + shoulders visible."
+        "\nFraming tip: sit upright at eye level with chin level (neck clearly visible), "
+        "relaxed neutral expression, closed mouth, even front/side lighting (avoid strong "
+        "backlight), hands out of frame, head + shoulders centered."
     )
     for sec in range(max(0, countdown), 0, -1):
         print(f"  Capturing in {sec}…", flush=True)
@@ -194,9 +197,10 @@ def prepare_preserve_image(
 ) -> Path:
     """Format an image as an exact 1152x1152 8-bit RGB PNG (no EXIF) for Anam imageProcessing='preserve'.
 
-    Landscape images are scaled to width 1152 and centered vertically inside the 1152x1152 square
-    (matching Anam's centered 1152x768 landscape crop) with edge-smeared top/bottom padding so
-    no harsh black borders appear.
+    Widescreen landscape sources (>3:2, e.g. 16:9 webcams) are scaled to fill Anam's exact
+    1152x768 centered landscape viewport and horizontally center-cropped before edge-smearing
+    the out-of-viewport top/bottom bands (192px each) to 1152x1152. This avoids smeared border
+    artifacts leaking into the active 1152x768 stream and maximizes face pixel resolution.
     """
     if not src_path.is_file():
         raise FileNotFoundError(f"Avatar source image not found: {src_path}")
@@ -211,18 +215,33 @@ def prepare_preserve_image(
             f"trim={trim}px leaves too little image area for {raw_w}x{raw_h} source."
         )
 
-    scale = min(PRESERVE_IMAGE_SIZE / eff_w, PRESERVE_IMAGE_SIZE / eff_h)
-    scaled_w = max(2, min(PRESERVE_IMAGE_SIZE, round(eff_w * scale)))
-    scaled_h = max(2, min(PRESERVE_IMAGE_SIZE, round(eff_h * scale)))
+    filters: list[str] = []
+    if trim > 0:
+        filters.append(f"crop={eff_w}:{eff_h}:{trim}:{trim}")
+
+    landscape_aspect = PRESERVE_IMAGE_SIZE / PRESERVE_LANDSCAPE_HEIGHT
+    if (eff_w / eff_h) > landscape_aspect:
+        # Cover Anam's centered 1152x768 landscape crop with real pixels (no smeared bands inside frame).
+        scale = PRESERVE_LANDSCAPE_HEIGHT / eff_h
+        pre_w = max(PRESERVE_IMAGE_SIZE, round(eff_w * scale))
+        pre_h = PRESERVE_LANDSCAPE_HEIGHT
+        crop_x = (pre_w - PRESERVE_IMAGE_SIZE) // 2
+        filters.append(f"scale={pre_w}:{pre_h}:flags=lanczos")
+        if pre_w > PRESERVE_IMAGE_SIZE:
+            filters.append(f"crop={PRESERVE_IMAGE_SIZE}:{pre_h}:{crop_x}:0")
+        scaled_w = PRESERVE_IMAGE_SIZE
+        scaled_h = pre_h
+    else:
+        scale = min(PRESERVE_IMAGE_SIZE / eff_w, PRESERVE_IMAGE_SIZE / eff_h)
+        scaled_w = max(2, min(PRESERVE_IMAGE_SIZE, round(eff_w * scale)))
+        scaled_h = max(2, min(PRESERVE_IMAGE_SIZE, round(eff_h * scale)))
+        filters.append(f"scale={scaled_w}:{scaled_h}:flags=lanczos")
+
     pad_left = (PRESERVE_IMAGE_SIZE - scaled_w) // 2
     pad_right = PRESERVE_IMAGE_SIZE - scaled_w - pad_left
     pad_top = (PRESERVE_IMAGE_SIZE - scaled_h) // 2
     pad_bottom = PRESERVE_IMAGE_SIZE - scaled_h - pad_top
 
-    filters: list[str] = []
-    if trim > 0:
-        filters.append(f"crop={eff_w}:{eff_h}:{trim}:{trim}")
-    filters.append(f"scale={scaled_w}:{scaled_h}:flags=lanczos")
     if any(p > 0 for p in (pad_left, pad_right, pad_top, pad_bottom)):
         filters.append(
             f"pad={PRESERVE_IMAGE_SIZE}:{PRESERVE_IMAGE_SIZE}:{pad_left}:{pad_top}:black"
@@ -284,25 +303,40 @@ def create_anam_avatar(
     api_key: str,
     display_name: str = "Antitype Clone",
     image_processing: str = "auto",
+    wider_percent: int | None = None,
     poll_timeout_s: float = 180.0,
 ) -> dict[str, Any]:
     """Upload a single photo to Anam POST /v1/avatars and poll until ready."""
     if not image_path.is_file():
         raise FileNotFoundError(f"Avatar source image not found: {image_path}")
+    if wider_percent is not None:
+        if image_processing == "preserve":
+            raise ValueError("wider_percent cannot be combined with imageProcessing='preserve'.")
+        if not (0 <= wider_percent <= WIDER_PERCENT_MAX):
+            raise ValueError(
+                f"wider_percent must be between 0 and {WIDER_PERCENT_MAX} (got {wider_percent})."
+            )
 
     headers = {"Authorization": f"Bearer {api_key}"}
     mime = "image/png" if image_processing == "preserve" else (mimetypes.guess_type(str(image_path))[0] or "image/jpeg")
+    form_data: dict[str, str] = {
+        "displayName": display_name,
+        "imageProcessing": image_processing,
+    }
+    if wider_percent is not None:
+        form_data["widerPercent"] = str(wider_percent)
 
     logger.info(
-        "Uploading %s to Anam One-Shot Avatar API (imageProcessing=%s)...",
+        "Uploading %s to Anam One-Shot Avatar API (imageProcessing=%s%s)...",
         image_path,
         image_processing,
+        f", widerPercent={wider_percent}" if wider_percent is not None else "",
     )
     with image_path.open("rb") as fh:
         resp = requests.post(
             f"{ANAM_API_BASE}/v1/avatars",
             headers=headers,
-            data={"displayName": display_name, "imageProcessing": image_processing},
+            data=form_data,
             files={"imageFile": (image_path.name, fh, mime)},
             timeout=60,
         )
@@ -396,6 +430,7 @@ def snap_and_register_avatar(
     image_path: Path | None = None,
     display_name: str = "Antitype Clone",
     preserve: bool = False,
+    wider_percent: int | None = None,
     trim: int = 0,
     save_to_config: bool = True,
     keep_previous: bool = False,
@@ -403,6 +438,8 @@ def snap_and_register_avatar(
     base_dir: Path | None = None,
 ) -> str:
     """Capture (or read) a photo, create a one-shot Anam avatar, and optionally save/cleanup."""
+    if preserve and wider_percent is not None:
+        raise ValueError("Cannot combine preserve=True with wider_percent.")
     root = base_dir if base_dir is not None else config_path.resolve().parent
     snap_img_path = root / DEFAULT_SNAP_IMAGE_PATH
     preserve_img_path = root / DEFAULT_PRESERVE_IMAGE_PATH
@@ -426,6 +463,7 @@ def snap_and_register_avatar(
         api_key=api_key,
         display_name=display_name,
         image_processing=image_processing,
+        wider_percent=wider_percent,
     )
     new_id = str(info["id"])
 

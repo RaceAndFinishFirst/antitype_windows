@@ -39,6 +39,7 @@
       width: 100%;
       height: 100%;
       object-fit: cover;
+      object-position: 50% 20%;
       opacity: 1;
       z-index: 0;
     }
@@ -298,7 +299,7 @@
           vec2 outUv = uv;
           if (uCanvasAspect > uVideoAspect) {
             float scale = uVideoAspect / max(0.001, uCanvasAspect);
-            outUv.y = (uv.y - 0.5) * scale + 0.5;
+            outUv.y = (uv.y - 0.2) * scale + 0.2;
           } else {
             float scale = uCanvasAspect / max(0.001, uVideoAspect);
             outUv.x = (uv.x - 0.5) * scale + 0.5;

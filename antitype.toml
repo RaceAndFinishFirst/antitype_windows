@@ -25,8 +25,10 @@ vad_silence_ms = 350
 
 [avatar]
 api_key_env = "ANAM_API_KEY"
-avatar_model = "cara-4.1-express"
-avatar_id = "748107cd-9b0a-421a-aef4-6000a4a7de3d"  # Stock Anam avatar (Gabriel | table); swap to custom desk avatar later
+avatar_model = "cara-4"
+avatar_id = "c24ce91a-37e7-4322-9def-5190d4a1e770"  # data/avatar_snap.jpg (auto + widerPercent=30)
+expressivity = 0.35
+custom_style_prompt = "Stay composed and seated back naturally at your desk with steady eye contact and subtle head movement."
 resume_false_interruption = false
 allow_interruptions = true       # Set false (push-to-talk / turn-based) if Gate C fails
 

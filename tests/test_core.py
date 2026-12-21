@@ -982,8 +982,13 @@ class PreflightAndOnboardTests(unittest.TestCase):
 
     def test_snap_avatar_preserve_cli_and_png_formatting(self) -> None:
         import shutil
-        from antitype.avatar_snap import PRESERVE_IMAGE_SIZE, _probe_image_dimensions, prepare_preserve_image
-        from antitype.cli import _build_parser
+        from antitype.avatar_snap import (
+            PRESERVE_IMAGE_SIZE,
+            _probe_image_dimensions,
+            create_anam_avatar,
+            prepare_preserve_image,
+        )
+        from antitype.cli import _build_anam_persona_config, _build_parser
 
         parser = _build_parser()
         args = parser.parse_args(
@@ -992,6 +997,39 @@ class PreflightAndOnboardTests(unittest.TestCase):
         self.assertTrue(args.preserve)
         self.assertEqual(args.trim, 16)
         self.assertTrue(args.preview_only)
+
+        wider_args = parser.parse_args(
+            ["snap-avatar", "--image", "foo.png", "--wider-percent", "30"]
+        )
+        self.assertFalse(wider_args.preserve)
+        self.assertEqual(wider_args.wider_percent, 30)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dummy = Path(tmp) / "dummy.jpg"
+            dummy.write_bytes(b"\xff\xd8\xff\xd9")
+            with self.assertRaises(ValueError):
+                create_anam_avatar(
+                    dummy, api_key="k", image_processing="preserve", wider_percent=20
+                )
+            with self.assertRaises(ValueError):
+                create_anam_avatar(
+                    dummy, api_key="k", image_processing="auto", wider_percent=45
+                )
+
+            cfg_path = Path(tmp) / "antitype.toml"
+            cfg_path.write_text(
+                '[avatar]\navatar_id = "av-1"\navatar_model = "cara-4.1-express"\n'
+                'expressivity = 0.35\ncustom_style_prompt = "Stay steady."\n',
+                encoding="utf-8",
+            )
+            loaded = load_config(cfg_path, dotenv_path=Path(tmp) / ".missing")
+            persona = _build_anam_persona_config(loaded, avatar_id="av-1")
+            self.assertEqual(persona.avatarId, "av-1")
+            self.assertEqual(persona.avatarModel, "cara-4.1-express")
+            self.assertIsNotNone(persona.directorNotes)
+            self.assertEqual(persona.directorNotes.expressivity, 0.35)
+            self.assertEqual(persona.directorNotes.customStylePrompt, "Stay steady.")
+            self.assertIsNone(persona.directorNotes.presetStyle)
 
         src = Path("data/avatar_snap.jpg")
         if src.is_file() and shutil.which("ffmpeg"):

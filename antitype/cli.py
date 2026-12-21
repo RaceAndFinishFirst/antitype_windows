@@ -449,6 +449,35 @@ def handle_remote_control(
     return None
 
 
+def _build_anam_persona_config(cfg: AntitypeConfig, *, avatar_id: str):
+    from livekit.plugins import anam
+
+    preset = cfg.avatar.preset_style.strip()
+    custom = cfg.avatar.custom_style_prompt.strip()
+    if preset and custom:
+        raise ValueError(
+            "Configure either [avatar].preset_style or [avatar].custom_style_prompt, not both."
+        )
+    expr = cfg.avatar.expressivity
+    if expr is not None and not (0.0 <= float(expr) <= 1.0):
+        raise ValueError(f"[avatar].expressivity must be between 0.0 and 1.0 (got {expr}).")
+
+    director_notes = None
+    if expr is not None or preset or custom:
+        director_notes = anam.DirectorNotes(
+            expressivity=float(expr) if expr is not None else None,
+            presetStyle=preset or None,
+            customStylePrompt=custom or None,
+        )
+
+    return anam.PersonaConfig(
+        name="Antitype",
+        avatarId=avatar_id,
+        avatarModel=cfg.avatar.avatar_model or None,
+        directorNotes=director_notes,
+    )
+
+
 def _make_spawn_entrypoint(cfg: AntitypeConfig, opts: _SpawnOptions):
     async def _spawn_entrypoint(ctx) -> None:
         global _ACTIVE_ROOM
@@ -572,11 +601,7 @@ def _make_spawn_entrypoint(cfg: AntitypeConfig, opts: _SpawnOptions):
                     bus.emit("speaking_start")
 
             avatar = anam.AvatarSession(
-                persona_config=anam.PersonaConfig(
-                    name="Antitype",
-                    avatarId=avatar_id,
-                    avatarModel=cfg.avatar.avatar_model or None,
-                ),
+                persona_config=_build_anam_persona_config(cfg, avatar_id=avatar_id),
                 api_key=anam_api_key,
             )
             try:
@@ -786,6 +811,7 @@ def _cmd_snap_avatar(
     countdown: int,
     name: str,
     preserve: bool = False,
+    wider_percent: int | None = None,
     trim: int = 0,
     save: bool,
     keep_previous: bool,
@@ -838,6 +864,7 @@ def _cmd_snap_avatar(
         image_path=image,
         display_name=name,
         preserve=preserve,
+        wider_percent=wider_percent,
         trim=trim,
         save_to_config=save,
         keep_previous=keep_previous,
@@ -1110,6 +1137,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Format as exact 1152x1152 8-bit RGB PNG and upload with Anam imageProcessing=preserve (no auto-crop/refinement).",
     )
     snap_p.add_argument(
+        "--wider-percent",
+        type=int,
+        default=None,
+        help="With imageProcessing=auto, widen Anam's framing (0-40) to keep more room/shoulders in shot without losing face alignment.",
+    )
+    snap_p.add_argument(
         "--trim",
         type=int,
         default=0,
@@ -1167,6 +1200,7 @@ def main() -> int:
             countdown=args.countdown,
             name=args.name,
             preserve=args.preserve,
+            wider_percent=args.wider_percent,
             trim=args.trim,
             save=not args.no_save,
             keep_previous=args.keep_previous,

@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import sys
 import webbrowser
-from .audio import cuda_check, QwenVoice, WhisperSTT, offline_environment
+from .audio import cuda_check, QwenVoice, SystemVoice, offline_environment, read_wav
 from .brain import OllamaBrain
 from .config import load_config
 from .runtime import Conversation
@@ -37,8 +37,13 @@ def main(argv=None):
     sub.add_parser("doctor", help="Check local model installation and voice references")
     serve = sub.add_parser("serve", help="Start the loopback-only assistant")
     serve.add_argument("--voice", choices=["qwen", "system", "off"])
+    serve.add_argument("--model", help="Use an explicitly selected installed local Ollama model for this session")
     serve.add_argument("--no-browser", action="store_true")
-    test = sub.add_parser("test-voice", help="Generate a local Qwen voice sample and report duration")
+    smoke = sub.add_parser("smoke", help="Run one actual local text turn and optionally validate synthesized WAV audio")
+    smoke.add_argument("--model", help="Use an explicitly selected installed local Ollama model for this test")
+    smoke.add_argument("--voice", choices=["system", "qwen", "off"], default="off")
+    test = sub.add_parser("test-voice", help="Generate a local voice sample and report duration")
+    test.add_argument("--provider", choices=["system", "qwen"], default="qwen")
     test.add_argument("--text", default="Hello, I am Antitype, running locally on your computer.")
     test.add_argument("--out", type=Path, default=Path("data/local-voice-test.wav"))
     args = parser.parse_args(argv)
@@ -64,13 +69,28 @@ def main(argv=None):
             print(json.dumps(checks, indent=2))
             if checks["ollama"] != "ready" or checks["whisper"] != "ready" or checks.get("qwen", "files present") != "files present":
                 return 1
+        elif args.command == "smoke":
+            cfg = replace(cfg, model=args.model or cfg.model, voice_provider=args.voice).validated()
+            result = Conversation(cfg).turn(text="Reply with only the words: LOCAL OK.")
+            audio = result["audio"]
+            report = {"model":cfg.model, "voice":cfg.voice_provider, "brain":"passed", "timing":result["timing"],
+                      "reply_chars":len(result["reply"]), "voice_status":"not requested"}
+            if cfg.voice_provider != "off":
+                if audio:
+                    pcm, rate = read_wav(audio, 120, force_16k=False)
+                    report.update(voice_status="passed", audio_seconds=round(len(pcm)/2/rate, 2), sample_rate=rate)
+                else:
+                    report.update(voice_status="failed", warning=result["warning"])
+            print(json.dumps(report, indent=2))
+            return int(report["voice_status"] == "failed")
         elif args.command == "test-voice":
             import time
             import wave
             from io import BytesIO
             offline_environment()
             start = time.perf_counter()
-            audio = QwenVoice(cfg).synthesize(args.text)
+            provider = SystemVoice if args.provider == "system" else QwenVoice
+            audio = provider(cfg).synthesize(args.text)
             elapsed = time.perf_counter() - start
             with wave.open(BytesIO(audio)) as w:
                 seconds = w.getnframes()/w.getframerate()
@@ -79,8 +99,7 @@ def main(argv=None):
             output.write_bytes(audio)
             print(f"{output}: {seconds:.2f}s audio, {elapsed:.2f}s generation; RTF {elapsed/seconds:.2f}")
         elif args.command == "serve":
-            if args.voice:
-                cfg = replace(cfg, voice_provider=args.voice).validated()
+            cfg = replace(cfg, voice_provider=args.voice or cfg.voice_provider, model=args.model or cfg.model).validated()
             with LocalServer(Conversation(cfg)) as server:
                 print(f"Antitype Local: {server.origin}\nNo cloud APIs. Ctrl+C stops the server.", flush=True)
                 if not args.no_browser:

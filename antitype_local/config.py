@@ -16,7 +16,7 @@ class LocalConfig:
     endpoint: str = "http://127.0.0.1:11435"
     context_tokens: int = 2048
     max_reply_tokens: int = 128
-    keep_alive: int = 0
+    keep_alive: int = 120
     system_prompt: str = "You are a helpful local assistant. Keep answers concise. Desktop access is disabled."
     max_history_turns: int = 4
     max_input_chars: int = 2000
@@ -47,7 +47,7 @@ class LocalConfig:
             raise ValueError("Voice provider must be qwen, system, or off.")
         limits = {
             "port": (self.port, 1024, 65535), "context_tokens": (self.context_tokens, 512, 4096),
-            "max_reply_tokens": (self.max_reply_tokens, 16, 256), "keep_alive": (self.keep_alive, 0, 0),
+            "max_reply_tokens": (self.max_reply_tokens, 16, 256), "keep_alive": (self.keep_alive, 0, 300),
             "max_history_turns": (self.max_history_turns, 0, 8), "max_input_chars": (self.max_input_chars, 100, 4000),
             "max_recording_seconds": (self.max_recording_seconds, 3, 30),
             "max_chunk_chars": (self.max_chunk_chars, 32, 220), "max_new_tokens": (self.max_new_tokens, 32, 512),

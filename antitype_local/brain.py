@@ -24,7 +24,8 @@ class OllamaBrain:
                       data=None if payload is None else json.dumps(payload).encode(),
                       headers={"Content-Type": "application/json"})
         try:
-            with self.opener.open(req, timeout=120) as response:
+            # A missing local server should fail quickly; a cold model may need longer.
+            with self.opener.open(req, timeout=120 if route == "/api/chat" else 10) as response:
                 body = response.read(2_000_001)
                 if len(body) > 2_000_000:
                     raise RuntimeError("Ollama returned an oversized response.")
@@ -35,6 +36,8 @@ class OllamaBrain:
             raise RuntimeError(f"Local Ollama returned HTTP {exc.code}.") from exc
         except (URLError, TimeoutError, OSError) as exc:
             raise RuntimeError("Local Ollama is not reachable. Start Ollama on this PC.") from exc
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise RuntimeError("Local Ollama returned malformed JSON.") from exc
         if not isinstance(result, dict) or result.get("error"):
             raise RuntimeError("Ollama returned an invalid response.")
         return result
@@ -51,8 +54,11 @@ class OllamaBrain:
 
     def reply(self, messages: list[dict[str, str]]) -> str:
         self.ensure_local_model()
+        # System SAPI is CPU-only. Retain the LLM briefly for natural follow-ups,
+        # but always release it before CUDA Qwen voice cloning.
+        keep_alive = 0 if self.cfg.voice_provider == "qwen" else self.cfg.keep_alive
         result = self._request("/api/chat", {"model": self.cfg.model, "messages": messages,
-            "stream": False, "think": False, "keep_alive": 0,
+            "stream": False, "think": False, "keep_alive": keep_alive,
             "options": {"num_ctx": self.cfg.context_tokens, "num_predict": self.cfg.max_reply_tokens}})
         message = result.get("message", {})
         answer = message.get("content", "") if isinstance(message, dict) else ""

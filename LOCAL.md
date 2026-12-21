@@ -24,6 +24,16 @@ The installation creates `.venv-local`, installs CPU transcription dependencies,
 
 If Ollama was missing when setup ran, install it, open a new PowerShell, and rerun setup. If remote model downloads are restricted, perform setup from a connected machine. `-SkipPrefetch` and `-SkipOllamaPull` are available for an already-populated cache. No credentials or `.env` file are required.
 
+If the package index is unavailable but you already have a local Ollama model, you can validate and run text-only mode without third-party Python packages. Select the installed model explicitly (the default remains Qwen3 4B):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-local-windows.ps1 -TextOnly -SkipOllamaPull
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Smoke -Voice off -Model qwen2.5:3b
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Voice off -Model qwen2.5:3b
+```
+
+The `-Smoke` option starts its own cloud-disabled Ollama process, runs one real text turn, reports the result and timings as JSON, and stops that process. Use `-Voice system` or `-Voice qwen` to additionally require successful WAV synthesis. This smoke test does not exercise microphone capture or rendering. `-NoBrowser` starts the normal server without automatically opening a browser. `-TextOnly` does not install or prefetch Whisper/Qwen TTS; rerun normal setup to enable microphone/voice features. Test the Windows system voice independently with `.\.venv-local\Scripts\python.exe -m antitype_local test-voice --provider system`.
+
 ## 2. Enable CUDA voice cloning
 
 Once the basic system voice works, install matched NVIDIA CUDA 12.8 PyTorch and Qwen packages into the same local environment:
@@ -40,7 +50,7 @@ Provide a clean, authorized recording (mono PCM16 WAV, 8–12 seconds suggested)
 powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Voice qwen
 ```
 
-The test writes `data/local-voice-test.wav` and reports actual time and real-time factor. The system voice (`-Voice system`) remains the low-memory fallback; `-Voice off` disables spoken replies. Qwen has a minimum-free-VRAM check before loading, uses BF16 or FP16 and SDPA rather than requiring FlashAttention, uses bounded text chunks, and releases model memory after a turn by default. Ollama unloads after answering, leaving more space for TTS. This increases load time in exchange for memory headroom. The real peak VRAM, speech quality and response latency **must be measured on the RTX 3060**.
+The test writes `data/local-voice-test.wav` and reports actual time and real-time factor. The system voice (`-Voice system`) remains the low-memory fallback; `-Voice off` disables spoken replies. Qwen has a minimum-free-VRAM check before loading, uses BF16 or FP16 and SDPA rather than requiring FlashAttention, uses bounded text chunks, and releases model memory after a turn by default. In CUDA Qwen voice mode, Ollama always unloads after answering, leaving more space for TTS. Text and Windows system-voice turns instead retain the LLM for 120 seconds (configurable from 0 through 300) to avoid repeating cold loads. The real peak VRAM, speech quality and Qwen3 latency **must still be measured on the RTX 3060**.
 
 ## 3. Local model and security settings
 
@@ -57,7 +67,7 @@ python -m unittest discover -s tests -p test_local_runtime.py -v
 python -m compileall -q antitype_local
 ```
 
-Automated checks use mocked model backends to exercise text/voice pipeline behavior, offline model paths, loopback safeguards, request validation, serialized inference and history. JavaScript syntax is checked separately. These tests do **not** prove live NVIDIA inference, an installed Windows speech engine, microphone permission handling or WebGL rendering. A browser smoke test is included in `tests/browser_local_smoke.py` (optional Playwright + installed Chromium) and uses synthetic microphone audio. The cloud development machine did not have a usable browser binary or NVIDIA runtime; the actual hardware and browser gates remain open.
+Automated checks use mocked model backends to exercise text/voice pipeline behavior, offline model paths, loopback safeguards, request validation, serialized inference and history. JavaScript syntax is checked separately. These tests do **not** prove live NVIDIA inference, an installed Windows speech engine, microphone permission handling or WebGL rendering. A browser smoke test is included in `tests/browser_local_smoke.py` (optional Playwright + installed Chromium) and uses synthetic microphone audio. The target Windows PC has now completed a real CUDA-backed Ollama test with its pre-existing Qwen2.5 3B model; Qwen3, Whisper, Qwen TTS, browser and microphone gates remain open. See `VALIDATION_WINDOWS.md` for the hardware evidence, performance measurements and blockers.
 
 On the target Windows PC:
 

@@ -9,8 +9,9 @@ endpoint = "http://127.0.0.1:11435"
 model = "qwen3:4b"
 context_tokens = 2048
 max_reply_tokens = 128
-# Release the LLM before voice synthesis so both models don't fight for VRAM.
-keep_alive = 0
+# Stay warm for follow-up text/system-voice turns (seconds, 0-300).
+# Qwen CUDA voice always unloads the LLM before synthesis, regardless of this value.
+keep_alive = 120
 
 [speech]
 whisper_path = "data/local-models/whisper-small"

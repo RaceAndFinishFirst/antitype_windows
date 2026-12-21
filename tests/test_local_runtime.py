@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import base64
+from contextlib import redirect_stdout
 from dataclasses import replace
+from io import StringIO
 import json
 from pathlib import Path
 import tempfile
@@ -17,6 +19,7 @@ from antitype_local.brain import OllamaBrain
 from antitype_local.config import LocalConfig, load_config
 from antitype_local.runtime import Conversation, BusyError
 from antitype_local.server import LocalServer
+from antitype_local.__main__ import main as cli_main
 
 
 def cfg(**updates):
@@ -27,7 +30,7 @@ class ConfigTests(unittest.TestCase):
     def test_shipped_profile(self):
         c = load_config(Path("antitype-local.toml"))
         self.assertEqual(c.model, "qwen3:4b")
-        self.assertEqual(c.keep_alive, 0)
+        self.assertEqual(c.keep_alive, 120)
         self.assertEqual(c.voice_provider, "system")
 
     def test_remote_endpoint_rejected(self):
@@ -36,7 +39,7 @@ class ConfigTests(unittest.TestCase):
                 cfg(endpoint=url).validated()
 
     def test_remote_model_and_excess_memory_context_rejected(self):
-        for val in (cfg(model="foo:cloud"), cfg(context_tokens=99999), cfg(keep_alive=30)):
+        for val in (cfg(model="foo:cloud"), cfg(context_tokens=99999), cfg(keep_alive=301), cfg(keep_alive=-1)):
             with self.assertRaises(ValueError):
                 val.validated()
 
@@ -82,12 +85,31 @@ class AudioTests(unittest.TestCase):
 
 
 class BrainTests(unittest.TestCase):
+    def test_metadata_timeout_and_malformed_json(self):
+        brain=OllamaBrain(cfg())
+        response=Mock(); response.read.return_value=b'<html>not Ollama</html>'
+        opener=Mock(); opener.open.return_value.__enter__=Mock(return_value=response)
+        opener.open.return_value.__exit__=Mock(return_value=False)
+        brain.opener=opener
+        with self.assertRaisesRegex(RuntimeError,"malformed JSON"):
+            brain._request('/api/tags')
+        self.assertEqual(opener.open.call_args.kwargs['timeout'],10)
+
     def test_payload_and_unload(self):
-        brain=OllamaBrain(cfg()); brain._request=Mock(side_effect=[{"models":[{"name":"qwen3:4b","size":2500000000}]},{"model_info":{}},{"message":{"content":"Hello"}}])
+        brain=OllamaBrain(cfg(voice_provider="qwen")); brain._request=Mock(side_effect=[{"models":[{"name":"qwen3:4b","size":2500000000}]},{"model_info":{}},{"message":{"content":"Hello"}}])
         self.assertEqual(brain.reply([{"role":"user","content":"Hey"}]),"Hello")
         args=brain._request.call_args.args
         self.assertEqual(args[0],"/api/chat"); self.assertEqual(args[1]["keep_alive"],0); self.assertFalse(args[1]["think"])
         self.assertEqual(args[1]["options"]["num_ctx"],2048)
+
+    def test_text_and_system_voice_keep_model_warm(self):
+        for provider in ("system","off"):
+            with self.subTest(provider=provider):
+                brain=OllamaBrain(cfg(voice_provider=provider,keep_alive=120))
+                brain.ensure_local_model=Mock()
+                brain._request=Mock(return_value={"message":{"content":"Hello"}})
+                brain.reply([{"role":"user","content":"Hey"}])
+                self.assertEqual(brain._request.call_args.args[1]["keep_alive"],120)
 
     def test_cloud_model_rejected(self):
         brain=OllamaBrain(cfg()); brain._request=Mock(return_value={"models":[{"name":"qwen3:4b","size":1,"remote_host":"ollama.com"}]})
@@ -97,6 +119,33 @@ class BrainTests(unittest.TestCase):
     def test_remote_metadata_rejected(self):
         brain=OllamaBrain(cfg());brain._request=Mock(side_effect=[{"models":[{"name":"qwen3:4b","size":42}]},{"remote_model":"remote"}])
         with self.assertRaisesRegex(RuntimeError,"cloud"):brain.ensure_local_model()
+
+
+class CliSmokeTests(unittest.TestCase):
+    def test_text_only_smoke_reports_selected_model(self):
+        result={"reply":"LOCAL OK", "audio":None, "warning":None, "timing":{"total_ms":12}}
+        with patch("antitype_local.__main__.Conversation") as conversation, redirect_stdout(StringIO()) as output:
+            conversation.return_value.turn.return_value=result
+            self.assertEqual(cli_main(["smoke","--model","qwen2.5:3b"]),0)
+            report=json.loads(output.getvalue())
+            self.assertEqual(report["model"],"qwen2.5:3b")
+            self.assertEqual(report["voice_status"],"not requested")
+            self.assertEqual(conversation.call_args.args[0].voice_provider,"off")
+
+    def test_smoke_reports_speech_failure_without_claiming_pass(self):
+        result={"reply":"LOCAL OK", "audio":None, "warning":"Voice failed", "timing":{"total_ms":12}}
+        with patch("antitype_local.__main__.Conversation") as conversation, redirect_stdout(StringIO()) as output:
+            conversation.return_value.turn.return_value=result
+            self.assertEqual(cli_main(["smoke","--voice","system"]),1)
+            self.assertEqual(json.loads(output.getvalue())["voice_status"],"failed")
+
+    def test_smoke_validates_wav(self):
+        result={"reply":"LOCAL OK", "audio":pcm_wav(b'\x00\x01'*16000,16000), "warning":None, "timing":{"total_ms":12}}
+        with patch("antitype_local.__main__.Conversation") as conversation, redirect_stdout(StringIO()) as output:
+            conversation.return_value.turn.return_value=result
+            self.assertEqual(cli_main(["smoke","--voice","system"]),0)
+            report=json.loads(output.getvalue()); self.assertEqual(report["voice_status"],"passed")
+            self.assertEqual(report["audio_seconds"],1.0)
 
 
 class ConversationTests(unittest.TestCase):

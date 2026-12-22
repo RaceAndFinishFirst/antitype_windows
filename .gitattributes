@@ -1,0 +1,4 @@
+# Windows reads batch files most reliably with Windows line endings.
+*.cmd text eol=crlf
+# GitHub writes the commit into this file in ZIP downloads, so an install knows its version.
+scripts/version.txt export-subst

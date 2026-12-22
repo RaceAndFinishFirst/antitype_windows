@@ -1,0 +1,41 @@
+name: Installer
+
+# A real install on a throwaway GitHub Windows machine, with several GB of downloads,
+# so it only runs when a pull request touches what the installer uses.
+on:
+  pull_request:
+    paths:
+      - Antitype.cmd
+      - .github/workflows/installer.yml
+      - antitype_local/__main__.py
+      - antitype_local/optional_models.py
+      - antitype_local/launcher/**
+      - components/**
+      - antitype_local/pinned_models.py
+      - requirements-*.txt
+      - scripts/**
+      - tests/e2e_installer.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  install:
+    name: Install, start and update for real
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python tests/e2e_installer.py

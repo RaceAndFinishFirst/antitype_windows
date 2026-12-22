@@ -25,6 +25,8 @@ BASE_PACKAGES = (("--require-hashes", "-r", "requirements-local.lock.txt"),
                  ("--require-hashes", "-r", "requirements-launcher.lock.txt"))
 BASE_MODULES = ("faster_whisper", "huggingface_hub", "numpy", "pystray", "PIL")
 OLLAMA_PAGE = "https://ollama.com/download/windows"
+# Measured with CUDA PyTorch: 3.5 GB of packages took about 8 GB of disk.
+PROGRAM_SPACE = 2.5
 # pip continues a broken download itself (from pip 25.1).
 PIP_ENVIRONMENT = {"PIP_RETRIES": "10", "PIP_RESUME_RETRIES": "20", "PIP_DEFAULT_TIMEOUT": "60",
                    "PIP_DISABLE_PIP_VERSION_CHECK": "1"}
@@ -36,6 +38,8 @@ class Step:
     download_mb: int
     done: Callable[[], bool]
     run: Callable[[], None]
+    # Room needed per downloaded MB: models are stored as they come, but programs are unpacked.
+    space: float = 1.5
 
 
 def read_config(root: Path) -> LocalConfig:
@@ -92,7 +96,9 @@ def packages_step(root: Path, title: str, mb: int, groups, modules, remove=()) -
             run([*pip, *group], root, attempts=3, env=child_environment(**PIP_ENVIRONMENT))
             finished = state.read().get("packages", [])
             state.update(packages=sorted({*finished, key}))
-    return Step(title, mb, done, install)
+    if all(importlib.util.find_spec(m) is not None for m in modules):
+        mb = min(mb, 150)  # Only refreshing versions; the big packages are already here.
+    return Step(title, mb, done, install, space=PROGRAM_SPACE)
 
 
 def whisper_ready(cfg: LocalConfig) -> bool:
@@ -149,7 +155,7 @@ def model_step(root: Path, cfg: LocalConfig, model: str, title: str, mb: int) ->
 def base_steps(root: Path, cfg: LocalConfig) -> list[Step]:
     return [
         packages_step(root, "Program files", 150, BASE_PACKAGES, BASE_MODULES),
-        Step("Ollama, which runs the language model", 2000, lambda: find_ollama() is not None, lambda: install_ollama(root)),
+        Step("Ollama, which runs the language model", 2000, lambda: find_ollama() is not None, lambda: install_ollama(root), PROGRAM_SPACE),
         # prefetch does its own retrying.
         Step("Speech recognition (Whisper)", 490, lambda: whisper_ready(cfg),
              lambda: run([console_python(), "-m", "antitype_local", "prefetch"], root)),
@@ -160,19 +166,19 @@ def base_steps(root: Path, cfg: LocalConfig) -> list[Step]:
 def component_steps(root: Path, cfg: LocalConfig, component: Component) -> list[Step]:
     steps = []
     if component.packages:
-        steps.append(packages_step(root, f"{component.title}: program files", 0, component.packages, component.ready_modules,
+        steps.append(packages_step(root, f"{component.title}: program files", component.packages_mb, component.packages, component.ready_modules,
                                    component.remove_packages))
     if component.scripts:
         def run_scripts():
             for script in component.scripts:
                 run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(root / script[0]), *script[1:]],
                     root, attempts=2, env=child_environment(**PIP_ENVIRONMENT))
-        steps.append(Step(f"{component.title}: own setup", 0, lambda: component.files_present(cfg), run_scripts))
+        steps.append(Step(f"{component.title}: own setup", 0, lambda: component.files_present(cfg), run_scripts, PROGRAM_SPACE))
     if component.commands:
         def fetch():
             for command in component.commands:
                 run([console_python(), "-m", "antitype_local", *command], root, attempts=3)
-        steps.append(Step(component.title, component.download_mb, lambda: component.files_present(cfg), fetch))
+        steps.append(Step(component.title, component.download_mb - component.packages_mb, lambda: component.files_present(cfg), fetch))
     elif steps:
         steps[-1].download_mb = component.download_mb
     for model in component.ollama_models:
@@ -215,16 +221,17 @@ def setup(root: Path, components: list[Component], extra: list[str], assume_yes:
         if not ready:
             missing.append(step)
     if missing:
-        size = sum(s.download_mb for s in missing) / 1000
-        print(f"\nUp to {size:.1f} GB to download. Anything already on this PC is reused.")
+        size = max(sum(s.download_mb for s in missing), 1)
+        needed = sum(s.download_mb * s.space for s in missing) / 1000 + 1
+        print(f"\nUp to {f'{size / 1000:.1f} GB' if size >= 1000 else f'{size} MB'} to download. Anything already on this PC is reused.")
         if not has_nvidia():
             print("No NVIDIA graphics card was found, so answers will be slow.")
         # Unpacking needs room as well.
         for place in {root, ollama_store()}:
             existing = next(p for p in (place, *place.parents) if p.exists())
             free = shutil.disk_usage(existing).free / 1e9
-            if free < size * 1.5 + 1:
-                raise LauncherError(f"Not enough free space on {existing.anchor}: {free:.1f} GB free, about {size * 1.5 + 1:.0f} GB needed.")
+            if free < needed:
+                raise LauncherError(f"Not enough free space on {existing.anchor}: {free:.1f} GB free, about {needed:.0f} GB needed.")
         if not assume_yes:
             input("Press Enter to install, or close this window to cancel. ")
         stop_app()

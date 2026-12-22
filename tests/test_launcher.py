@@ -1,5 +1,6 @@
 """Offline tests for the double-click launcher: extras, setup, tray behaviour and updates."""
 import contextlib
+from dataclasses import replace
 import hashlib
 import io
 import json
@@ -170,6 +171,31 @@ class SetupTests(TempCase):
         big = install.Step("big", 10**9, lambda: False, lambda: self.fail("must not run"))
         with self.assertRaisesRegex(LauncherError, "free space"):
             self._setup([big])
+
+    def test_packages_count_even_when_the_models_are_already_here(self):
+        (self.root / "r.txt").write_text("torch==1\n")
+        self.write("model.bin")
+        extra = components.Component("clone", "Clone", download_mb=6000, packages_mb=3500, packages=(("-r", "r.txt"),),
+                                     commands=(("prefetch",),), ready_files=("model.bin",), ready_modules=("not_installed_here",))
+        steps = install.component_steps(self.root, self.cfg, extra)
+        self.assertEqual([(s.download_mb, s.done()) for s in steps], [(3500, False), (2500, True)])
+        usage = types.SimpleNamespace(free=8_000_000_000)
+        with patch.object(install.shutil, "disk_usage", return_value=usage), \
+                self.assertRaisesRegex(LauncherError, "8.0 GB free, about 10 GB needed"):
+            self._setup(steps)
+        self.assertIn("Up to 3.5 GB to download", self.output.getvalue())
+        # Refreshing packages that are already installed is a small job.
+        refresh = replace(extra, ready_modules=("json",))
+        self.assertEqual(install.component_steps(self.root, self.cfg, refresh)[0].download_mb, 150)
+
+    def test_lock_files_for_the_same_environment_agree(self):
+        versions = {}
+        for name in ("local", "local-optional", "local-qwen", "launcher"):
+            for line in (ROOT / f"requirements-{name}.lock.txt").read_text(encoding="utf-8").splitlines():
+                package, separator, version = line.rstrip(" \\").partition("==")
+                if separator and not line.startswith("#"):
+                    self.assertEqual(versions.setdefault(package, version), version, f"{package} in requirements-{name}.lock.txt")
+        self.assertIn("pillow", versions)
 
     def test_unknown_extra(self):
         with self.assertRaisesRegex(LauncherError, "no extra called nope"):

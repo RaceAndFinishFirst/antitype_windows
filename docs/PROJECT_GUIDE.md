@@ -120,6 +120,10 @@ node --test tests/test_live_captions_web.js tests/test_avatar_web.js
 
 If you change `pyproject.toml`, run `uv lock` and commit `uv.lock` too, or installing on a Mac with `uv sync --locked` will fail.
 
+## Licenses
+
+The code is under Apache 2.0, from the original project. The optional Kokoro setup also installs components with GPL-related terms, so check [KOKORO_LOCAL.md](../KOKORO_LOCAL.md) before redistributing a bundle that includes it.
+
 ## Keep out of the repository
 
 The repository is public. Never commit `.env` files, API keys, voice recordings or their transcripts, photos, or model weights. `.gitignore` already covers `.env`, `data/` and audio files. Also, never run the checks on your own computer as a self-hosted runner, because anyone can open a pull request here.

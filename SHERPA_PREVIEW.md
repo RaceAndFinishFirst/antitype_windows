@@ -122,11 +122,9 @@ same-length repeats, mutating snapshots, distinct streams, bounded replay and
 decoder loops, resets, expiry and silence. Native API calls are mocked; no real
 ASR quality or DLL/hardware compatibility conclusion follows from these tests.
 
-The optional package and native model were absent at initial inspection; network
-access is restricted in the managed development environment, so no download or
-install was performed here. The real sherpa decoder **requires validation** after
-explicit setup. No physical microphone is available, so use the standalone
-synthetic/local-WAV benchmark first:
+The real decoder has since run on the target Windows PC with recorded speech; see
+`VALIDATION_WINDOWS.md`. A physical microphone has not been tested. To repeat the
+checks, use the standalone synthetic/local-WAV benchmark first:
 
 ```powershell
 .\.venv-local\Scripts\python.exe -m unittest discover -s tests -p test_sherpa_preview.py -v

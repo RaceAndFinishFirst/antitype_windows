@@ -19,7 +19,9 @@ from .components import Component
 from .session import ProcessGroup, child_environment, console_python, find_ollama, port_in_use, start_ollama
 from .state import LauncherError, install_file
 
-BASE_PACKAGES = (("-r", "requirements-local.txt"), ("-r", "requirements-launcher.txt"))
+# Exact versions with hashes: pip refuses anything that differs.
+BASE_PACKAGES = (("--require-hashes", "-r", "requirements-local.lock.txt"),
+                 ("--require-hashes", "-r", "requirements-launcher.lock.txt"))
 BASE_MODULES = ("faster_whisper", "huggingface_hub", "numpy", "pystray", "PIL")
 OLLAMA_PAGE = "https://ollama.com/download/windows"
 # pip continues a broken download itself (from pip 25.1).
@@ -155,13 +157,19 @@ def component_steps(root: Path, cfg: LocalConfig, component: Component) -> list[
     steps = []
     if component.packages:
         steps.append(packages_step(root, f"{component.title}: program files", 0, component.packages, component.ready_modules))
+    if component.scripts:
+        def run_scripts():
+            for script in component.scripts:
+                run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(root / script[0]), *script[1:]],
+                    root, attempts=2, env=child_environment(**PIP_ENVIRONMENT))
+        steps.append(Step(f"{component.title}: own setup", 0, lambda: component.files_present(cfg), run_scripts))
     if component.commands:
         def fetch():
             for command in component.commands:
                 run([console_python(), "-m", "antitype_local", *command], root, attempts=3)
         steps.append(Step(component.title, component.download_mb, lambda: component.files_present(cfg), fetch))
     elif steps:
-        steps[0].download_mb = component.download_mb
+        steps[-1].download_mb = component.download_mb
     for model in component.ollama_models:
         steps.append(model_step(root, cfg, model, f"{component.title}: {model}", 0 if component.commands or steps else component.download_mb))
     return steps

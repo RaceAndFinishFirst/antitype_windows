@@ -156,7 +156,7 @@ def start_ollama(group: ProcessGroup, cfg: LocalConfig, logs: Path) -> dict[str,
     port = urlsplit(cfg.endpoint).port
     if port_in_use(port):
         raise LauncherError(f"Another program is using port {port}. If Antitype is open in a PowerShell window, close that window first.")
-    env = child_environment(OLLAMA_HOST=f"127.0.0.1:{port}", OLLAMA_NO_CLOUD="1", OLLAMA_NUM_PARALLEL="1",
+    env = child_environment(OLLAMA_HOST=f"127.0.0.1:{port}", OLLAMA_NO_CLOUD="1", OLLAMA_ORIGINS="", OLLAMA_NUM_PARALLEL="1",
                             OLLAMA_MAX_LOADED_MODELS="1", OLLAMA_NOPRUNE="1")
     process = group.start([exe, "serve"], logs / "ollama.log", Path(exe).parent, env)
     deadline = time.monotonic() + 45
@@ -202,6 +202,18 @@ class Session:
         except BaseException:
             self.stop()
             raise
+
+    def announcement(self, start: str) -> str:
+        """The block a feature printed at startup, if it goes beyond its first line."""
+        try:
+            lines = (self.logs / "antitype.log").read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            return ""
+        first = next((i for i, line in enumerate(lines) if line.startswith(start)), None)
+        if first is None:
+            return ""
+        end = next((i for i in range(first, len(lines)) if lines[i].startswith(("Antitype Local:", "INFO:", "WARNING:", "ERROR:"))), len(lines))
+        return "\n".join(lines[first:end]) if end - first > 1 else ""
 
     def _last_error(self) -> str:
         """The message __main__.py prints for problems it understands."""

@@ -45,6 +45,8 @@ class ComponentTests(TempCase):
         shipped = {c.name: c for c in components.load_components(ROOT)}
         self.assertLessEqual({"kokoro", "live-captions", "voice-clone"}, set(shipped))
         for component in shipped.values():
+            for script in component.scripts:
+                self.assertTrue((ROOT / script[0]).is_file())
             for group in component.packages:
                 install.packages_key(ROOT, group)
             component.installed(LocalConfig(ROOT))
@@ -157,6 +159,7 @@ class SetupTests(TempCase):
             if len(calls) < 3:
                 raise ConnectionError("cut off")
         with patch.dict(sys.modules, huggingface_hub=types.SimpleNamespace(snapshot_download=snapshot_download)), \
+                patch("antitype_local.pinned_models.PINNED_MODELS", {}), \
                 patch("antitype_local.__main__.time.sleep"), patch.dict("os.environ"):
             prefetch(self.cfg, False)
         self.assertEqual(len(calls), 3)
@@ -171,6 +174,9 @@ class FakeSession:
 
     def start(self):
         self.running = True
+
+    def announcement(self, start):
+        return f"{start} code 123"
 
     def alive(self):
         return self.running
@@ -200,6 +206,25 @@ class TrayTests(TempCase):
         self.assertFalse(FakeSession.made[0].running)
         self.assertIn("off", FakeSession.made[1].arguments)
         self.assertEqual(settings_file(self.root).read()["voice"], "off")
+
+    def test_extra_that_cannot_start_is_switched_off_again(self):
+        phone = components.Component("phone", "Phone", sensitive=True, warning="w", serve_args=("--phone",), announce="Phone:")
+        self.control.components = [phone]
+        shown = []
+        self.control._announce = shown.append
+        self.control.start()
+        self.assertEqual(shown, [])
+
+        def start(fake):
+            if "--phone" in fake.arguments:
+                raise LauncherError("no Tailscale")
+            fake.running = True
+        with patch.object(FakeSession, "start", start):
+            self.control.switch_extra(phone, True)
+        self.assertIn("no Tailscale", self.notes)
+        self.assertEqual((self.control.state, phone.enabled(self.control.settings.read())), ("ready", False))
+        self.control.switch_extra(phone, True)
+        self.assertEqual(shown, ["Phone\n\nPhone: code 123"])
 
     def test_choice_while_stopped_does_not_start(self):
         self.control.choose_voice("off")
@@ -251,6 +276,13 @@ class SessionTests(TempCase):
         group.stop()
         self.assertIsNotNone(process.poll())
         self.assertEqual((self.root / "logs/a.previous.log").read_text(), "old")
+
+    def test_announcement_only_when_there_is_something_to_do(self):
+        running = session.Session(self.root, self.cfg, [])
+        self.write("data/logs/antitype.log", "INFO x\nPhone: https://a\nPairing code: 1\nAntitype Local: http://b\n")
+        self.assertEqual(running.announcement("Phone:"), "Phone: https://a\nPairing code: 1")
+        self.write("data/logs/antitype.log", "Phone: https://a\nAntitype Local: http://b\n")
+        self.assertEqual(running.announcement("Phone:"), "")
 
     def test_port_belonging_to_something_else(self):
         import socket

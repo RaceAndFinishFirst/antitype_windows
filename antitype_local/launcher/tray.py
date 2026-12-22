@@ -35,14 +35,15 @@ def icon_image(state: str):
 
 
 class Controller:
-    def __init__(self, root: Path, changed=lambda: None, notify=lambda text: None, session_type=Session):
+    def __init__(self, root: Path, changed=lambda: None, notify=lambda text: None,
+                 announce=lambda text: None, session_type=Session):
         self.root = root
         self.settings = settings_file(root)
         self.components = load_components(root)
         self.cfg = read_config(root)
         self.state = "stopped"
         self.session: Session | None = None
-        self._changed, self._notify, self._session_type = changed, notify, session_type
+        self._changed, self._notify, self._announce, self._session_type = changed, notify, announce, session_type
         self._busy = threading.Lock()
         self.closing = threading.Event()
 
@@ -69,6 +70,11 @@ class Controller:
                     return
                 self.session = session
                 self._set("ready")
+                chosen = self.settings.read()
+                for component in self.components:
+                    text = session.announcement(component.announce) if component.announce and component.enabled(chosen) else ""
+                    if text:
+                        self._announce(f"{component.title}\n\n{text}")
             url = self.session.url
         if show:
             webbrowser.open(url)
@@ -100,6 +106,10 @@ class Controller:
 
     def switch_extra(self, component: Component, on: bool) -> None:
         self._apply(extras={**self.settings.read().get("extras", {}), component.name: on})
+        if on and self.state == "problem":
+            # start() has already shown the reason. Go back to what worked.
+            self._apply(extras={**self.settings.read().get("extras", {}), component.name: False})
+            self.start(show=False)
 
     def voice(self) -> str:
         return self.settings.read().get("voice", "auto")
@@ -148,7 +158,11 @@ def run_tray(root: Path, show: bool = True) -> None:
         except Exception:  # A missed balloon must not stop the app.
             LOG.exception("Notification failed")
 
-    control = Controller(root, lambda: changed(), notify)
+    def announce(text):
+        # Ctrl+C copies the text of a Windows message box.
+        threading.Thread(target=shell.message, args=(text + "\n\nPress Ctrl+C to copy this.",), daemon=True).start()
+
+    control = Controller(root, lambda: changed(), notify, announce)
 
     def later(work, *arguments):
         """Keep the menu responsive: starting can take a minute."""

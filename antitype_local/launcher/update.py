@@ -26,7 +26,7 @@ VERSION = "scripts/version.txt"
 MAX_BYTES = 200 * 1024 * 1024
 # Edited by hand, so an edited copy is kept instead of being replaced.
 SETTINGS = ("antitype-local.toml", "antitype.toml")
-PRIVATE = ("data", ".venv-local", ".venv", ".git", ".env")
+PRIVATE = ("data", ".venv-local", ".venv-face", ".venv", ".git", ".env")
 # Unedited copies of the two files above from before version.txt existed.
 OLD_SETTINGS = frozenset("""
 007e9705ab3b915a6c1e8730bf3e878d781eaaadcc70678895a43dd4c91b5f21

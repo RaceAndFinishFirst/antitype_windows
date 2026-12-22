@@ -2,7 +2,7 @@ title = "Faster live captions (Sherpa)"
 description = "Shows your words sooner while you are still speaking."
 download_mb = 90
 recommended = true
-packages = [["-r", "requirements-local-sherpa.txt"]]
+packages = [["--require-hashes", "-r", "requirements-local-optional.lock.txt"]]
 commands = [["prefetch-optional", "--sherpa"]]
 ready_files = [
     "{sherpa_path}/encoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx",

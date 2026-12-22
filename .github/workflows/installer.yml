@@ -11,6 +11,7 @@ on:
       - antitype_local/optional_models.py
       - antitype_local/launcher/**
       - components/**
+      - antitype_local/pinned_models.py
       - requirements-*.txt
       - scripts/**
       - tests/e2e_installer.py

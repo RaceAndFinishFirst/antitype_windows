@@ -27,6 +27,7 @@ class Component:
     # Setup, in this order.
     packages: tuple[tuple[str, ...], ...] = ()
     commands: tuple[tuple[str, ...], ...] = ()
+    scripts: tuple[tuple[str, ...], ...] = ()
     ollama_models: tuple[str, ...] = ()
     # It counts as installed when all of these exist.
     ready_files: tuple[str, ...] = ()
@@ -36,6 +37,9 @@ class Component:
     # Use: a voice in the Voice menu, or extra `serve` arguments when switched on.
     voice: str = ""
     serve_args: tuple[str, ...] = ()
+    # Show what `serve` prints from the line starting with this, when there is more than
+    # that one line, such as a pairing code.
+    announce: str = ""
 
     def _path(self, cfg: LocalConfig, value: str) -> Path:
         # "{kokoro_path}/model.onnx" follows the location set in antitype-local.toml.

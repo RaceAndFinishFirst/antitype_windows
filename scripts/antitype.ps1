@@ -42,7 +42,8 @@ try {
                 throw 'Install 64-bit Python 3.12 from the page that just opened, then double-click Antitype again.'
             }
             if ($interactive) { $null = Read-Host 'Press Enter to install it (about 30 MB), or close this window to cancel' }
-            & winget install --id Python.Python.3.12 --exact --source winget --scope user --silent --accept-package-agreements --accept-source-agreements
+            # winget checks the installer against its published SHA-256 before running it.
+            & winget install --id Python.Python.3.12 --version 3.12.10 --exact --source winget --scope user --silent --accept-package-agreements --accept-source-agreements
             $python = Find-Python312
             if (-not $python) { throw 'Python 3.12 did not install. Check your internet connection, then double-click Antitype again.' }
         }

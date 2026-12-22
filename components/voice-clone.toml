@@ -4,7 +4,7 @@ download_mb = 6000
 needs_nvidia = true
 packages = [
     ["torch==2.8.0", "torchaudio==2.8.0", "--index-url", "https://download.pytorch.org/whl/cu128"],
-    ["-r", "requirements-local-qwen.txt"],
+    ["--require-hashes", "-r", "requirements-local-qwen.lock.txt"],
 ]
 commands = [["prefetch", "--qwen"]]
 ready_files = [

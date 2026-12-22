@@ -17,7 +17,7 @@ Phone access is off unless you start Antitype with `-Phone`.
    powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Preload -Phone
    ```
 
-   It prints your phone's address, a command, and a 6-digit pairing code.
+   It prints your phone's address, a command, and a 6-digit pairing code. If you use the tray icon instead, switch on **Extras > Phone access** and the same details appear in a small window.
 4. **Run the printed command** in a second PowerShell window. It looks like this, and Tailscale remembers it:
 
    ```powershell

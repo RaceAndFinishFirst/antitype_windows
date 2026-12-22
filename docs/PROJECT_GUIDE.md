@@ -127,11 +127,33 @@ To run the tests yourself on Windows, after the local install:
 
 ```powershell
 $env:PYTHONPATH = 'tests'
-.\.venv-local\Scripts\python.exe -m unittest test_local_runtime test_live_transcription test_live_conversation test_preload_runtime test_streaming_integration test_sherpa_preview test_kokoro test_kokoro_isolation test_optional_setup test_face test_windows_profile test_phone
+.\.venv-local\Scripts\python.exe -m unittest test_local_runtime test_live_transcription test_live_conversation test_preload_runtime test_streaming_integration test_sherpa_preview test_kokoro test_kokoro_isolation test_optional_setup test_download_and_port_safety test_face test_windows_profile test_phone test_launcher
 node --test tests/test_live_captions_web.js tests/test_avatar_web.js tests/test_face_web.js
 ```
 
 If you change `pyproject.toml`, run `uv lock` and commit `uv.lock` too, or installing on a Mac with `uv sync --locked` will fail.
+
+## Pinned downloads
+
+The local installer only accepts the exact files that were chosen for it:
+
+- **Python packages:** `requirements-local*.lock.txt` list exact versions with SHA-256 hashes, for 64-bit Windows and Python 3.12. The CUDA builds of PyTorch are the exception: they are a fixed version from PyTorch's own site, without a hash.
+- **Models:** the Whisper and Qwen voice pins are in `antitype_local/pinned_models.py`, Kokoro's in `optional_models.py` and Sherpa's in `streaming_stt.py`. Ollama checks its own downloads. When `Antitype.cmd` installs Python or Ollama itself, Windows' `winget` checks the installer's published SHA-256 first. The lifelike face pins its package and model revision, but does not check hashes.
+
+After changing a `requirements-local*.txt` file, rebuild the lock files with [uv](https://docs.astral.sh/uv/), Qwen first so that all three agree. Keep the comment lines at the top of each file.
+
+```bash
+OPTS="--python-platform windows --python-version 3.12 --generate-hashes --no-header --no-annotate"
+printf 'torch==2.8.0\ntorchaudio==2.8.0\n' > torch.tmp
+uv pip compile $OPTS requirements-local-qwen.txt -c torch.tmp --no-emit-package torch --no-emit-package torchaudio -o qwen.tmp
+grep == qwen.tmp | sed 's/ \\//' > versions.tmp
+uv pip compile $OPTS requirements-local.txt -c versions.tmp -o base.tmp
+uv pip compile $OPTS requirements-local.txt requirements-local-kokoro.txt requirements-local-sherpa.txt -c versions.tmp -o optional.tmp
+```
+
+`requirements-launcher.lock.txt` holds the tray icon's packages; the command to rebuild it is in the file.
+
+The cloud version's models and packages are not pinned this way.
 
 ## Licenses
 
@@ -139,4 +161,4 @@ The code is under Apache 2.0, from the original project. The optional Kokoro set
 
 ## Keep out of the repository
 
-The repository is public. Never commit `.env` files, API keys, voice recordings or their transcripts, photos, or model weights. `.gitignore` already covers `.env`, `data/` and audio files. Also, never run the checks on your own computer as a self-hosted runner, because anyone can open a pull request here.
+The repository is public. Never commit `.env` files, API keys, voice recordings or their transcripts, photos, or model weights. `.gitignore` covers `.env` files, `data/`, audio and video files, `.jpg` and `.heic` photos, and voice transcripts. It does not cover `.png`, so keep personal photos in `data/`. Also, never run the checks on your own computer as a self-hosted runner, because anyone can open a pull request here.

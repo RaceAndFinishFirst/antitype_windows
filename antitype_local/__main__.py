@@ -22,15 +22,16 @@ def prefetch(cfg, include_qwen: bool):
     # Only this explicitly requested command contacts a model hub.
     # Plain HTTP downloads continue from the partial file; the hub's Xet transfers start over.
     os.environ["HF_HUB_DISABLE_XET"] = "1"
-    from huggingface_hub import snapshot_download
+    from .pinned_models import download_model
     for repo, location in [(cfg.whisper_repo, cfg.whisper_path)] + ([(cfg.qwen_repo, cfg.qwen_path)] if include_qwen else []):
         path = cfg.path(location)
-        path.mkdir(parents=True, exist_ok=True)
         print(f"Downloading {repo} -> {path}", flush=True)
         for wait in (3, 10, 30, 60, None):
             try:
-                snapshot_download(repo_id=repo, local_dir=str(path))
+                download_model(repo, path)
                 break
+            except RuntimeError:  # A checksum mismatch; trying again can't help.
+                raise
             except Exception as exc:  # The hub raises its HTTP library's own errors.
                 if wait is None:
                     raise RuntimeError(f"Download of {repo} did not finish; run it again to continue: {exc}") from exc

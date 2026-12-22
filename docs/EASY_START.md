@@ -23,10 +23,12 @@ The robot's eyes are green when Antitype is running, yellow while it starts, gre
 - **Open Antitype**, **Stop** and **Start**
 - **Voice**: the best available voice, a particular one, or text only
 - **Extras**: switch installed extras on or off, or install more
-- **Start with Windows**
+- **Start with Windows**, which is off at first
 - **Check for updates**
 - **Open log folder**, for when something goes wrong
 - **Quit**, which also closes the language model and frees the graphics card
+
+Phone access is off until you switch it on under **Extras**, and needs the steps in [PHONE.md](../PHONE.md) first. The cloned voice and the lifelike face need an NVIDIA card and several GB more.
 
 Changing a voice or an extra restarts Antitype, which clears the current conversation.
 

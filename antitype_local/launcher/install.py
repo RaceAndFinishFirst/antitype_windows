@@ -145,7 +145,7 @@ def model_step(root: Path, cfg: LocalConfig, model: str, title: str, mb: int) ->
 def base_steps(root: Path, cfg: LocalConfig) -> list[Step]:
     return [
         packages_step(root, "Program files", 150, BASE_PACKAGES, BASE_MODULES),
-        Step("Ollama, which runs the language model", 1300, lambda: find_ollama() is not None, lambda: install_ollama(root)),
+        Step("Ollama, which runs the language model", 2000, lambda: find_ollama() is not None, lambda: install_ollama(root)),
         # prefetch does its own retrying.
         Step("Speech recognition (Whisper)", 490, lambda: whisper_ready(cfg),
              lambda: run([console_python(), "-m", "antitype_local", "prefetch"], root)),

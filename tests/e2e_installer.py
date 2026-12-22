@@ -8,6 +8,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
 import time
@@ -51,14 +52,14 @@ def listening(port):
         return probe.connect_ex(("127.0.0.1", port)) == 0
 
 
-def wait_for(test, seconds, what):
+def wait_for(test, seconds, what, pause=1):
     deadline = time.monotonic() + seconds
     while not test():
         if time.monotonic() > deadline:
             for log in (HOME / "data/logs").glob("*.log"):
                 print(f"--- {log.name}\n{log.read_text(encoding='utf-8', errors='replace')[-3000:]}")
             raise AssertionError(f"Timed out: {what}")
-        time.sleep(1)
+        time.sleep(pause)
 
 
 def running():
@@ -97,13 +98,20 @@ def main():
 
     def partial():
         return max((p.stat().st_size for p in whisper.rglob("*.incomplete")), default=0)
-    setup = subprocess.Popen(f'"{HOME / "Antitype.cmd"}" setup --yes --no-start', shell=True, stdin=subprocess.DEVNULL)
-    wait_for(lambda: partial() > 60_000_000 or (whisper / "model.bin").exists() or setup.poll() is not None, 1500, "speech model download")
-    subprocess.run(["taskkill", "/F", "/T", "/PID", str(setup.pid)], stdout=subprocess.DEVNULL)
-    time.sleep(3)
-    cut_at = partial()
-    print(f"Cut off at {cut_at / 1e6:.0f} MB, finished file present: {(whisper / 'model.bin').exists()}")
-    assert cut_at > 60_000_000 and not (whisper / "model.bin").exists(), "The interruption came too late to test anything"
+    # GitHub's network can finish this download in under a second, so try again if it won the race.
+    for _ in range(6):
+        shutil.rmtree(whisper, ignore_errors=True)
+        setup = subprocess.Popen(f'"{HOME / "Antitype.cmd"}" setup --yes --no-start', shell=True, stdin=subprocess.DEVNULL)
+        wait_for(lambda: partial() > 20_000_000 or (whisper / "model.bin").exists() or setup.poll() is not None, 1500,
+                 "speech model download", pause=0.02)
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(setup.pid)], stdout=subprocess.DEVNULL)
+        time.sleep(3)
+        cut_at = partial()
+        print(f"Cut off at {cut_at / 1e6:.0f} MB, finished file present: {(whisper / 'model.bin').exists()}")
+        if cut_at > 20_000_000 and not (whisper / "model.bin").exists():
+            break
+    else:
+        raise AssertionError("The download could not be interrupted")
 
     say("Second setup continues")
     setup = subprocess.Popen(f'"{HOME / "Antitype.cmd"}" setup --yes --no-start', shell=True, stdin=subprocess.DEVNULL)

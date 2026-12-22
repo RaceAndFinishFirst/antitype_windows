@@ -8,7 +8,7 @@ This is for the local Windows version. You don't need to type any commands.
 2. Open the extracted folder and double-click **Antitype.cmd**. If Windows warns about a file from the internet, choose **Run**.
 3. A window lists what is ready and what is missing. Press Enter to install the missing parts.
 
-Setup installs Python 3.12 and Ollama if the PC doesn't have them, the speech recognition and language models, the natural Kokoro voice and the faster live captions. That is up to about 5 GB. It doesn't need admin rights or an account.
+Setup installs Python 3.12 and Ollama if the PC doesn't have them, the speech recognition and language models, the natural Kokoro voice and the faster live captions. That is up to about 6 GB. It doesn't need admin rights or an account.
 
 If the download stops, or you close the window, double-click **Antitype.cmd** again. It continues where it stopped and skips everything that is finished.
 

@@ -20,7 +20,7 @@ from antitype_local.audio import pcm_wav
 from antitype_local.config import LocalConfig, load_config
 from antitype_local.face import Face, face_command
 from antitype_local.__main__ import main as cli_main
-from antitype_local.face_worker import portrait_box, read_message, serve, write_message
+from antitype_local.face_worker import add_held_pose, portrait_box, read_message, serve, write_message
 from antitype_local.runtime import Conversation
 from antitype_local.server import LocalServer
 
@@ -82,6 +82,11 @@ class ProtocolTests(unittest.TestCase):
             x0, y0, x1, y1 = portrait_box(points, width, height)
             self.assertEqual(x1 - x0, y1 - y0)
             self.assertTrue(0 <= x0 < x1 <= width and 0 <= y0 < y1 <= height)
+
+    def test_a_nod_starts_and_ends_at_the_held_head_pose(self):
+        nod = [{}, {"delta_pitch": 0.0}, {"delta_pitch": 1.5}, {"delta_pitch": 0.0, "delta_yaw": 1.0}, {}]
+        self.assertEqual(add_held_pose(nod, {"delta_pitch": 2}),
+                         [{}, {"delta_pitch": 2.0}, {"delta_pitch": 3.5}, {"delta_pitch": 2.0, "delta_yaw": 1.0}, {}])
 
     def test_worker_reports_a_failed_reply_and_continues(self):
         face = Mock(backend="fake", size=64)

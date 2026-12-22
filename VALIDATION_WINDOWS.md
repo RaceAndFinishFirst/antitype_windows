@@ -171,3 +171,29 @@ The same three replies through each package, model already loaded (`tests/hardwa
 - **Memory:** the voice added about 2.6 GB when loaded and 3.3 GB at its peak. With the earlier package and `qwen3:4b` loaded as well, the whole GPU used 6.9 GB, of which about 1.2 GB was the desktop. The new package peaked about 0.5 GB higher on its own; the pair has not been measured with it.
 - **Conversation** (`tests/benchmark_conversation.py --voice qwen --model qwen3:4b-instruct`): first speech 3.17, 3.66 and 4.86 s after the recording ended, and 9.7 s on the first question with the language model not loaded. Speech recognition took 2.0-3.0 s of that, against about 1.2 s in the quieter Kokoro runs above.
 - `transformers` 5.24.1 failed to load the model (`property 'upsample' ... has no setter`). 5.15.1 works and is pinned.
+
+## Lifelike face: real model on the RTX 3060
+
+Run on 2026-12-22 on the same PC (Windows 11), at 640 pixels with the package's sample portrait, not a real user's photo.
+
+`face-check`, twice, on 9.12 seconds of speech (228 frames) with TensorRT:
+
+| | First run | Second run |
+| --- | ---: | ---: |
+| Setup, including compiling for the GPU the first time | 83.3 s | 4.7 s |
+| Speed (25 needed) | 62.1 fps | 62.5 fps |
+| Wait before speaking | 0.34 s | 0.34 s |
+| Whole-GPU memory before and during | 1,101 to 2,002 MiB | 1,101 to 1,988 MiB |
+
+In the real page, with `start-local.ps1 -Voice kokoro -Preload -Face`, `qwen3:4b-instruct`, typed questions and the sound muted (main at `4fee280`):
+
+- **The voice started 3.2 and 2.2 s after the question.** About 0.27 s of that was the wait for the face.
+- **No late frames.** In two full replies (8 spoken pieces, 819 frames), every frame reached the page before its moment in the audio. This measures arrival, not drawing.
+- **Interrupting worked.** The third reply stopped and the face went back to idle with its mouth closed.
+- **Memory:** the whole GPU peaked at 4,873 MiB with the language model loaded, sampled once a second. About 1,100 MiB of that was the desktop. Stopping the app freed it.
+
+**Fault found in the `face-check` video, now fixed.** The head jumped about 15 pixels in a single frame when a nod started and again when it ended. The package holds the head at a constant 2 degrees of pitch, and a nod replaced that value instead of adding to it. `face_worker.py` now adds the two. In a CPU render of the same nod the single-frame jumps are gone. The fix has not been run on the RTX 3060.
+
+The rest of that video looked right: no black, repeated or flickering frames, and blinks and mouth shapes were intact. Mouth movement followed the loudness of the speech with no measurable delay, but the match was weak (correlation 0.28), so it does not prove good lip sync.
+
+Not tested: a real person's photo, lip sync judged by eye and ear, a microphone, and the face together with the cloned voice.

@@ -110,6 +110,15 @@ def idle_keypoints(source, blink_curve, count: int):
     return frame
 
 
+def add_held_pose(gestures, held):
+    """Add the constant head offset to each gesture's own.
+
+    The package lets a gesture replace the offset it otherwise holds (2 degrees of pitch), which made
+    the head jump in one frame at the start and end of every nod.
+    """
+    return [{key: value + held.get(key, 0) for key, value in gesture.items()} for gesture in gestures]
+
+
 class TalkingFace:
     """The parts of ampixa_talkinghead.Avatar needed to stream frames instead of writing MP4 files.
 
@@ -216,7 +225,8 @@ class TalkingFace:
             from ampixa_talkinghead.onnx_runtime import OneStepMotion
             avatar._motion = OneStepMotion(avatar._onnx_networks(), lambda: avatar._noise())
         motion = avatar._motion_seq(features, package._emotion(None, avatar.kw["emo"]))
-        gestures = package.gesture_offsets(package.auto_gestures(BytesIO(wav), 1.0, seed=1), len(motion))
+        gestures = add_held_pose(package.gesture_offsets(package.auto_gestures(BytesIO(wav), 1.0, seed=1), len(motion)),
+                                 avatar.kw["overall_ctrl_info"])
         stitch = self._stitcher(count)
         source = avatar.info["x_s_info_lst"][0]
         return len(motion), self._frames(len(motion), lambda i: stitch(source, motion[i], **gestures[i]), cancelled)

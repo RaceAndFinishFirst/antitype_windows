@@ -26,6 +26,9 @@ import threading
 import time
 
 FPS = 25
+# Frames are rendered this far ahead of the speech and no further. Going flat out
+# would slow a cloned voice on the same GPU just when it prepares the next piece.
+AHEAD_SECONDS = 1.5
 IDLE_SECONDS = 6
 MAX_MESSAGE = 32 * 1024 * 1024
 JPEG_QUALITY = 88
@@ -236,10 +239,11 @@ def serve(face, source, sink) -> None:
     """Render queued speech in order. A reader thread lets a cancel interrupt rendering."""
     jobs: queue.Queue = queue.Queue()
     cancelled_through = 0
+    playing_until = 0.0  # when the speech so far will have been heard, at the earliest
     closed = False
 
     def reader():
-        nonlocal cancelled_through, closed
+        nonlocal cancelled_through, closed, playing_until
         try:
             while (message := read_message(source)) is not None:
                 kind, body = message
@@ -247,6 +251,7 @@ def serve(face, source, sink) -> None:
                     jobs.put((struct.unpack(">I", body[:4])[0], body[4:]))
                 elif kind == b"C" and len(body) == 4:
                     cancelled_through = struct.unpack(">I", body)[0]
+                    playing_until = 0.0
                 else:
                     break
         except (OSError, ValueError):
@@ -276,8 +281,12 @@ def serve(face, source, sink) -> None:
             total, frames = face.speak(wav, cancelled)
             send(b"J", {"job": job, "total": total, "plan_ms": round((time.perf_counter() - started) * 1000)})
             prefix = struct.pack(">I", job)
-            for jpeg in frames:
+            begins = max(playing_until, time.perf_counter())
+            playing_until = begins + total / FPS
+            for index, jpeg in enumerate(frames, 1):
                 write_message(sink, b"F", prefix + jpeg)
+                while not cancelled() and (wait := begins + index / FPS - AHEAD_SECONDS - time.perf_counter()) > 0:
+                    time.sleep(min(wait, 0.05))
             send(b"D", {"job": job, "render_ms": round((time.perf_counter() - started) * 1000), "backend": face.backend})
         except Cancelled:
             continue

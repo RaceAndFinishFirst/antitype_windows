@@ -20,7 +20,7 @@ from antitype_local.audio import pcm_wav
 from antitype_local.config import LocalConfig, load_config
 from antitype_local.face import Face, face_command
 from antitype_local.__main__ import main as cli_main
-from antitype_local.face_worker import add_held_pose, portrait_box, read_message, serve, write_message
+from antitype_local.face_worker import AHEAD_SECONDS, FPS, add_held_pose, portrait_box, read_message, serve, write_message
 from antitype_local.runtime import Conversation
 from antitype_local.server import LocalServer
 
@@ -116,6 +116,31 @@ class ProtocolTests(unittest.TestCase):
         while (message := read_message(sink)) is not None:
             kinds.append(message[0])
         self.assertEqual(kinds, [b"R", b"A", b"E", b"J", b"F", b"D"])
+
+
+    def test_worker_stays_only_a_little_ahead_of_the_speech(self):
+        face = Mock(backend="fake", size=64)
+        face.idle.return_value = []
+        face.speak.side_effect = lambda wav, cancelled: (50, iter([b"x"] * 50))
+        times, finished = [], threading.Event()
+        source = BytesIO()
+        write_message(source, b"S", struct.pack(">I", 1) + b"wav")
+        write_message(source, b"S", struct.pack(">I", 2) + b"wav")
+        source.seek(0)
+        class Open:
+            def read(self, size):
+                return source.read(size) or (finished.wait(9), b"")[1]
+        class Sink:
+            def write(self, data):
+                times.extend([time.perf_counter()] if data[4:5] == b"F" else [])
+                if data[4:5] == b"D" and len(times) == 100:
+                    finished.set()
+            def flush(self):
+                pass
+        serve(face, Open(), Sink())
+        late = [at - times[0] - index / FPS for index, at in enumerate(times)]
+        self.assertLess(max(late), 0.2)  # Never behind the speech...
+        self.assertGreater(min(late), -AHEAD_SECONDS - 0.2)  # ...nor far ahead, across both pieces.
 
 
 class FaceProcessTests(unittest.TestCase):

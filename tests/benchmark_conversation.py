@@ -66,18 +66,20 @@ def start_face(cfg):
     return face
 
 
-def drain(face, job: int) -> None:
-    """Take the frames as the page does, so that the renderer keeps going."""
+def drain(face, job: int, heard_from: float, late_ms: list[int]) -> None:
+    """Take the frames as the page does, noting those that miss their moment in the speech."""
     count, done = 0, False
     while not done:
         header, frames = face.frames(job, count)
+        now = time.perf_counter()
+        late_ms.extend(round(late * 1000) for i in range(len(frames)) if (late := now - heard_from - (count + i) / 25) > 0)
         count, done = count + len(frames), header["done"]
 
 
 def measure(conversation: Conversation, recordings: list[bytes], face=None) -> list[dict]:
     turns = []
     for number, recording in enumerate(recordings):
-        pieces, gaps, heard_until = [], [], None
+        pieces, gaps, late_ms, heard_until = [], [], [], None
         conversation.voice.seconds.clear()
         for event in conversation.stream_turn(turn_id=f"benchmark-{number}", audio=recording):
             if event["type"] == "warning":
@@ -88,16 +90,19 @@ def measure(conversation: Conversation, recordings: list[bytes], face=None) -> l
             pcm, rate = read_wav(event["audio"], 60, force_16k=False)
             if heard_until is not None and now > heard_until:
                 gaps.append(round((now - heard_until) * 1000))
-            heard_until = max(now, heard_until or now) + len(pcm) / 2 / rate
+            # The page holds the first piece back for about 0.3 s while the face gets ready.
+            heard_from = max(now + (0.3 if face is not None and heard_until is None else 0), heard_until or now)
+            heard_until = heard_from + len(pcm) / 2 / rate
             pieces.append({"chars": len(event["text"]), "speech_ms": round(len(pcm) / 2 / rate * 1000)})
             if face is not None and (job := face.submit(event["audio"])) is not None:
-                threading.Thread(target=drain, args=(face, job), daemon=True).start()
+                threading.Thread(target=drain, args=(face, job, heard_from, late_ms), daemon=True).start()
         for piece, seconds in zip(pieces, conversation.voice.seconds):
             piece["voice_ms"] = round(seconds * 1000)
         turns.append({**event["timing"], "without_streaming_ms": sum(event["timing"][key] for key in ("stt_ms", "brain_ms", "voice_ms")),
                       "gaps_ms": gaps, "pieces": pieces, "reply_chars": len(event["reply"])})
         if face is not None:  # The face finishes one reply before the next question, as when listening to it.
             time.sleep(max(0, heard_until - time.perf_counter()))
+            turns[-1].update(late_frames=len(late_ms), latest_frame_ms=max(late_ms, default=0))
     return turns
 
 
@@ -122,6 +127,8 @@ def main() -> None:
     parser.add_argument("--face", action="store_true", help="Render the lifelike face at the same time")
     args = parser.parse_args()
     cfg = replace(load_config(args.config), voice_provider=args.voice)
+    if args.face:
+        cfg = replace(cfg, face_enabled=True)
     if args.kokoro_threads:
         cfg = replace(cfg, kokoro_threads=args.kokoro_threads)
     first = Conversation(cfg)

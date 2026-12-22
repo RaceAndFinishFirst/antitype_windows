@@ -7,14 +7,18 @@ import re
 _ABBREVIATIONS = frozenset("mr mrs ms dr prof sr jr st vs etc e.g i.e eg ie approx no inc ltd dept fig u.s u.k a.m p.m".split())
 _SENTENCE_END = re.compile(r"[.!?]+[\"')\]”’]*(?=\s)|\n+")
 _CLAUSE_END = re.compile(r"[,;:](?=\s)|\s[–—-](?=\s)")
-# Shorter pieces end before the next one is ready: every piece costs the voice
-# some fixed time, however little it says. Short sentences are spoken together.
-MIN_PIECE_CHARS = 40
-# While little is queued, a piece is also at most this much longer than the text
-# before it, so that it is ready before that text has been heard.
-GROWTH = 2
+# Very short sentences are spoken together with what follows.
+MIN_PIECE_CHARS = 25
+# How long a piece takes to prepare and to hear, rounded to the safe side from
+# timings on the RTX 3060. A piece that takes longer to prepare than everything
+# before it takes to hear would leave a silence.
+PIECE_MS = 250
+VOICE_MS_PER_CHAR = 24
+SHARED_GPU_VOICE_MS_PER_CHAR = 34  # cloned voice while the lifelike face renders
+HEARD_MS_PER_CHAR = 50
 # A long opening sentence stops at a comma, or before a joining word, where a
 # pause sounds natural, so that speech starts sooner.
+FIRST_PIECE_MIN_CHARS = 35
 FIRST_PIECE_CHARS = 60
 FIRST_PIECE_MAX_CHARS = 80
 _JOINING_WORD = re.compile(r"\s(?=(?:because|and|but|or|so|that|which|when|while|where|if|with|for|from|by|in|as|to)\s)", re.IGNORECASE)
@@ -38,11 +42,12 @@ def speakable(text: str) -> str:
 class SpeechSegmenter:
     """Feed text as it arrives; get back complete pieces no longer than the limit."""
 
-    def __init__(self, max_chars: int):
+    def __init__(self, max_chars: int, voice_ms_per_char: int = VOICE_MS_PER_CHAR):
         self.max_chars = max_chars
+        self._ms_per_char = voice_ms_per_char
         self._min = min(MIN_PIECE_CHARS, max_chars // 2)
         self._buffer = ""
-        self._given = 0  # characters in the pieces so far
+        self._lead_ms: int | None = None  # speech still to be heard once the last piece is ready
 
     def feed(self, delta: str) -> list[str]:
         self._buffer += delta
@@ -51,7 +56,8 @@ class SpeechSegmenter:
             piece, self._buffer = self._buffer[:cut].strip(), self._buffer[cut:].lstrip()
             if piece:
                 pieces.append(piece)
-                self._given += len(piece)
+                left = 0 if self._lead_ms is None else max(0, self._lead_ms - PIECE_MS - self._ms_per_char * len(piece))
+                self._lead_ms = left + HEARD_MS_PER_CHAR * len(piece)
         return pieces
 
     def flush(self) -> list[str]:
@@ -62,11 +68,14 @@ class SpeechSegmenter:
         return pieces
 
     def _cut(self) -> int | None:
-        text, first = self._buffer, not self._given
-        limit = self.max_chars if first else min(self.max_chars, max(self._given * GROWTH, 2 * self._min))
+        text, first = self._buffer, self._lead_ms is None
+        limit = self.max_chars
+        if not first:
+            limit = min(limit, max(2 * self._min, (self._lead_ms - PIECE_MS) // self._ms_per_char))
         sentences = [m.end() for m in _SENTENCE_END.finditer(text) if m.end() <= limit and self._ends_sentence(m)]
-        clauses = [m.end() for m in _CLAUSE_END.finditer(text) if self._min <= m.end() <= limit]
-        joins = [m.start() for m in _JOINING_WORD.finditer(text) if self._min <= m.start() <= limit]
+        shortest = min(FIRST_PIECE_MIN_CHARS, limit // 2) if first else self._min
+        clauses = [m.end() for m in _CLAUSE_END.finditer(text) if shortest <= m.end() <= limit]
+        joins = [m.start() for m in _JOINING_WORD.finditer(text) if shortest <= m.start() <= limit]
         if long_enough := [cut for cut in sentences if cut >= self._min]:
             return long_enough[0]
         if first:

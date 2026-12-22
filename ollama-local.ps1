@@ -17,7 +17,9 @@ function Start-LocalOllama {
     $env:OLLAMA_NOPRUNE = '1'
     $process = Start-Process -FilePath $exe -ArgumentList 'serve' -WindowStyle Hidden -PassThru
     try {
-        for ($attempt = 0; $attempt -lt 30; $attempt++) {
+        # A cold start has taken about a minute on a busy PC.
+        $waited = [Diagnostics.Stopwatch]::StartNew()
+        while ($waited.Elapsed.TotalSeconds -lt 120) {
             if ($process.HasExited) { throw 'The local Ollama server exited during startup.' }
             try { $null = Invoke-RestMethod -Uri "$Endpoint/api/tags" -TimeoutSec 1 -ErrorAction Stop; return $process } catch { Start-Sleep -Milliseconds 500 }
         }

@@ -13,6 +13,7 @@ import webbrowser
 from .audio import cuda_check, QwenVoice, SystemVoice, FliteVoice, offline_environment, read_wav
 from .brain import OllamaBrain
 from .config import load_config
+from .personal import Personal
 from .runtime import Conversation
 from .server import LocalServer
 
@@ -186,7 +187,7 @@ def main(argv=None):
             if cfg.face_enabled:
                 from .face import Face
                 face = Face(cfg)
-            with LocalServer(Conversation(cfg), face=face) as server:
+            with LocalServer(Conversation(cfg, personal=Personal(cfg)), face=face) as server:
                 server.conversation.start_preload()
                 if face is not None:
                     face.start()

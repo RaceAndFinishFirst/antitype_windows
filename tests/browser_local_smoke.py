@@ -9,7 +9,7 @@ from antitype_local.runtime import Conversation
 from antitype_local.server import LocalServer
 from antitype_local.audio import pcm_wav, read_wav
 from playwright.sync_api import sync_playwright
-brain=Mock();brain.reply.return_value='I am running locally. How can I help?'
+brain=Mock();brain.stream.side_effect=lambda messages,cancel:iter(['I am running locally. ','How can I help?'])
 stt=Mock(side_effect=None)
 def transcribe(audio):
     pcm,rate=read_wav(audio,25)

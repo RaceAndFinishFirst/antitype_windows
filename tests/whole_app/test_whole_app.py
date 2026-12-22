@@ -104,8 +104,10 @@ class WholeApp(WholeAppTest):
         self.expect_state("Ready")
 
     def test_hands_free_joins_a_question_with_a_pause_in_it(self):
-        self.open_app(microphone(silence(2), say(WEATHER), silence(1.5), say(STORY), silence(60)))
-        self.ollama.delay = 6  # still thinking when the person goes on talking
+        # The pause is long enough for the first half to reach the model, even on
+        # a slow machine, and the model is still thinking when the person goes on.
+        self.open_app(microphone(silence(2), say(WEATHER), silence(4), say(STORY), silence(60)))
+        self.ollama.delay = 10
         self.page.locator("#hands-free").check()
         self.expect_messages("user", [f"{WEATHER} {STORY}"], 30)
         self.expect_messages("assistant", ["".join(reply_of(2))])

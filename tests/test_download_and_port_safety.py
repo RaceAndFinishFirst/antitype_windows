@@ -78,7 +78,7 @@ class LockFileTests(unittest.TestCase):
                 packages = re.split(r"\n(?=[a-z])", text)[1:]
                 self.assertTrue(packages)
                 for package in packages:
-                    self.assertRegex(package, r"^[a-z0-9.-]+(==\S+| @ https://github\.com/\S+/[0-9a-f]{40}\.zip) \\\n    --hash=sha256:[0-9a-f]{64}")
+                    self.assertRegex(package, r"^[a-z0-9.-]+(==\S+| @ https://(?:github\.com/\S+/[0-9a-f]{40}\.zip|pypi\.nvidia\.com/\S+\.whl)) \\\n    --hash=sha256:[0-9a-f]{64}")
 
 
 class PortTests(unittest.TestCase):

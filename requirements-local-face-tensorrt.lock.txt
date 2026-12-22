@@ -1,6 +1,7 @@
 # Exact versions and SHA-256 hashes for 64-bit Windows and Python 3.12. Do not edit by hand.
 # To update, see "Pinned downloads" in docs/PROJECT_GUIDE.md.
-# The libs package is a small stub that downloads NVIDIA's library from pypi.nvidia.com while it installs.
+# The libs package comes straight from NVIDIA. The one on PyPI only downloads this same file while it installs,
+# without pip's hash check or retries.
 tensorrt==11.5.0.63 \
     --hash=sha256:291965245b3b283eb11eafcf43cab4ca5352d9a734e9cf91d4c17522d799967a
 tensorrt-cu13==11.5.0.63 \
@@ -31,5 +32,5 @@ tensorrt-cu13-bindings==11.5.0.63 \
     --hash=sha256:f33ec48e513dc3c68a075b109f50893c06968d42a615b6b05047345fda39ca0f \
     --hash=sha256:f72d2816c742d2100fc2f7919a7f1b64ee17a605a6393d5802be24111c4ac47e \
     --hash=sha256:fb210dd6fd291c57c449f18a4ae5fffd1ccd6598bd2ccc420e51d253fbb9d16a
-tensorrt-cu13-libs==11.5.0.63 \
-    --hash=sha256:6d385462778b233d5a3fdbddd20fba37a0500d1a9aaa6ef06a17e7a40f715dfe
+tensorrt-cu13-libs @ https://pypi.nvidia.com/tensorrt-cu13-libs/tensorrt_cu13_libs-11.5.0.63-py3-none-win_amd64.whl \
+    --hash=sha256:d656f2e523e822993915ef8d7b70557afab69182f19315ddc8c326eacef2d645

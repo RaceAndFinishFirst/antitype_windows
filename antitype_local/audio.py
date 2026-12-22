@@ -86,6 +86,11 @@ def cuda_check(minimum: float = 4.5, *, kernel: bool = False):
     return torch, {"gpu": torch.cuda.get_device_name(0), "free_gib": round(free/GIB, 2), "total_gib": round(total/GIB, 2)}
 
 
+def whisper_threads(logical: int | None) -> int:
+    """About one thread per real core, between faster-whisper's own 4 and the 8 that were faster on an i7-12700."""
+    return min(8, max(4, (logical or 0) // 2))
+
+
 class WhisperSTT:
     def __init__(self, cfg: LocalConfig):
         self.cfg, self.model = cfg, None
@@ -105,7 +110,7 @@ class WhisperSTT:
         offline_environment()
         from faster_whisper import WhisperModel
         self.model = WhisperModel(str(path), device="cpu", compute_type="int8", local_files_only=True,
-                                  cpu_threads=self.cfg.whisper_threads)
+                                  cpu_threads=self.cfg.whisper_threads or whisper_threads(os.cpu_count()))
 
     def transcribe(self, wav: bytes) -> str:
         pcm, _ = read_wav(wav, self.cfg.max_recording_seconds)

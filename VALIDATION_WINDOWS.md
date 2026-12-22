@@ -217,6 +217,21 @@ Run on 2026-12-22 on the same PC with `tests/benchmark_conversation.py --voice q
 
 Not tested: a real person's photo, lip sync judged by eye and ear, and a microphone.
 
+## Speech recognition with more processor threads
+
+Run on 2026-12-22 on the same PC (Core i7-12700). Whisper used 4 threads, its library's default. On a 5-second clip on its own, it took 1.8 to 2.0 s with 4 threads, 1.5 to 1.8 s with 6, 1.4 to 1.8 s with 8 and 1.2 to 1.6 s with 12, and heard the same words every time.
+
+In full conversations with `tests/benchmark_conversation.py --voice kokoro --model qwen3:4b-instruct`, the warm medians were:
+
+| Threads | Recognition, 2 runs | First speech, 2 runs |
+| --- | ---: | ---: |
+| 4 | 1.94 and 1.93 s | 3.70 and 3.76 s |
+| 8 | 1.66 and 1.46 s | 3.56 and 3.10 s |
+
+- No reply had a silence inside it. Antitype now picks 4 to 8 threads from the number of processor cores. 12 threads were not tried in a conversation.
+- With the cloned voice, the face and 8 threads, the one undisturbed run started speaking after 4.4 s (warm median). These times are slower than earlier ones on this page. Other programs were using the PC, which may be why.
+- **A shorter opening piece looks promising but is not in use.** With the cloned voice and face, `--first-piece 40` started after 3.5 and 3.6 s without silences, but one of its six warm questions took 8.2 s for an unknown reason. It needs a repeat on a quiet PC, and someone to listen to it.
+
 ## Silences inside spoken replies on the RTX 3060
 
 Run on 2026-12-22 on the same PC with `tests/benchmark_conversation.py --model qwen3:4b-instruct`, a synthetic reference voice and the sample portrait. Each run asks the same 4 questions. A silence is time between the end of one spoken piece and the arrival of the next.

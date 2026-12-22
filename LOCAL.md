@@ -65,7 +65,7 @@ Antitype's local profile is English-only: Faster-Whisper is given `language="en"
 
 ### Live conversation
 
-- **Faster replies.** The answer is spoken piece by piece while the model is still writing it. The first piece can be a single clause; later pieces are whole sentences of at most `max_chunk_chars`. This works with `-Voice qwen` too, unless `release_after_turn` is on.
+- **Faster replies.** The answer is spoken piece by piece while the model is still writing it. A long first sentence is split so that speech starts early, very short sentences are spoken together, and no piece is longer than `max_chunk_chars`. That way each piece should be ready before the last one has been heard. This works with `-Voice qwen` too, unless `release_after_turn` is on.
 - **Interrupting.** Press **Interrupt**, send a new message, press **Record voice**, or just start talking in hands-free mode. Sound stops at once and Ollama stops generating. The voice finishes the one piece it is working on in the background. The conversation history keeps only the part of the answer you heard.
 - **Hands-free.** Tick **Hands-free** to keep the microphone open. Speech starts a recording and a pause of `end_silence_ms` (700 by default, in `[speech]`) sends it. If you carry on before the reply starts, both parts are sent as one question. Speech is found by loudness alone, so a loud sudden noise can count as speech. Interrupting a spoken reply needs louder, longer speech, to keep the speakers from interrupting it; headphones work best.
 - **Warm start.** `-Preload` now also loads Whisper and the Kokoro or Qwen voice.

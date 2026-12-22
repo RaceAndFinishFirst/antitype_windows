@@ -31,7 +31,7 @@ PHONE_STATIC = {"/phone.js": ("phone.js", "application/javascript; charset=utf-8
 BEFORE_PAIRING = {"/pair.js", "/phone.css", "/styles.css"}
 GET_API = {"/api/status", "/api/progress"}
 # Named one by one, so that routes added to the PC page never reach the phone by accident.
-POST_API = {"/api/turn/stream", "/api/interrupt", "/api/reset", "/api/partial", "/api/partial/reset",
+POST_API = {"/api/turn/stream", "/api/interrupt", "/api/reset", "/api/partial", "/api/partial/reset", "/api/face/cancel",
             "/api/stage/report"}  # lets the filming stage follow a phone call
 
 
@@ -134,7 +134,7 @@ class PhoneServer(LocalServer):
     """Shares the conversation with the PC page, with its own token and fewer routes."""
 
     def __init__(self, main: LocalServer, access: Access, pairing: Pairing, port: int):
-        super().__init__(main.conversation, port)
+        super().__init__(main.conversation, port, face=main.face)
         self.RequestHandlerClass = PhoneHandler
         self.telemetry = main.telemetry
         self.access, self.pairing = access, pairing
@@ -181,7 +181,7 @@ class PhoneHandler(Handler):
         elif self.path in PHONE_STATIC:
             name, content_type = PHONE_STATIC[self.path]
             self._send(200, (WEB/name).read_bytes(), content_type)
-        elif self.path in STATIC or self.path in GET_API:
+        elif self.path in STATIC or self.path in GET_API or self.path.startswith("/api/face/"):
             super().do_GET()
         else:
             self._json(404, {"error": "Not found."})

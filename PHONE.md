@@ -34,6 +34,7 @@ Start Antitype with `-Phone`, open the bookmark, tap **Call** and allow the micr
 - Keep the page open. Locking the phone or switching apps ends the call. The screen stays on by itself during a call.
 - In a noisy place, open **Type or record instead** and use **Record voice**, which sends only when you stop it. Headphones also help.
 - To stop Safari asking about the microphone each time, open the page menu in the address bar, then the website settings, and set Microphone to Allow.
+- With the [lifelike face](FACE_LOCAL.md) running (`-Face`), the phone shows it too. It uses much more data than the robot, so tap **Show robot** on a slow connection.
 - The phone and the PC page share one conversation, and only one can be answered at a time.
 
 ## Turn it off

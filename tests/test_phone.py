@@ -113,6 +113,12 @@ class PhoneHttpTests(PhoneCase):
         self.assertEqual(self.request("/api/face/status", cookie=cookie, X_Local_Token="bad")[0], 403)
         self.assertEqual(self.request("/api/face/cancel", {"through": 1}, cookie=cookie)[0], 200)
 
+    def test_allowed_routes_are_a_deliberate_choice(self):
+        # Before adding one, check that a phone should reach it: never saved memory or computer control.
+        self.assertEqual(phone.GET_API, {"/api/status", "/api/progress"})
+        self.assertEqual(phone.POST_API, {"/api/turn/stream", "/api/interrupt", "/api/reset", "/api/partial", "/api/partial/reset",
+                                          "/api/face/cancel", "/api/stage/report"})
+
     def test_other_routes_are_closed(self):
         cookie, _ = self.pair()
         for path, body in (("/api/turn", {"message": "Hi"}), ("/api/persona", {}), ("/api/memory/clear", {}), ("/api/personal", None), ("/../phone.py", None)):

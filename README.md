@@ -15,7 +15,18 @@ https://github.com/user-attachments/assets/04f800ae-2382-404c-a758-7063b24bd3f9
 * **Brain and eyes:** Use Sonnet 5.5 via the Claude API to track tasks and inspect the computer screen
 * **Safety and privacy:** Antitype has a kill switch, configrable blocked apps, and token authentication
 
-> Currently available for macOS.
+> The full version, including computer use, is for macOS. There are also two Windows versions, described below.
+
+## Windows (NVIDIA RTX 3060, 12 GB)
+
+This fork adds two Windows versions. Neither can control the computer yet.
+
+| Version | What it does | Guide |
+|---|---|---|
+| **Local** | Runs entirely on your PC, with no accounts or API keys. Turn-based chat with an animated robot avatar. | [LOCAL.md](LOCAL.md) |
+| **Cloud** | The original app with your face and voice, using Claude, Anam and LiveKit. Not yet run end to end on Windows. | [WINDOWS.md](WINDOWS.md) |
+
+Start with the [project guide](docs/PROJECT_GUIDE.md) for setup, test results, what is still open, and how changes get checked and merged. The rest of this page covers the original macOS app.
 
 ## Prerequisites
 

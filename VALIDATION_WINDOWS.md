@@ -1,0 +1,137 @@
+# Windows hardware validation — 2026-12-21
+
+## Environment and source recovery
+
+- Target: Windows, NVIDIA GeForce RTX 3060 (12,288 MiB), driver 621.40, NVIDIA-SMI reports CUDA UMD 13.5. Python 3.12, Ollama 0.40.18, Node and FFmpeg are installed. Approximately 72 GiB disk space was free before setup.
+- The initial workspace was an older Windows source snapshot, without `.git`. Direct GitHub Git access failed to resolve the host in the restricted execution session. The draft PR #1 head `85e5f297c54fe83c69190ef2c4ffe36397c158e8` was recovered into a separate `local-first-phases-1-4` directory via the GitHub connector: all 56 tracked blobs were verified against their original Git SHA-1 and size before writing. Existing files and the original virtual environment were not overwritten.
+- The dedicated Ollama server successfully reported cloud mode disabled and detected the RTX 3060 as CUDA compute capability 8.6. Its shared existing model store contained `qwen2.5:3b` (Q4_K_M, 3.1B parameters); the requested `qwen3:4b` was not present. The existing model was tested explicitly, without silently switching the default configuration.
+
+## Actual performance
+
+Initial real Antitype Ollama client turn: `qwen2.5:3b` answered the test prompt in 63.5 seconds. Ollama reported CUDA buffers and the model load. No paid API was used.
+
+A separate controlled cold/warm comparison used the same local model, 2,048 context tokens, 8 maximum output tokens, temperature 0 and two short prompts. Before the warm call, `/api/ps` reported size and size_vram both 2,085,974,179 bytes (about 1.94 GiB), confirming full GPU placement.
+
+| Metric | Cold turn | Warm turn |
+| --- | ---: | ---: |
+| Client wall time | 61.521 s | 2.989 s |
+| Ollama model load | 24.539 s | 0.006 s |
+| Prompt evaluation | 28.367 s | 2.863 s |
+| Output evaluation | 8.612 s | 0.102 s |
+| Output tokens | 4 | 4 |
+
+The warm test retained the model for two minutes and requested immediate unload on the final turn. The 20.6x improvement applies to these short samples only; it includes first-run GPU warm-up, not solely model loading. It is not a conversational latency guarantee or a Qwen3 benchmark. The application now keeps the language model warm for up to two minutes by default in system-voice/text mode, with a validated 0–300-second setting; CUDA cloning always forces `keep_alive=0` to preserve headroom. The dedicated server is stopped after validation.
+
+## Changes and automated evidence
+
+- Fixed native Python argument quoting for Windows PowerShell 5.1 in setup and launch scripts, which previously failed with `NameError: name 'P' is not defined` before dependency installation.
+- Added dependency-free `-TextOnly` setup and explicit installed-model selection, `-Smoke` and `-NoBrowser` launcher switches. The local CLI can smoke-test an actual text/audio turn, report timings without printing conversational content and fail if requested audio does not validate; standalone voice testing supports system or Qwen providers.
+- Added short metadata-request timeouts, malformed Ollama JSON error handling, and disabled automatic model-store pruning in the dedicated launcher.
+- Added tests for bounded warm retention, CUDA voice unload, the CLI smoke report including WAV validity and speech failures, and malformed server responses.
+- Final test run: 27/27 local-runtime automated tests passed; Python and JavaScript syntax checks and all four Windows PowerShell script parser checks passed. The actual `start-local.ps1 -Smoke -Voice off -Model qwen2.5:3b` command completed successfully on the target machine with a 59.342-second cold text turn and clean server shutdown.
+
+## Initial hardware gates (before the connected installation)
+
+| Gate | Result |
+| --- | --- |
+| Windows/Python compatibility | Passed isolated text-only setup on Windows PowerShell 5.1 |
+| NVIDIA device discovery | Passed |
+| Local Ollama CUDA inference | Passed with cached Qwen2.5 3B; Qwen3 4B not yet tested |
+| Text-only HTML/API and mocked runtime | Automated tests pass; real interactive browser still unverified |
+| CPU Faster-Whisper | Blocked: package installation returned no matching distribution from the restricted session, and model weights were absent |
+| CUDA PyTorch / Qwen3 TTS | Not installed; reference audio and transcript also needed |
+| System SAPI | Failed: `System.Speech` threw `NullReferenceException` during voice enumeration and WAV output setup despite registered David/Zira voice tokens. Recheck in unrestricted interactive Windows; do not assume the machine lacks voices. |
+| Microphone | Not validated; no recording or personal voice data captured |
+| WebGL avatar | Not validated; installed Chrome headless process exited without DOM output, and Playwright is unavailable |
+| Offline isolation | Ollama cloud-disabled flag and local endpoint verified; physical network-disconnect test not performed |
+
+Direct GitHub DNS access and package-index installation were unavailable in the managed session. This is a limitation of the observed execution environment, not proof that the user's normal PowerShell cannot access those services. First-time package and model installation require ordinary connected PowerShell access; after setup no mandatory cloud API is required. Do not merge the draft into `main` until the remaining gates are tested.
+
+## Follow-up: connected installation and actual speech backend tests
+
+The user ran the installer in ordinary Windows PowerShell. The first Whisper download was interrupted mid-transfer; rerunning setup completed the download and Ollama verified the Qwen3 digest. `pip check` now passes. The installed speech environment includes faster-whisper 1.2.1, CTranslate2 4.9.4, and a complete 483,546,902-byte Whisper Small model. The Qwen3 4B manifest is present.
+
+- Actual Whisper Small CPU INT8 transcription of a 4.665-second synthetic English sentence: 4.840 s cold and 2.213 s warm; the words were correctly recognized, with punctuation normalized. No microphone or personal recordings were used.
+- FFmpeg 9.1's installed libflite filter generated the synthetic PCM16 16 kHz audio in 0.123 s. SAPI still failed in the managed session. An explicit `flite` CPU voice provider now offers a basic local English fallback; its speech is not realistic voice cloning. Input text is passed only via a fixed-name file in a private temporary directory and safely removed afterwards.
+- Qwen3 4B (Q4_K_M) was successfully loaded entirely onto the RTX 3060, with `/api/ps` reporting size and size_vram both 2,876,160,081 bytes (about 2.68 GiB). Cloud-disable and CUDA discovery verified. A raw 8-token warm generation took 0.143 s, but consisted of unfinished reasoning and is **not** a valid conversational benchmark.
+- The installed Qwen3 template opens a thinking block even when `think=False`. Soft `/no_think` and hard-prefix experiments did not reliably suppress it. With `think=True`, the API returned reasoning separately and a final answer. A bounded 768-token generation returned `LOCAL OK.` in 55.764 s cold and answered a different question in 6.066 s warm. These remain controlled samples, not a conversational latency guarantee. The client now uses separated thinking for the original Qwen3 family only, applies a bounded additional generation allowance, discards reasoning, rejects length-exhausted turns, and keeps ordinary reply text capped. No reasoning is persisted or synthesized by the repaired runtime.
+  - Reference: [Qwen thinking controls](https://qwen.readthedocs.io/en/latest/inference/transformers.html) and [Ollama thinking output](https://docs.ollama.com/capabilities/thinking). The behavior above was verified on the installed version and template rather than assuming the soft switch works.
+- New smoke-test validation requires the expected answer and, with `-SyntheticAudio`, recognizable input and valid selected voice output. This catches incomplete reasoning or incorrect answers rather than crediting any nonempty response as success.
+- **Full synthetic voice pipeline passed:** `start-local.ps1 -Smoke -Voice flite -SyntheticAudio` with the installed default Qwen3 4B returned exit 0 and reported transcription, brain and voice all passed. Cold timings: Whisper 3.977 s, Qwen3 55.493 s, Flite 0.068 s, total 59.537 s. The response was the expected 10-character answer; its WAV was 1.31 seconds at 16 kHz. The launcher stopped its dedicated server on completion. This verifies the actual local pipeline, not the browser or physical microphone.
+- 33/33 automated tests pass; Python and JavaScript syntax and the four PowerShell script parser checks pass.
+
+The physical microphone, browser playback, avatar visual rendering, offline network-disconnect test and CUDA Qwen3 TTS voice cloning remain open. The user does not need to redownload the installed Whisper or Qwen3 models.
+
+## Live processing telemetry follow-up
+
+- The conversation runtime now exposes a thread-safe phase and elapsed-time snapshot independent of the inference lock. A launch-token-protected `/api/progress` endpoint adds cached read-only NVIDIA GPU 0 memory/utilization and Ollama model residency. Hardware or server failures are represented as unavailable, not as false zero usage; telemetry probes have two-second timeouts and do not load or change the model.
+- The dashboard shows actual VRAM usage (used/total GiB, including other processes), compute utilization when reported, model residency and an indeterminate activity bar for model preparation, answer generation, transcription and voice synthesis. The bar is not an estimated model-load completion percentage. It polls in the background without overlapping requests and slows polling when the browser is hidden.
+- Tests validated measured GPU data, malformed or unavailable telemetry, model state and caching, token/Host/Origin protections, and concurrent phase reporting during a held inference request. All 39 local-runtime tests, Python compilation and JavaScript syntax checks passed. A real `nvidia-smi` sample from this PC reported 967 of 12,288 MiB on the RTX 3060. Visual confirmation in the interactive browser is still pending; the existing running session was intentionally not restarted.
+- The user reported no physical microphone or webcam. Typed conversation, audio playback and procedural avatar do not require them; physical microphone verification is deferred until hardware is available.
+
+## English-only speech profile
+
+- Fixed Whisper to English (`language="en"`, `task="transcribe"`) instead of calculating language probabilities on each recording. The assistant is prompted to respond in English; SAPI selects an enabled English voice; Qwen TTS synthesizes with an explicit English language setting. Flite was already English-only. The multilingual Whisper model already downloaded is reused.
+- On this PC, a controlled A/B test used the same warmed Whisper Small CPU INT8 model and a 6.260-second Flite-generated English phrase. Automatic language detection took 2.735 and 2.700 seconds (mean 2.718 seconds); fixed English took 1.512 and 1.466 seconds (mean 1.489 seconds). Fixed English was about 45.2% shorter in this small test. Both modes returned identical transcripts, including minor errors in recognizing the synthetic pronunciation of the project name. This is not an accuracy guarantee or a generalized performance claim. Cold fixed-English measured 4.441 seconds. The auto-detection log was absent in fixed-English runs; the language probability 1.0 reflects the specified language, not measured detection confidence.
+- All 41 baseline automated tests passed, including English language selection and mocked Qwen voice generation. PowerShell syntax passed. Actual SAPI remains unverified in the managed session and CUDA Qwen TTS is still not installed; no GPU model or microphone was used for this test.
+
+## Provisional live transcription: actual CPU hardware gate
+
+- Implemented a bounded, authenticated `/api/partial` endpoint that reuses local Whisper for provisional recognition of an accumulated recording snapshot. It never invokes Ollama, synthesizes audio, changes conversation history, or stores recordings. It serializes access with final turns, rate-limits preview starts, and returns an empty provisional text for silence/no detected speech. Only the authoritative `/api/turn` performs a full transcription and calls the language model.
+- `tests/hardware_live_preview.py` generated a 4.665-second synthetic English phrase with local Flite and posted growing 2-, 4- and 4.665-second audio snapshots to a real ephemeral loopback server. Using actual Whisper Small CPU INT8 with fixed English, cold preview took 2.445 s, warm previews 1.171 s and 1.258 s, and authoritative final transcription 1.220 s. The recognized text grew from the first sentence fragment to the full correct phrase. Previews left history untouched and invoked no brain; the final turn invoked a mocked brain once (no actual GPU model started during this isolated test). The hardware gate passed.
+- This is periodically updated, revisable transcription, not a streaming-native ASR model or a verified physical microphone session. The final transcript remains authoritative. The user currently has no microphone or webcam; synthetic testing is not proof of browser microphone capture or live audio quality.
+
+- Final integrated regression: all 41 baseline runtime tests, eight preview endpoint tests and ten Node mocked-browser lifecycle tests passed (59 automated tests), along with Python compilation, JavaScript syntax, and the benchmark harness self-test. Mocked browser cases cover explicit capture, revisable previews, recording limits, legacy server fallback, stopping and disconnect, preview deadline, explicit 409 retry, bounded rejected-audio recovery, and no retry on ambiguous failure.
+- Repeated the actual CPU hardware gate after backend hardening: cold 2-second preview 2.814 s, warm 4-second preview 1.303 s, warm 4.665-second preview 1.464 s, final 1.323 s, correct final phrase. Real browser rendering and capture remain unvalidated. See `LIVE_TRANSCRIPTION_PLAN.md` for the offline streaming-provider benchmark and `VOICE_PROVIDER_PLAN.md` for the reference-free speech synthesis proposal; neither optional provider is installed or approved as a default.
+
+## Optional Kokoro voice and Sherpa captions: real models
+
+Run on 2026-12-21 on the same RTX 3060 PC, in the existing local installation. Its files matched PR #1 commit `fe4faa1`. All speech was synthetic; no physical microphone was used.
+
+- **Setup passed.** `setup-local-windows.ps1 -OptionalOnly -WithKokoro -WithSherpa` installed sherpa-onnx 1.12.28, downloaded both models and passed their integrity checks. `pip check` reported no conflicts.
+- **Kokoro passed for the four American voices.** Whisper Small read back one sentence from each of `af_bella`, `am_michael` and `am_onyx`, and three from `af_heart`. The only error was one spelling of "Antitype". For `af_heart`, the first sentence took 2.75 s including model load (4.06 s in an earlier separate `test-voice` run). Warm sentences took 1.20-1.40 s for 3.08-3.63 s of audio (real-time factor 0.38-0.39). The worker process used about 639 MB of RAM.
+- **`bf_emma` failed, and is now fixed.** Every request raised `Failed to set eSpeak-ng voice`. The runtime rejects the language `en-gb` with this bundle and accepts `en-gb-x-rp`, which the provider now uses. The mocked tests had expected `en-gb`, so they did not catch it. With the fix, Whisper read back three `bf_emma` sentences without errors.
+- **Sherpa passed.** `tests/benchmark_streaming_stt.py` simulates audio arriving in real time, starting from a cold process:
+
+| Clip and provider | First preview | Processing time | Word error rate of the provider's own final text |
+| --- | ---: | ---: | ---: |
+| Flite sentence, 5.455 s, Sherpa | 2.155 s | 0.288 s | 16.7% |
+| Flite sentence, 5.455 s, Whisper | 5.207 s | 6.986 s | 0% |
+| Kokoro question, 4.512 s, Sherpa | 1.982 s | 0.216 s | 0% |
+| Kokoro question, 4.512 s, Whisper | 4.974 s | 4.805 s | 0% |
+
+Sherpa's processing time excludes about 2 s of model loading; Whisper's includes it. Sherpa captions are uppercase and unpunctuated. Whisper still writes the submitted transcript.
+
+- **The full application passed.** `start-local.ps1 -Voice kokoro -Preview sherpa -Preload -NoBrowser` was driven through its real page in headless Chrome, with a WAV file as the microphone and the real Qwen3 4B model. Both runs showed live captions, answered correctly and reached the Speaking state, with no page errors or remote page requests. The WebGL avatar rendered. Qwen3 preload took 6.0 s; total GPU memory in use afterwards was 4,261 of 12,288 MiB, including other programs.
+
+| Measurement | First recording | Second recording |
+| --- | ---: | ---: |
+| First caption after recording started | 4.4 s | 2.1 s |
+| Stop recording to spoken reply | 9.8 s | 6.2 s |
+| Whisper final transcription | 3.4 s | 1.2 s |
+| Qwen3 answer | 2.6 s | 3.5 s |
+| Kokoro speech | 3.7 s | 1.5 s |
+
+These are single samples, not performance guarantees. Still open: a physical microphone, audible playback through speakers (Chrome was muted), a run with the network disconnected, and Qwen voice cloning.
+
+## Language model choice: qwen3:4b against qwen3:4b-instruct
+
+Run on 2026-12-22 on the same RTX 3060 PC, with typed questions and no speech. Each model gave 30 answers: ten short questions without a persona, and twice with a made-up one.
+
+| Model | Ended in the generation-limit error | Time per successful answer |
+| --- | ---: | ---: |
+| `qwen3:4b` (reasons first) | 8 of 30 | 1.6-11 s |
+| `qwen3:4b-instruct` | 0 of 30 | 0.1-0.6 s |
+
+Other programs may have been using the PC, so the times are approximate. `qwen3:4b-instruct` is now the default. It invents more detail when given a persona, and likes emojis, which are now left out of speech. Speech timings with this model are still to be measured.
+
+## Personality and saved memory: real models
+
+Run on 2026-12-22 on the same RTX 3060 PC with `tests/hardware_personality.py`: typed questions, a made-up person, no speech. Each run asks 11 short questions; "Remember that..." gets a fixed reply, so 10 reach the model.
+
+- **Memory passed.** In every run where the model answered, it recalled the saved note ("When is my sister visiting?") and an earlier exchange ("What kind of engine did we say the boat needs?") after being reloaded from disk.
+- **`qwen3:4b` is not reliable for this.** 8 of 30 model answers ended in the generation-limit error, 2 of them in the 10 without a personality.
+- **`qwen3:4b-instruct` gave no errors** in 80 model answers over two rounds, each taking 0.1 to 0.8 s.
+- **`qwen3:4b-instruct` invents details, and this is still open.** Told only "I have a dog called Biscuit", it gave the dog a breed and habits, and brought it up in 23 of 36 replies that did not ask about pets. A listed catchphrase appeared in 18 of 40 replies. A stricter prompt did not fix either.
+
+Commits tested: `edf7c9e` (both models) and `cb03efe` (`qwen3:4b-instruct` only). Later commits moved the files out of the project folder and merged other work, and were checked with automated tests and a stand-in model only.

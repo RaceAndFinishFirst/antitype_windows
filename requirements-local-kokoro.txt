@@ -1,0 +1,6 @@
+# Optional reference-free ONNX CPU TTS. Separate from mandatory local setup.
+# 1.x API still supports the v1.0 Kokoro bundle's eSpeak NG data_dir;
+# newer sherpa-onnx 2.x has a different phonemization integration.
+# Upstream runtime/dependency/model notices require review before redistributing it.
+sherpa-onnx==1.12.28
+numpy>=1.26,<3

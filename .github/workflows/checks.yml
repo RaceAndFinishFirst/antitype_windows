@@ -36,8 +36,11 @@ jobs:
 
       # No GPU, microphone or model weights here: the tests use mocked backends.
       - name: Install the local runtime's requirements
-        if: hashFiles('requirements-local.txt') != ''
-        run: python -m pip install -r requirements-local.txt
+        if: hashFiles('requirements-local.lock.txt') != ''
+        # The lock files hold exact versions and hashes, as on a real installation.
+        run: |
+          python -m pip install --require-hashes -r requirements-local.lock.txt
+          python -m pip install --require-hashes --dry-run -r requirements-local-optional.lock.txt
 
       - name: Compile all Python files
         run: python -m compileall -q antitype spikes tests
@@ -50,6 +53,9 @@ jobs:
         env:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
+          # Lets test_windows_hands.py move the mouse and type. Safe here only
+          # because this machine is thrown away afterwards.
+          ANTITYPE_DESKTOP_TESTS: "1"
         run: |
           shopt -s nullglob
           modules=()

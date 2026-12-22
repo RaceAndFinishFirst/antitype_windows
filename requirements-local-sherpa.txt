@@ -1,0 +1,3 @@
+# Optional CPU streaming English captions. Explicit setup only; default uses Whisper.
+-r requirements-local.txt
+sherpa-onnx==1.12.28

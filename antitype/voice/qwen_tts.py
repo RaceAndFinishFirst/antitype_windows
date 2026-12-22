@@ -10,10 +10,12 @@ from pathlib import Path
 import threading
 import time
 import uuid
+import sys
 
 from livekit.agents import APIConnectOptions, DEFAULT_API_CONNECT_OPTIONS, tokenize, tts
-import mlx.core as mx
-from mlx_audio.tts.utils import load_model
+if sys.platform != "win32":
+    import mlx.core as mx
+    from mlx_audio.tts.utils import load_model
 import numpy as np
 import soundfile as sf
 
@@ -423,6 +425,10 @@ class QwenVoiceSynthesizer:
             finally:
                 if state.get("early_stop"):
                     self._reset_decoder()
+
+
+if sys.platform == "win32":
+    from antitype.voice.qwen_cuda import CudaQwenVoiceSynthesizer as QwenVoiceSynthesizer
 
 
 class QwenLiveKitTTS(tts.TTS):

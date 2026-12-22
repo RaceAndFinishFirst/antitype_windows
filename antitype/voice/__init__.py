@@ -1,5 +1,10 @@
 """Local voice synthesis adapters."""
 
-from .qwen_tts import QwenLiveKitTTS, QwenVoiceSynthesizer, wrap_livekit_tts
-
 __all__ = ["QwenLiveKitTTS", "QwenVoiceSynthesizer", "wrap_livekit_tts"]
+
+
+def __getattr__(name):
+    if name in __all__:
+        from . import qwen_tts
+        return getattr(qwen_tts, name)
+    raise AttributeError(name)

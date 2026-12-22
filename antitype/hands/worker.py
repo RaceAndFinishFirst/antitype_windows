@@ -6,17 +6,15 @@ import asyncio
 import base64
 import logging
 import time
-from typing import Any
+from typing import Any, TYPE_CHECKING
 
 import anthropic
 
 from antitype.bus import InMemoryTaskBus
 from antitype.config import AnthropicConfig, resolve_env
-from antitype.hands.desktop import (
-    BlockedAppError,
-    DesktopHaltedError,
-    MacDesktopController,
-)
+from antitype.hands.errors import BlockedAppError, DesktopHaltedError
+if TYPE_CHECKING:
+    from antitype.hands.desktop import MacDesktopController
 
 logger = logging.getLogger(__name__)
 

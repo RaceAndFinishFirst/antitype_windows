@@ -6,6 +6,7 @@ from dataclasses import dataclass, field, fields
 import logging
 import os
 from pathlib import Path
+import sys
 import tomllib
 from typing import Any, TypeVar
 
@@ -40,12 +41,17 @@ class VoiceConfig:
     streaming_interval: float = 0.32
     sample_rate: int = 24000
     max_tokens: int = 1024
+    device: str = "cuda:0"
+    min_free_vram_gib: float = 5.0
+    max_chunk_chars: int = 160
 
 
 @dataclass(frozen=True)
 class SttConfig:
     model: str = "mlx-community/whisper-large-v3-turbo"
     vad_silence_ms: int = 350
+    device: str = "cpu"
+    compute_type: str = "int8"
 
 
 @dataclass(frozen=True)
@@ -168,11 +174,26 @@ def load_config(
     resolved_dotenv = dotenv_path if dotenv_path is not None else (base_dir / ".env")
     load_dotenv_file(resolved_dotenv)
     raw = tomllib.loads(resolved_cfg.read_text(encoding="utf-8"))
+    voice = raw.get("voice", {})
+    stt = raw.get("stt", {})
+    if sys.platform == "win32":
+        # The platform-specific checkpoints are not interchangeable with MLX files.
+        voice = {
+            **voice,
+            "model": "Qwen/Qwen3-TTS-12Hz-0.6B-Base",
+            "max_tokens": 384,
+            **raw.get("windows", {}).get("voice", {}),
+        }
+        stt = {
+            **stt,
+            "model": "Systran/faster-whisper-small",
+            **raw.get("windows", {}).get("stt", {}),
+        }
     return AntitypeConfig(
         livekit=_build_section(LiveKitConfig, "livekit", raw.get("livekit", {})),
         anthropic=_build_section(AnthropicConfig, "anthropic", raw.get("anthropic", {})),
-        voice=_build_section(VoiceConfig, "voice", raw.get("voice", {})),
-        stt=_build_section(SttConfig, "stt", raw.get("stt", {})),
+        voice=_build_section(VoiceConfig, "voice", voice),
+        stt=_build_section(SttConfig, "stt", stt),
         avatar=_build_section(AvatarConfig, "avatar", raw.get("avatar", {})),
         ui=_build_section(UiConfig, "ui", raw.get("ui", {})),
         safety=_build_section(SafetyConfig, "safety", raw.get("safety", {})),

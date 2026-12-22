@@ -23,10 +23,23 @@ max_tokens = 1024
 model = "mlx-community/whisper-large-v3-turbo"
 vad_silence_ms = 350
 
+# Overrides applied only on Windows. Optimized for an RTX 3060 with 12 GiB VRAM.
+[windows.voice]
+model = "Qwen/Qwen3-TTS-12Hz-0.6B-Base"
+device = "cuda:0"
+max_tokens = 384
+max_chunk_chars = 160
+min_free_vram_gib = 5.0
+
+[windows.stt]
+model = "Systran/faster-whisper-small"
+device = "cpu"
+compute_type = "int8"
+
 [avatar]
 api_key_env = "ANAM_API_KEY"
 avatar_model = "cara-4"
-avatar_id = "c24ce91a-37e7-4322-9def-5190d4a1e770"  # data/avatar_snap.jpg (auto + widerPercent=30)
+avatar_id = "" # Set your own Anam avatar ID, or use ANAM_AVATAR_ID in .env.
 expressivity = 0.35
 custom_style_prompt = "Stay composed and seated back naturally at your desk with steady eye contact and subtle head movement."
 resume_false_interruption = false

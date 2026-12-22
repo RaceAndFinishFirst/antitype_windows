@@ -111,9 +111,9 @@ is not required for CPU Kokoro turns.
   preset/lexicon, no optional dependency download, bounded waveform conversion,
   required files, bad input/output and model release. These are not proof
   that the actual native engine works on this Windows PC. Isolation tests additionally exercise a spawned Windows worker, simulated native process exit, timeouts, malformed or oversized replies, recovery and explicit shutdown. The engine handles text/WAV over a bounded byte-only pipe, and the default synthesis deadline is 90 seconds (includes lazy load). A native process exit does not terminate the assistant dashboard.
-- The pinned API signatures, required phonemizer data and model metadata were checked against the upstream v1.12.28 source. The package and model were not installed/downloaded by the provider
-  implementation agent. Actual synthesis, intelligibility, audible quality,
-  dependency/API compatibility and cold/warm latency remain hardware gates.
+- The pinned API signatures, required phonemizer data and model metadata were checked against the upstream v1.12.28 source. Real
+  synthesis has since run on the target Windows PC; see VALIDATION_WINDOWS.md
+  for the results by voice.
 - First test the standalone sample, then compare typed dialogue with Flite or
   other installed voices. Record cold startup, warm model reuse, RTF,
   CPU/RAM use, and whether Ollama remains resident during the CPU turns.

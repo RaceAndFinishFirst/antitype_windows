@@ -1,0 +1,35 @@
+# Exact versions and SHA-256 hashes for 64-bit Windows and Python 3.12. Do not edit by hand.
+# To update, see "Pinned downloads" in docs/PROJECT_GUIDE.md.
+# The libs package is a small stub that downloads NVIDIA's library from pypi.nvidia.com while it installs.
+tensorrt==11.5.0.63 \
+    --hash=sha256:291965245b3b283eb11eafcf43cab4ca5352d9a734e9cf91d4c17522d799967a
+tensorrt-cu13==11.5.0.63 \
+    --hash=sha256:4c76804934c95650235d4d982d82a7778d5eac2b94455ab742c8bada9cfa252d
+tensorrt-cu13-bindings==11.5.0.63 \
+    --hash=sha256:024304d841006c99df59a69fd49aeca1a197b7b9b688b6e919cde1709bf2ec78 \
+    --hash=sha256:10389e4bfd7e3ad968afa0da9fc34dce6f2a4c3d1a90c5be91baf24a479d9a00 \
+    --hash=sha256:1430cfc89d77d23e9927fbb740d79dd769379707eced958bdcf0900f97d35488 \
+    --hash=sha256:1898dd3b3bd71ea99a5653c7a204342db7d18398bef1cf269cdc1b8f0ef602cb \
+    --hash=sha256:1e6f090034e9b4ad0ff119ecb03fe2b4d19c3d4d0523081c39a32a19ca3601e6 \
+    --hash=sha256:216cca2dba8916e3cbceb690d85f1a471533942e7cdf8d638333db8db0bf0d69 \
+    --hash=sha256:30a6be939e66418e3ad494f76eb07a4e91e52d4e553b988d650d67e2e8d78c22 \
+    --hash=sha256:3851f1c3e0038bdc51360d4633fc94116da1d7df3841d1b446cd88a0b756ec23 \
+    --hash=sha256:47e2e72339fb5360388edde49d572fcb55695816e6f788f6f58c919a36fd0cc2 \
+    --hash=sha256:515554ce00e122cd2583137fadbeed2383bdbdd29bd81dffae4435c7f793d2d3 \
+    --hash=sha256:7848584b512fac83419de39071ceb16efcfac9706e0909607892e1207a137ef6 \
+    --hash=sha256:83d42142046d39f51b42ccb6ec064f6280114585d9edbc80c9f1379714347564 \
+    --hash=sha256:8eb7921080c2db425986411b70b39b97fcd1cb363fca6521f794fcffcafae078 \
+    --hash=sha256:a0485052f56c0ffe1fab3784db3581e818fd5ad6ad5e1e41c1384cf95d31d8f6 \
+    --hash=sha256:a92154698ad0665896cad29974ef8d0b9f4fac8528bc9420e57a64b773eff3db \
+    --hash=sha256:bced8cc97dc521802057090c7d7fe86a48b8b59e07bec2abccb778a1ba0a6a42 \
+    --hash=sha256:be31c64e168ec607c9eba96b0ab57a61248239295ec25c9b77e0c83708b0d591 \
+    --hash=sha256:d0dcd7f07a7ab9f79e213805032f183b6ef0a2b1f300eb82b2dfd4a393cd183f \
+    --hash=sha256:d48850c8a189141eb059f87b4bc31d1dbe0004db65c4ee025319c0c26b96460c \
+    --hash=sha256:e19429cd72dfb5cf775973ef34b0225f84e436b60e30cded803b4b3b2dfbbf90 \
+    --hash=sha256:e57ac066bd5f07ae7e6d5e9960947c1117e7b68d8c210bfc8646806f1a4ca011 \
+    --hash=sha256:f2300990ad4036926b52510afe3d38d9a6b8a16c865c10afb6d380e14674add3 \
+    --hash=sha256:f33ec48e513dc3c68a075b109f50893c06968d42a615b6b05047345fda39ca0f \
+    --hash=sha256:f72d2816c742d2100fc2f7919a7f1b64ee17a605a6393d5802be24111c4ac47e \
+    --hash=sha256:fb210dd6fd291c57c449f18a4ae5fffd1ccd6598bd2ccc420e51d253fbb9d16a
+tensorrt-cu13-libs==11.5.0.63 \
+    --hash=sha256:6d385462778b233d5a3fdbddd20fba37a0500d1a9aaa6ef06a17e7a40f715dfe

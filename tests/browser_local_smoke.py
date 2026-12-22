@@ -2,7 +2,6 @@
 import os, sys, threading, math, array
 from pathlib import Path
 from unittest.mock import Mock
-from dataclasses import replace
 sys.path.insert(0,str(Path.cwd()))
 from antitype_local.config import LocalConfig
 from antitype_local.runtime import Conversation

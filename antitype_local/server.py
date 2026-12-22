@@ -66,6 +66,11 @@ class LocalServer(ThreadingHTTPServer):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
 
+    def handle_error(self, request, client_address):
+        # The browser drops connections whenever a page closes or a reply is interrupted.
+        if not isinstance(sys.exception(), ConnectionError):
+            super().handle_error(request, client_address)
+
 
 class Handler(BaseHTTPRequestHandler):
     server: LocalServer
@@ -91,11 +96,11 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def _send(self, code: int, body: bytes, content_type: str) -> None:
-        self._send_headers(code, content_type, len(body))
         try:
+            self._send_headers(code, content_type, len(body))
             self.wfile.write(body)
         except ConnectionError:
-            pass
+            pass  # The page closed before the answer was ready.
 
     def _json(self, code: int, body: dict):
         self._send(code, json.dumps(body, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")

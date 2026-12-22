@@ -15,10 +15,10 @@ $py = Join-Path $PSScriptRoot '.venv-face\Scripts\python.exe'
 if (-not (Test-Path -LiteralPath $py)) { Invoke-Checked -Exe $local -Arguments @('-m','venv','.venv-face') }
 Invoke-Checked -Exe $py -Arguments @('-m','pip','install','--upgrade','pip')
 Invoke-Checked -Exe $py -Arguments @('-m','pip','install','torch==2.5.1','--index-url','https://download.pytorch.org/whl/cu121')
-Invoke-Checked -Exe $py -Arguments @('-m','pip','install','-r','requirements-local-face.txt')
+Invoke-Checked -Exe $py -Arguments @('-m','pip','install','--require-hashes','-r','requirements-local-face.lock.txt')
 if (-not $NoTensorRT) {
     Write-Host 'Installing NVIDIA TensorRT, which is proprietary software under NVIDIA''s own license. Use -NoTensorRT to skip it.'
-    & $py -m pip install 'tensorrt==11.5.0.63'
+    & $py -m pip install --require-hashes -r requirements-local-face-tensorrt.lock.txt
     if ($LASTEXITCODE -ne 0) { Write-Warning 'TensorRT did not install. The face will use the slower PyTorch renderer.' }
 }
 Invoke-Checked -Exe $py -Arguments @('-P','antitype_local\face_worker.py','--download','data\local-models\talkinghead')

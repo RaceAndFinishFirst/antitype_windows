@@ -1,5 +1,7 @@
 # Antitype: reference-free English voice provider plan
 
+> **Kept for history.** The Kokoro voice recommended here is built and tested. For how it works now, see [KOKORO_LOCAL.md](../../KOKORO_LOCAL.md).
+
 Research date: 2026-12-21. Target: native 64-bit Windows, Python 3.12, NVIDIA RTX 3060 (12 GB VRAM). This is a proposed milestone, not an installed or hardware-validated implementation. No new provider, package, or checkpoint was downloaded during this research.
 
 ## Recommendation

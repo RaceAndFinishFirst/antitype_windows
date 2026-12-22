@@ -1,5 +1,7 @@
 # English live transcription — engineering plan
 
+> **Kept for history.** The Sherpa captions proposed here are built and tested. For how they work now, see [SHERPA_PREVIEW.md](../../SHERPA_PREVIEW.md).
+
 Research and experiment recorded 2026-12-21. Target: Windows x64, Python 3.12,
 NVIDIA RTX 3060 (12 GiB), no mandatory cloud services, and currently no physical
 microphone. This is a proposed provider roadmap, not a claim that an uninstalled

@@ -97,7 +97,7 @@ The cloud Windows version has only passed automated tests with stand-ins for the
 
 Local version:
 
-- `Antitype.cmd` on a PC with an NVIDIA card and an existing install, and clicking through the tray menu by hand.
+- Clicking through the tray menu by hand. The installer itself has passed on the RTX 3060 PC, with the lifelike face and the cloned voice.
 - Interrupting and hands-free mode with a person talking. They pass in a real browser with simulated speech.
 - A real microphone. The test PC did not have one, and hands-free mode needs tuning with one.
 - Sound through real speakers.
@@ -122,7 +122,7 @@ Computer control on Windows:
 
 Shared code:
 
-- The original app's tests on a real Mac. See the next section.
+- The original app on a real Mac. Its tests run on Windows here, where the ones that need macOS are skipped.
 
 ## Checks and merging
 
@@ -132,7 +132,9 @@ Shared code:
 
 [`.github/workflows/whole-app.yml`](../.github/workflows/whole-app.yml) uses the local app the way a person does, in a real Chrome with a simulated microphone and the network blocked. It fails if the app, its helper programs or the page try to contact anything beyond the PC. The tests are in `tests/whole_app/`. If you add a feature that people see or hear, add a test there.
 
-The original app's tests, `tests/test_core.py`, need macOS, so they run in their own check on a GitHub Mac.
+The original app's tests, `tests/test_core.py`, need that app's packages, so they run in their own job in `checks.yml`, also on Windows. The two that need macOS are skipped.
+
+[`.github/workflows/hands-eval.yml`](../.github/workflows/hands-eval.yml) scores local models on computer-control tasks. It runs only when someone starts it by hand.
 
 To make a change:
 
@@ -165,10 +167,10 @@ If you change `pyproject.toml`, run `uv lock` and commit `uv.lock` too, or insta
 
 The local installer only accepts the exact files that were chosen for it:
 
-- **Python packages:** `requirements-local*.lock.txt` list exact versions with SHA-256 hashes, for 64-bit Windows and Python 3.12. The CUDA builds of PyTorch are the exception: they are a fixed version from PyTorch's own site, without a hash.
-- **Models:** the Whisper and Qwen voice pins are in `antitype_local/pinned_models.py`, Kokoro's in `optional_models.py` and Sherpa's in `streaming_stt.py`. Ollama checks its own downloads. When `Antitype.cmd` installs Python or Ollama itself, Windows' `winget` checks the installer's published SHA-256 first. The lifelike face pins its package and model revision, but does not check hashes.
+- **Python packages:** `requirements-local*.lock.txt` list exact versions with SHA-256 hashes, for 64-bit Windows and Python 3.12. There are two exceptions. The CUDA builds of PyTorch are a fixed version from PyTorch's own site, without a hash. NVIDIA's TensorRT package is checked, but it downloads the library itself from NVIDIA's site while it installs, and that part is not.
+- **Models:** the Whisper and Qwen voice pins are in `antitype_local/pinned_models.py`, Kokoro's in `optional_models.py` and Sherpa's in `streaming_stt.py`. Ollama checks its own downloads. When `Antitype.cmd` installs Python or Ollama itself, Windows' `winget` checks the installer's published SHA-256 first. The lifelike face's models are pinned in `antitype_local/face_worker.py`, by the hash of the list of files that comes with them.
 
-After changing a `requirements-local*.txt` file, rebuild the lock files with [uv](https://docs.astral.sh/uv/), Qwen first so that all three agree. `transformers` is held at 5.15.1, because newer versions break the Qwen voice, so run `tests/hardware_qwen_voice.py` on a GPU after changing it. Keep the comment lines at the top of each file.
+After changing a `requirements-local*.txt` file, rebuild the lock files with [uv](https://docs.astral.sh/uv/), Qwen first so that the first three agree. `transformers` is held at 5.15.1, because newer versions break the Qwen voice, so run `tests/hardware_qwen_voice.py` on a GPU after changing it. Keep the comment lines at the top of each file.
 
 ```bash
 OPTS="--python-platform windows --python-version 3.12 --generate-hashes --no-header --no-annotate"
@@ -177,6 +179,14 @@ uv pip compile $OPTS requirements-local-qwen.txt -c torch.tmp --no-emit-package 
 grep == qwen.tmp | sed 's/ \\//' > versions.tmp
 uv pip compile $OPTS requirements-local.txt -c versions.tmp -o base.tmp
 uv pip compile $OPTS requirements-local.txt requirements-local-kokoro.txt requirements-local-sherpa.txt -c versions.tmp -o optional.tmp
+```
+
+The lifelike face has its own environment and lock files:
+
+```bash
+printf 'torch==2.5.1\n' > torch.tmp
+uv pip compile $OPTS requirements-local-face.txt -c torch.tmp --no-emit-package torch -o face.tmp
+uv pip compile $OPTS requirements-local-face-tensorrt.txt -o tensorrt.tmp
 ```
 
 `requirements-launcher.lock.txt` holds the tray icon's packages; the command to rebuild it is in the file.

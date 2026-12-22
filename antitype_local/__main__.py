@@ -196,7 +196,6 @@ def main(argv=None):
             from .hands import run_command
             return run_command(cfg, task=args.task, auto=args.auto, dry_run=args.dry_run, check=args.check)
         elif args.command == "face-check":
-            import time
             from .face import private_folder, run_check
             return run_check(cfg, args.out or private_folder(cfg) / f"face-check-{time.time_ns()}.mp4", args.wav, args.half_rate)
         elif args.command == "serve":

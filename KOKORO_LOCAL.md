@@ -126,7 +126,7 @@ is not required for CPU Kokoro turns.
   Keep it optional, audit the exact runtime binaries and the model/voice data
   notices before any redistribution or commercial bundling, and do not assume
   a permissive combined package solely from top-level metadata. See
-  VOICE_PROVIDER_PLAN.md for alternative providers and the licensing gates.
+  [the original plan](docs/history/voice-provider-plan.md) for alternative providers and the licensing gates.
 
 Sources: [sherpa-onnx release-compatible v1.0 speaker mapping and model assets](https://k2-fsa.github.io/sherpa/onnx/tts/pretrained_models/kokoro.html),
 [pinned v1.12.28 Python synthesis example](https://github.com/k2-fsa/sherpa-onnx/blob/v1.12.28/python-api-examples/offline-tts.py),

@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from io import BytesIO
-import math
 import os
 from pathlib import Path
 import re
@@ -105,7 +104,8 @@ class WhisperSTT:
             raise RuntimeError("Local Whisper weights missing. Run python -m antitype_local prefetch.")
         offline_environment()
         from faster_whisper import WhisperModel
-        self.model = WhisperModel(str(path), device="cpu", compute_type="int8", local_files_only=True)
+        self.model = WhisperModel(str(path), device="cpu", compute_type="int8", local_files_only=True,
+                                  cpu_threads=self.cfg.whisper_threads)
 
     def transcribe(self, wav: bytes) -> str:
         pcm, _ = read_wav(wav, self.cfg.max_recording_seconds)

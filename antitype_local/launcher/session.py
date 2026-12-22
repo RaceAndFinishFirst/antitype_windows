@@ -161,7 +161,8 @@ def start_ollama(group: ProcessGroup, cfg: LocalConfig, logs: Path) -> dict[str,
     # Websites this PC lets use Ollama must not reach this private server.
     env.pop("OLLAMA_ORIGINS", None)
     process = group.start([exe, "serve"], logs / "ollama.log", Path(exe).parent, env)
-    deadline = time.monotonic() + 45
+    # A cold start has taken about a minute on a busy PC.
+    deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
         if process.poll() is not None:
             break

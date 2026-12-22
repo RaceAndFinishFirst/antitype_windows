@@ -9,3 +9,4 @@ out_*.wav
 *.m4a
 data/
 .venv-local/
+.venv-face/

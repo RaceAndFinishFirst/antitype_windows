@@ -1,0 +1,24 @@
+/* Phone layout, on top of styles.css. */
+body.phone{height:100dvh;min-height:0;display:flex;flex-direction:column;overflow:hidden;padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+.phone .stage{flex:0 0 36dvh;min-height:0;border:0;border-radius:0}
+.phone .avatar-wrap{min-height:0}
+.phone .lifelike{width:auto;height:100%;max-height:none;border-radius:0}
+.phone .stage-top{z-index:2;top:12px;left:16px;right:16px}
+.phone main{flex:1;min-height:0;width:100%;padding:12px 16px 16px;display:flex;flex-direction:column;gap:10px}
+.phone .messages{flex:1;min-height:0;max-height:none;padding:0;overscroll-behavior:contain}
+.phone .live-caption{margin:0;max-height:20dvh;overflow-y:auto;flex-shrink:0}
+.phone .call-row{display:flex;gap:10px}
+.phone .call-row .call{flex:1}
+.phone .call-row .quiet{padding:0 18px;font-size:16px}
+.phone summary{color:var(--muted);font-size:14px;padding:6px 0;cursor:pointer}
+/* Safari zooms the page when a field's text is smaller than 16px. */
+.phone textarea{font-size:16px;min-height:46px;resize:none}
+.phone .timing{margin:8px 0 0}
+.call{min-height:58px;border:0;border-radius:29px;background:#2fae74;color:#04140d;font:inherit;font-size:19px;font-weight:650;cursor:pointer}
+.call.live{background:#d9534f;color:#fff}
+.pair{display:grid;place-items:center;padding:24px}
+.pair form{display:grid;gap:16px;max-width:340px;width:100%}
+.pair h1{font-size:24px}
+.pair label{color:var(--muted);line-height:1.5}
+.pair input{font:inherit;font-size:28px;letter-spacing:.2em;text-align:center;width:100%;padding:12px;color:inherit;background:#0b1420;border:1px solid #36465a;border-radius:12px}
+.phone .stage-top .quiet{background:#0a1019cc}

@@ -1,0 +1,30 @@
+# Optional lifelike face for the local runtime. Needs an NVIDIA GPU; installs nothing into .venv-local.
+# -NoTensorRT skips NVIDIA's proprietary TensorRT package and uses the slower PyTorch renderer.
+param([switch]$NoTensorRT,[switch]$SkipCheck)
+$ErrorActionPreference = 'Stop'
+Set-Location -LiteralPath $PSScriptRoot
+$env:PYTHONUTF8 = '1'
+function Invoke-Checked {
+    param([string]$Exe, [string[]]$Arguments)
+    & $Exe @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "Command failed: $Exe (exit $LASTEXITCODE)." }
+}
+$local = Join-Path $PSScriptRoot '.venv-local\Scripts\python.exe'
+if (-not (Test-Path -LiteralPath $local)) { throw 'Run setup-local-windows.ps1 first.' }
+$py = Join-Path $PSScriptRoot '.venv-face\Scripts\python.exe'
+if (-not (Test-Path -LiteralPath $py)) { Invoke-Checked -Exe $local -Arguments @('-m','venv','.venv-face') }
+Invoke-Checked -Exe $py -Arguments @('-m','pip','install','--upgrade','pip')
+Invoke-Checked -Exe $py -Arguments @('-m','pip','install','torch==2.5.1','--index-url','https://download.pytorch.org/whl/cu121')
+Invoke-Checked -Exe $py -Arguments @('-m','pip','install','-r','requirements-local-face.txt')
+if (-not $NoTensorRT) {
+    Write-Host 'Installing NVIDIA TensorRT, which is proprietary software under NVIDIA''s own license. Use -NoTensorRT to skip it.'
+    & $py -m pip install 'tensorrt==11.5.0.63'
+    if ($LASTEXITCODE -ne 0) { Write-Warning 'TensorRT did not install. The face will use the slower PyTorch renderer.' }
+}
+Invoke-Checked -Exe $py -Arguments @('-P','antitype_local\face_worker.py','--download','data\local-models\talkinghead')
+if (-not $SkipCheck) {
+    Write-Host 'Rendering a sample. The first run can take several minutes while it prepares the GPU.'
+    Invoke-Checked -Exe $local -Arguments @('-m','antitype_local','face-check')
+}
+Write-Host 'To use your own face, save a sharp, front-facing, closed-mouth photo as data\face.jpg. It stays on this PC.'
+Write-Host 'Start Antitype with: powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Face'

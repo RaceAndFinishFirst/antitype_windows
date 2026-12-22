@@ -28,7 +28,7 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js",
           "/pcm-worklet.js": ("pcm-worklet.js", "application/javascript; charset=utf-8")}
 
 # Each route's exact JSON fields.
-PERSONAL_ROUTES = {"/api/persona": {"name", "about", "style", "phrases"}, "/api/persona/draft": {"samples"},
+PERSONAL_ROUTES = {"/api/persona": {"name", "about", "style"}, "/api/persona/draft": {"samples"},
                    "/api/memory/enabled": {"enabled"}, "/api/memory/add": {"text"},
                    "/api/memory/forget": {"id"}, "/api/memory/clear": set()}
 

@@ -16,7 +16,7 @@ from antitype_local.runtime import Conversation
 from antitype_local.server import LocalServer
 
 ROBIN = {"name": "Robin Vale", "about": "I run a bakery in Oslo.\nI have a dog called Biscuit.",
-         "style": "Short sentences. Dry humor.", "phrases": "Right then.\nCrumbs!"}
+         "style": "Short sentences. Dry humor."}
 
 
 class PersonalCase(unittest.TestCase):
@@ -40,18 +40,28 @@ class PersonaTests(PersonalCase):
         self.personal = Personal(self.cfg, self.root)
         self.assertEqual(self.personal.snapshot()["persona"], ROBIN)
         prompt = self.system()
-        for expected in (self.cfg.system_prompt, "Robin Vale's digital clone", "dog called Biscuit", "Dry humor", "Crumbs!"):
+        for expected in (self.cfg.system_prompt, "Robin Vale's digital clone", "dog called Biscuit", "Dry humor"):
             self.assertIn(expected, prompt)
 
-    def test_phrases_are_offered_only_on_some_turns(self):
+    def test_examples_come_with_a_persona_but_not_into_talk_about_the_past(self):
+        def asked(text):
+            return [m["content"] for m in self.personal.messages([], text)[1:-1]]
+        self.assertEqual(asked("Hello"), [])
         self.personal.save_persona(ROBIN)
-        self.assertEqual(["Crumbs!" in self.system() for _ in range(6)], [True, False, False, True, False, False])
+        self.assertIn("My car broke down.", asked("Hello"))
+        self.assertEqual(asked("What did we talk about last time?"), [])
+
+    def test_past_replies_are_not_repeated_to_the_model(self):
+        self.personal.record("My boat needs an engine", "Biscuit the poodle would love that.")
+        prompt = self.system("Which boat engine?")
+        self.assertIn("My boat needs an engine", prompt)
+        self.assertNotIn("poodle", prompt)
 
     def test_hand_written_file_with_other_headings_is_kept(self):
         path = self.root/PERSONA_FILE
         path.write_text("\ufeff# Robin\nBaker.\n## Hobbies\nRowing\n## how i talk\nBriefly.\n", encoding="utf-8")
         persona = Personal(self.cfg, self.root).snapshot()["persona"]
-        self.assertEqual(persona, {"name": "Robin", "about": "Baker.\nHobbies\nRowing", "style": "Briefly.", "phrases": ""})
+        self.assertEqual(persona, {"name": "Robin", "about": "Baker.\nHobbies\nRowing", "style": "Briefly."})
 
     def test_heading_marks_in_fields_do_not_move_text(self):
         self.personal.save_persona({**ROBIN, "about": "## How I talk\nLoudly"})

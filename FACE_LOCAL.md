@@ -4,7 +4,9 @@
 
 **Status:** works on Windows 11 with an RTX 3060 (12 GB). It renders about 62 frames per second and needs 25. In typed conversations with Kokoro, no frame reached the page late, and the face added about 0.3 seconds before the voice started. It used about 0.9 GB of video memory. [VALIDATION_WINDOWS.md](VALIDATION_WINDOWS.md#lifelike-face-real-model-on-the-rtx-3060) has the measurements.
 
-Not tried yet: a real person's photo and judging the lip sync by eye and ear. The face together with the cloned voice works on the RTX 3060, but can leave silences of up to about a second in replies; see `VALIDATION_WINDOWS.md`.
+The cloned voice (`-Voice qwen`) needs the same card. With it, the GPU renders every second frame and the processor fills in the ones between. Replies in our tests then had no silences inside them.
+
+Not tried yet: a real person's photo, and judging the lip sync by eye and ear.
 
 ## Install and run
 
@@ -38,7 +40,8 @@ Settings are in the `[face]` section of `antitype-local.toml`: `enabled`, `photo
 1. `antitype_local/face_worker.py` runs in its own process and environment. At startup it registers the photo and renders a six-second idle loop with blinks.
 2. Each spoken piece of a reply is queued as its own job (`antitype_local/face.py`). The page collects the frames from `/api/face/frames` with the launch token.
 3. `antitype_local/web/face.js` draws the frame that matches the audio clock. The first piece waits up to one second for frames. After that, sound never waits for the picture.
-4. Interrupting a reply also cancels its remaining frames.
+4. With the cloned voice, `face_worker.py` renders every second frame and makes each one between by moving the pixels of its two neighbours halfway. `face-check --half-rate` shows the result. Kokoro runs on the processor, so with it every frame is rendered.
+5. Interrupting a reply also cancels its remaining frames.
 
 ## Why this model
 

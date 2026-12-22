@@ -1,6 +1,7 @@
 """Lifelike face tests with a stand-in renderer; the real one needs the models and a GPU."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from io import BytesIO
 import json
@@ -20,7 +21,7 @@ from antitype_local.audio import pcm_wav
 from antitype_local.config import LocalConfig, load_config
 from antitype_local.face import Face, face_command
 from antitype_local.__main__ import main as cli_main
-from antitype_local.face_worker import add_held_pose, portrait_box, read_message, serve, write_message
+from antitype_local.face_worker import TalkingFace, add_held_pose, portrait_box, read_message, serve, write_message
 from antitype_local.runtime import Conversation
 from antitype_local.server import LocalServer
 
@@ -87,6 +88,23 @@ class ProtocolTests(unittest.TestCase):
         nod = [{}, {"delta_pitch": 0.0}, {"delta_pitch": 1.5}, {"delta_pitch": 0.0, "delta_yaw": 1.0}, {}]
         self.assertEqual(add_held_pose(nod, {"delta_pitch": 2}),
                          [{}, {"delta_pitch": 2.0}, {"delta_pitch": 3.5}, {"delta_pitch": 2.0, "delta_yaw": 1.0}, {}])
+
+    def test_half_rate_renders_every_second_frame_and_still_delivers_them_all(self):
+        for batch in (1, 3):
+            for count in (1, 2, 5, 8):
+                with self.subTest(batch=batch, count=count):
+                    face, asked, rendered = object.__new__(TalkingFace), [], []
+                    face.np = Mock(concatenate=lambda parts: Mock(astype=lambda kind: list(parts)))
+                    face.avatar = Mock(info={"f_s_lst": [None]})
+                    face.render = lambda features, still, moved: rendered.extend(moved) or moved
+                    face.render = Mock(side_effect=face.render, batch=batch)
+                    face.compositor = ThreadPoolExecutor(max_workers=1)
+                    face._picture, face._jpeg = (lambda crop: crop), (lambda frame: frame)
+                    with face.compositor, patch("antitype_local.face_worker.frame_between", lambda a, b: (a + b) / 2):
+                        frames = list(face._frames(count, lambda i: asked.append(i) or (i, i), lambda: False, 2))
+                    self.assertEqual(asked, list(range(count)))  # The blink timer counts these calls.
+                    self.assertEqual(rendered, list(range(0, count, 2)))
+                    self.assertEqual(frames, [min(i, (count - 1) // 2 * 2) for i in range(count)])
 
     def test_worker_reports_a_failed_reply_and_continues(self):
         face = Mock(backend="fake", size=64)
@@ -186,6 +204,8 @@ class FaceSetupTests(unittest.TestCase):
                 path.touch()
             with patch.dict(os.environ, {"LOCALAPPDATA": str(Path(root) / "local")}):
                 self.assertNotIn("--photo", face_command(config))
+                self.assertNotIn("--half-rate", face_command(replace(config, voice_provider="kokoro")))
+                self.assertIn("--half-rate", face_command(replace(config, voice_provider="qwen")))
                 photo = config.path(config.face_photo)
                 photo.touch()
                 self.assertIn(str(photo), face_command(config))

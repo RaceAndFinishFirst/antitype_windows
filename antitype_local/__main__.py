@@ -61,6 +61,7 @@ def main(argv=None):
     serve.add_argument("--preload-brain", action="store_true", default=None, help="Warm the model in the background at startup (CPU voice/text only)")
     serve.add_argument("--model", help="Use an explicitly selected installed local Ollama model for this session")
     serve.add_argument("--face", action="store_true", default=None, help="Show the optional lifelike face instead of the robot")
+    serve.add_argument("--ignore-web-settings", action="store_true", help="Start with CLI/config/tray settings instead of browser preferences")
     serve.add_argument("--no-browser", action="store_true")
     serve.add_argument("--connect", "--phone", dest="phone", action="store_true", help="Enable Global Connect on your own Tailscale devices; see PHONE.md")
     serve.add_argument("--pair-connect", "--pair-phone", dest="pair_phone", action="store_true", help="Like --connect, and show a code to pair another device")
@@ -203,11 +204,15 @@ def main(argv=None):
                           preview_provider=args.preview or cfg.preview_provider,
                           face_enabled=args.face or cfg.face_enabled,
                           preload_brain=cfg.preload_brain if args.preload_brain is None else args.preload_brain).validated()
+            launch_cfg = cfg
+            if not args.ignore_web_settings:
+                from .web_settings import apply_saved
+                cfg = apply_saved(cfg)
             face = None
             if cfg.face_enabled:
                 from .face import Face
                 face = Face(cfg)
-            with LocalServer(Conversation(cfg, personal=Personal(cfg)), face=face) as server:
+            with LocalServer(Conversation(cfg, personal=Personal(cfg)), face=face, settings_defaults=launch_cfg) as server:
                 server.conversation.start_preload()
                 if face is not None:
                     face.start()

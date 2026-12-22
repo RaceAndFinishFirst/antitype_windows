@@ -258,6 +258,20 @@ class TrayTests(TempCase):
         self.assertIn("off", FakeSession.made[1].arguments)
         self.assertEqual(settings_file(self.root).read()["voice"], "off")
 
+    def test_tray_selection_overrides_only_matching_browser_preference(self):
+        target = self.root / "data" / "web-settings.json"
+        target.parent.mkdir(parents=True)
+        target.write_text(json.dumps({"voice_provider":"off","face_enabled":True,"max_reply_tokens":180}), encoding="utf-8")
+        face = components.Component("face", "Lifelike face", serve_args=("--face",))
+        self.control.components = [face]
+        self.assertEqual(self.control.voice(), "off")
+        self.assertTrue(self.control.extra_enabled(face))
+        self.control.choose_voice("system")
+        self.control.switch_extra(face, False)
+        self.assertEqual(json.loads(target.read_text(encoding="utf-8")), {"max_reply_tokens":180})
+        self.assertEqual(self.control.voice(), "system")
+        self.assertFalse(self.control.extra_enabled(face))
+
     def test_extra_that_cannot_start_is_switched_off_again(self):
         phone = components.Component("phone", "Phone", sensitive=True, warning="w", serve_args=("--phone",), announce="Connect:")
         self.control.components = [phone]

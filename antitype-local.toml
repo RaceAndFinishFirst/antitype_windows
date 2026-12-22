@@ -75,3 +75,5 @@ port = 8790
 # Without a photo it uses a public-domain (CC0) sample portrait.
 enabled = false
 photo = "data/face.jpg"
+# auto interpolates every other frame with Qwen; full is experimental at higher GPU load.
+motion = "auto"

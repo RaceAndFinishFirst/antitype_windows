@@ -65,7 +65,7 @@
     $('retry-voice').disabled=busy||!retryRecording;$('discard-voice').disabled=busy||!retryRecording;
     mic.classList.toggle('recording',!!recording);
     $('mic-label').textContent=handsFree?'Stop listening':recording?.stopping?'Finishing recording':recording?'Stop recording':'Record voice';
-    if($('clone-setup-open'))$('clone-setup-open').disabled=!settingsReady||busy||!!playing||!!handsFree||!!startingMic||!!recording||!!retryRecording;
+    for(const id of ['clone-setup-open','settings-open'])if($(id))$(id).disabled=!settingsReady||busy||!!playing||!!handsFree||!!startingMic||!!recording||!!retryRecording;
     window.phoneCall?.update?.();
   }
   function append(role,text){messages.querySelector('.intro')?.remove();const item=document.createElement('div');item.className='message '+role;item.textContent=text;messages.append(item);messages.scrollTop=messages.scrollHeight;return item;}

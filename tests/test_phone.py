@@ -123,7 +123,7 @@ class PhoneHttpTests(PhoneCase):
 
     def test_other_routes_are_closed(self):
         cookie, _ = self.pair()
-        for path, body in (("/api/turn", {"message": "Hi"}), ("/api/persona", {}), ("/api/memory/clear", {}), ("/api/personal", None), ("/api/clone/remote/grant", {}), ("/api/clone/remote/revoke", {}), ("/../phone.py", None)):
+        for path, body in (("/api/turn", {"message": "Hi"}), ("/api/persona", {}), ("/api/memory/clear", {}), ("/api/personal", None), ("/api/clone/remote/grant", {}), ("/api/clone/remote/revoke", {}), ("/api/settings", None), ("/api/settings/portrait", None), ("/api/settings/save", {}), ("/api/settings/reset", {}), ("/../phone.py", None)):
             self.assertEqual(self.request(path, body, cookie=cookie)[0], 404, path)
 
     def test_code_works_once_and_guessing_closes_pairing(self):

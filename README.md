@@ -8,7 +8,7 @@
 
 Run the active local profile on your Windows PC with no recurring AI API fees. Build your clone with guided voice recording, a selfie or uploaded portrait, and private personality and memory. **Global Connect** extends both conversation and clone setup to your phone, tablet or another computer over a private Tailscale connection. The roadmap adds interchangeable providers, free-tier and premium cloud options, and hybrid configurations.
 
-> **Development status:** the local Windows version is active and usable on the reference NVIDIA RTX 3060 (12 GB). The hosted Windows prototype has not completed an end-to-end run. The unified provider profile screen is a design goal, not an available feature yet.
+> **Development status:** the local Windows version is active and usable on the reference NVIDIA RTX 3060 (12 GB). The hosted Windows prototype has not completed an end-to-end run. The local module selector is implemented; free-tier, premium and hybrid cloud profiles are planned.
 
 [Quick start](#quick-start) · [Global Connect](#global-connect) · [Capabilities](#capabilities) · [Architecture](#modular-architecture) · [Roadmap](docs/ROADMAP.md) · [Developer guide](docs/PROJECT_GUIDE.md)
 
@@ -45,7 +45,8 @@ Modules are optional where indicated. Do not enable computer control for an unat
 1. Download the repository ZIP from **Code → Download ZIP**, extract it on your Windows PC, then double-click `Antitype.cmd`.
 2. Follow the setup prompts. The installer stages Python 3.12, Ollama and missing models; a first install requires internet access and several GB of space.
 3. Open Antitype from the system tray. Select a voice and optional extras, then start talking or typing in the browser.
-4. Click **Set up my clone** to read a guided voice passage, review the recording and exact words, and take a selfie or choose a photo. Save each sample only after confirming permission. Enable the optional Qwen voice and Lifelike face in the tray (install if needed); restart to apply replacements.
+4. Click **Modules & settings** to choose installed local models, voices, live captions and avatar rendering options. Save for next start and restart using the tray.
+5. Click **Set up my clone** to read a guided voice passage, review the recording and exact words, and take a selfie or choose a photo. Save each sample only after confirming permission. Enable the optional Qwen voice and Lifelike face in the tray (install if needed); restart to apply replacements.
 
 You can also install and start from PowerShell:
 
@@ -75,6 +76,12 @@ The temporary training grant expires after ten minutes and can be revoked. Only 
 
 [Set up Global Connect](PHONE.md) · [Remote voice and portrait training](PHONE.md#train-your-clone-from-another-device)
 
+## Module selector
+
+Open **Modules & settings** on the Windows host browser. Select installed local providers and independently tune response length, context, model retention, speech chunk length, Whisper CPU threads, hands-free pause, and avatar rendering resolution and GPU load. The selector shows active settings, pending changes, sample readiness, and shortcuts to enrollment and memory. Selections are saved for the next start so a conversation is never interrupted by an engine change.
+
+The free local profile is available now; free-tier cloud, premium cloud and hybrid profiles are shown as planned. Global Connect remains opt-in via the Windows tray, and experimental computer control stays outside the selector. See [module selector setup](docs/EASY_START.md#choose-your-modules).
+
 ## Modular architecture
 
 The goal is to separate the conversation loop from its interchangeable providers. Every local component that can run on the PC should be able to do so without a hosted AI service.
@@ -92,13 +99,13 @@ flowchart LR
     CORE -. "Future gated integration" .-> HANDS["Optional confirmed PC control"]
 ```
 
-Local components are implemented in `antitype_local/`; the existing hosted prototype is in `antitype/`. Cross-profile provider interfaces, unified configuration and plug-in lifecycle are roadmap items.
+Local components are implemented in `antitype_local/`; the existing hosted prototype is in `antitype/`. The local module selector stages validated settings; cross-profile provider interfaces and plug-in lifecycle are roadmap items.
 
 <p align="center">
   <img src="docs/media/module-selector.svg" alt="Proposed modular controls: deployment profile, speech, model, voice, avatar, Global Connect, and computer control" width="100%">
 </p>
 
-*Illustrative concept for the future module selector, not a screenshot of the current release. Current options are available through tray menus, configuration and launch flags.*
+*Original design concept, not a screenshot. The implemented local module selector is available in the browser; hosted profiles and additional adapters remain planned.*
 
 ## Performance and validation
 

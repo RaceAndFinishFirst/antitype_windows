@@ -52,7 +52,7 @@ def face_command(cfg: LocalConfig, *extra: str) -> list[str]:
     photo = find_photo(cfg)
     if photo is not None:
         command += ["--photo", str(photo)]
-    if cfg.voice_provider == "qwen" and "--half-rate" not in extra:
+    if (cfg.face_motion == "half" or (cfg.face_motion == "auto" and cfg.voice_provider == "qwen")) and "--half-rate" not in extra:
         # The cloned voice needs the same GPU. Rendering every frame leaves silences inside its replies.
         command.append("--half-rate")
     return command + list(extra)

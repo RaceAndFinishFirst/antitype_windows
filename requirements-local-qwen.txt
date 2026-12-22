@@ -4,3 +4,5 @@
 # provides the qwen_tts package; never install the original qwen-tts next to it.
 faster-qwen3-tts==0.5.4
 soundfile>=0.12,<1
+# Newer versions break qwen-tts-hf 0.1.1.post1 (property 'upsample' has no setter).
+transformers==5.15.1

@@ -39,6 +39,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Voice kok
 
 The app opens at `http://127.0.0.1:8790`. Press Ctrl+C to stop it. Without the optional step, use `-Voice system` or `-Voice flite` (Flite needs FFmpeg) and leave out `-Preview sherpa`.
 
+To talk to it from your iPhone, which also gives a PC without a microphone one, see [PHONE.md](../PHONE.md).
+
 More detail: [LOCAL.md](../LOCAL.md), [KOKORO_LOCAL.md](../KOKORO_LOCAL.md) and [SHERPA_PREVIEW.md](../SHERPA_PREVIEW.md).
 
 ## Install and run the cloud Windows version
@@ -83,6 +85,7 @@ Local version:
 - Streaming speech, interruption and hands-free mode with the real models. They pass in a real browser with stand-in models; `tests/benchmark_conversation.py` takes the timings. The timings above are from before this change.
 - A real microphone. The test PC did not have one, and hands-free mode needs tuning with one.
 - Sound through real speakers.
+- Calling from a real iPhone through Tailscale. It passes in Chromium with stand-ins.
 - Running with the network disconnected.
 - Windows' built-in voices (`-Voice system`), which failed in an early restricted session and have not been retried.
 - The [lifelike face](../FACE_LOCAL.md): its speed and video memory use on the RTX 3060, and how it looks with a real photo.
@@ -117,7 +120,7 @@ To run the tests yourself on Windows, after the local install:
 
 ```powershell
 $env:PYTHONPATH = 'tests'
-.\.venv-local\Scripts\python.exe -m unittest test_local_runtime test_live_transcription test_live_conversation test_preload_runtime test_streaming_integration test_sherpa_preview test_kokoro test_kokoro_isolation test_optional_setup test_face test_windows_profile
+.\.venv-local\Scripts\python.exe -m unittest test_local_runtime test_live_transcription test_live_conversation test_preload_runtime test_streaming_integration test_sherpa_preview test_kokoro test_kokoro_isolation test_optional_setup test_face test_windows_profile test_phone
 node --test tests/test_live_captions_web.js tests/test_avatar_web.js tests/test_face_web.js
 ```
 

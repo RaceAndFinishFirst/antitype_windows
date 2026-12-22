@@ -297,7 +297,9 @@ class LiveDesktopTests(unittest.TestCase):
         shutil.copy(sys.executable, other)
         self.addCleanup(lambda: other.unlink(missing_ok=True))
         behind = self.open_target(x=500, y=150, color="#ff0000", python=other)
-        self.open_target(x=20, y=300)
+        front = self.open_target(x=20, y=300)
+        fx, fy = front()["pad"]
+        self.desktop.click(*self.shown(fx + 100, fy + 60))  # bring it to the front
         px, py = behind()["pad"]
         point = self.shown(px + 100, py + 60)
         self.assertIn(b"\x00\xff\x00", png_pixels(self.desktop.screenshot()[0])[2])

@@ -65,10 +65,10 @@ Antitype's local profile is English-only: Faster-Whisper is given `language="en"
 
 ### Live conversation
 
-- **Faster replies.** The answer is spoken piece by piece while the model is still writing it. The first piece can be a single clause; later pieces are whole sentences of at most `max_chunk_chars`. With `-Voice qwen` the voice needs the GPU to itself, so speech still waits for the whole answer.
+- **Faster replies.** The answer is spoken piece by piece while the model is still writing it. The first piece can be a single clause; later pieces are whole sentences of at most `max_chunk_chars`. This works with `-Voice qwen` too, unless `release_after_turn` is on.
 - **Interrupting.** Press **Interrupt**, send a new message, press **Record voice**, or just start talking in hands-free mode. Sound stops at once and Ollama stops generating. The voice finishes the one piece it is working on in the background. The conversation history keeps only the part of the answer you heard.
 - **Hands-free.** Tick **Hands-free** to keep the microphone open. Speech starts a recording and a pause of `end_silence_ms` (700 by default, in `[speech]`) sends it. If you carry on before the reply starts, both parts are sent as one question. Speech is found by loudness alone, so a loud sudden noise can count as speech. Interrupting a spoken reply needs louder, longer speech, to keep the speakers from interrupting it; headphones work best.
-- **Warm start.** `-Preload` now also loads Whisper and Kokoro.
+- **Warm start.** `-Preload` now also loads Whisper and the Kokoro or Qwen voice.
 
 **Model choice.** The default is `qwen3:4b-instruct` (2.5 GB), which answers directly. Ollama's plain `qwen3:4b`, the earlier default, is the Thinking-2507 build: it always writes hidden reasoning first, and nothing can be spoken until that is done. If you installed Antitype before this change, run `ollama pull qwen3:4b-instruct` once. `-Model qwen3:4b` still selects the old one, and `tests/benchmark_conversation.py` compares models on your PC.
 
@@ -106,14 +106,18 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-local-windows.ps1 -W
 .\.venv-local\Scripts\python.exe -m antitype_local gpu-check
 ```
 
-Provide a clean, authorized recording (mono PCM16 WAV, 8–12 seconds suggested) in `data/voice_ref.wav`, together with its exact spoken words in the UTF-8 file `data/voice_ref.txt`. Do not commit these sensitive files; `data/` is gitignored. The reference is used only for synthesis on your computer. Voice audio is never sent to a paid cloud API.
+Record 8-12 seconds of clear speech, of yourself or of someone who agreed to it, as a mono 16-bit PCM WAV. Save it as `%LOCALAPPDATA%\Antitype\voice_ref.wav`, and its exact words as `voice_ref.txt` in the same folder. Paste `%LOCALAPPDATA%` into the File Explorer address bar and create the `Antitype` folder if it isn't there. OneDrive does not copy that folder. The older place, `data\voice_ref.wav` and `data\voice_ref.txt`, still works when the new one does not hold both files, but if the project is inside OneDrive the recording is copied to the cloud. Never commit these files. The recording is used only on your computer.
 
 ```powershell
 .\.venv-local\Scripts\python.exe -m antitype_local test-voice
-powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Voice qwen
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Voice qwen -Preload
 ```
 
-The test writes a new timestamped `data/local-voice-test-*.wav` (or an explicit, unused `--out` path) and reports actual time and real-time factor. The system voice (`-Voice system`) and Flite (`-Voice flite`) are low-memory alternatives; `-Voice off` disables spoken replies. Qwen has a minimum-free-VRAM check before loading, uses BF16 or FP16 and SDPA rather than requiring FlashAttention, uses bounded text chunks, and releases model memory after a turn by default. In CUDA Qwen voice mode, Ollama always unloads after answering, leaving more space for TTS. Text and CPU-voice turns instead retain the LLM for 120 seconds (configurable from 0 through 300) to avoid repeating cold loads. The real peak VRAM and speech quality of Qwen TTS **must still be measured on the RTX 3060**.
+The test writes a new timestamped `data/local-voice-test-*.wav` (or an explicit, unused `--out` path) and reports actual time and real-time factor. The system voice (`-Voice system`) and Flite (`-Voice flite`) are low-memory alternatives; `-Voice off` disables spoken replies. 
+
+The voice runs through [faster-qwen3-tts](https://github.com/andimarafioti/faster-qwen3-tts), a third-party MIT package that runs the official Qwen model with CUDA graphs. On the RTX 3060 it speaks about twice as fast as real time, where the official package was about half as fast as real time. Setup removes the older `qwen-tts` package, because both use the same folder.
+
+The voice and `qwen3:4b-instruct` stay loaded together and use about 7 GB of the 12 GB, desktop included. Set `release_after_turn = true` under `[voice]` on a smaller card, or if you use a larger model or computer control, whose vision model needs most of the card. Then the two take turns in memory, and every reply is many seconds slower. If too little video memory is free, the reply still appears as text with a warning. `tests/hardware_qwen_voice.py` measures speed, memory and similarity on your PC; results are in `VALIDATION_WINDOWS.md`.
 
 ## 3. Personality and saved memory
 

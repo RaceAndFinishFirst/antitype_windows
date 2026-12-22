@@ -152,3 +152,21 @@ Run on 2026-12-22 on the same RTX 3060 PC with `tests/hardware_personality.py`: 
 - **`qwen3:4b-instruct` invents details, and this is still open.** Told only "I have a dog called Biscuit", it gave the dog a breed and habits, and brought it up in 23 of 36 replies that did not ask about pets. A listed catchphrase appeared in 18 of 40 replies. A stricter prompt did not fix either.
 
 Commits tested: `edf7c9e` (both models) and `cb03efe` (`qwen3:4b-instruct` only). Later commits moved the files out of the project folder and merged other work, and were checked with automated tests and a stand-in model only.
+
+## Qwen voice cloning: real model on the RTX 3060
+
+Run on 2026-12-22 on the same PC. The reference was an 8-second synthetic Kokoro clip (`am_michael`), not a person. Other programs, including another test, were running on the PC, so treat the times as rough.
+
+The same three replies through each package, model already loaded (`tests/hardware_qwen_voice.py`):
+
+| Package | Time to generate | Generation time / playing time | Reply |
+| --- | ---: | ---: | --- |
+| `qwen-tts` 0.1.1 (official) | 5.8, 7.0, 9.9 s | 1.9-2.3 | 2.9, 3.8, 4.4 s of speech |
+| `faster-qwen3-tts` 0.5.4 (now used) | 1.7, 1.8, 2.1 s | 0.45-0.61 | 2.8, 4.1, 4.4 s of speech |
+
+- **The words were right.** Whisper read all three back, with "clone" for "cloned" and "7.15" for "seven fifteen" as the only differences.
+- **The voice was close to its reference.** By Qwen's own speaker encoder, clones scored 0.985-0.988 against the reference and 0.961-0.962 against a different Kokoro voice. The two Kokoro voices scored 0.968 against each other, so this measure separates voices only slightly. Nobody has judged the sound by ear.
+- **Loading took 18 s**, including preparing the GPU. `-Preload` does this in the background.
+- **Memory:** the voice added about 2.6 GB when loaded and 3.3 GB at its peak. With the earlier package and `qwen3:4b` loaded as well, the whole GPU used 6.9 GB, of which about 1.2 GB was the desktop. The new package peaked about 0.5 GB higher on its own; the pair has not been measured with it.
+- **Conversation** (`tests/benchmark_conversation.py --voice qwen --model qwen3:4b-instruct`): first speech 3.17, 3.66 and 4.86 s after the recording ended, and 9.7 s on the first question with the language model not loaded. Speech recognition took 2.0-3.0 s of that, against about 1.2 s in the quieter Kokoro runs above.
+- `transformers` 5.24.1 failed to load the model (`property 'upsample' ... has no setter`). 5.15.1 works and is pinned.

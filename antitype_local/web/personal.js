@@ -1,7 +1,8 @@
 (() => {
   const $ = id => document.getElementById(id), token = document.querySelector('meta[name="local-token"]').content;
   const FIELDS = ['name', 'about', 'style', 'phrases'], panel = $('personal'), eraseLabel = $('memory-clear').textContent;
-  let eraseTimer = 0, loaded = false;
+  const REMAINS = ' Past conversations may still mention it, and the current chat does until you press Clear.';
+  let eraseTimer = 0, loaded = false, newestNote = 0, unseen = [];
 
   function status(text, error) {
     $('personal-status').textContent = text;
@@ -28,7 +29,7 @@
       text.textContent = describe(item);
       remove.type = 'button'; remove.className = 'quiet'; remove.textContent = 'Remove';
       remove.setAttribute('aria-label', 'Remove: ' + describe(item).slice(0, 80));
-      remove.addEventListener('click', () => change(async () => showMemory((await api('/api/memory/forget', {id: item.id})).memory), 'Removed.'));
+      remove.addEventListener('click', () => change(async () => showMemory((await api('/api/memory/forget', {id: item.id})).memory), 'Removed.' + REMAINS));
       row.append(text, remove);
       return row;
     }));
@@ -38,7 +39,17 @@
     }
   }
 
+  // Hands-free mode can hear anyone, so a note saved by voice is always announced.
+  function announce(notes) {
+    const ids = notes.map(note => note.id), fresh = notes.filter(note => note.id > newestNote);
+    if (loaded) unseen = [...unseen.filter(note => ids.includes(note.id)), ...fresh];
+    newestNote = Math.max(newestNote, ...ids);
+    $('note-notice').hidden = !unseen.length;
+    $('note-notice-text').textContent = 'Saved to memory: ' + unseen.map(note => note.text).join(' / ');
+  }
+
   function showMemory(memory) {
+    announce(memory.notes);
     $('memory-enabled').checked = memory.enabled;
     $('memory-notice').textContent = memory.enabled ?
       'Conversation text is saved on this computer; see Personality and memory below.' : 'Saved memory is off; conversation text is not saved.';
@@ -56,7 +67,7 @@
       showMemory(data.memory);
       if (!loaded) {
         loaded = true; showPersona(data.persona);
-        for (const field of FIELDS) $('persona-' + field).maxLength = data.limits[field];
+        for (const field of FIELDS) Object.assign($('persona-' + field), {maxLength: data.limits[field], disabled: false});
         $('persona-samples').maxLength = data.limits.samples; $('note-text').maxLength = data.limits.note;
       }
     } catch (err) { status(err.message, true); }
@@ -87,8 +98,13 @@
 
   $('note-form').addEventListener('submit', event => {
     event.preventDefault();
-    return change(async () => { showMemory((await api('/api/memory/add', {text: $('note-text').value})).memory); $('note-text').value = ''; }, 'Note saved.');
+    return change(async () => { showMemory((await api('/api/memory/add', {text: $('note-text').value})).memory); $('note-text').value = ''; $('note-keep').click(); }, 'Note saved.');
   });
+
+  $('note-keep').addEventListener('click', () => { unseen = []; $('note-notice').hidden = true; });
+  $('note-undo').addEventListener('click', () => change(async () => {
+    for (const note of [...unseen]) showMemory((await api('/api/memory/forget', {id: note.id})).memory);
+  }, 'Removed.' + REMAINS));
 
   function resetErase() { clearTimeout(eraseTimer); eraseTimer = 0; $('memory-clear').textContent = eraseLabel; }
   $('memory-clear').addEventListener('click', () => {
@@ -98,7 +114,7 @@
       return;
     }
     resetErase();
-    return change(async () => showMemory((await api('/api/memory/clear', {})).memory), 'All saved memory erased.');
+    return change(async () => showMemory((await api('/api/memory/clear', {})).memory), 'All saved memory erased. The current chat stays in use until you press Clear.');
   });
 
   panel.addEventListener('toggle', () => { if (panel.open) refresh(); });
@@ -106,7 +122,9 @@
   let refreshTimer = 0;
   new MutationObserver(() => {
     clearTimeout(refreshTimer);
-    refreshTimer = setTimeout(() => { if (panel.open) refresh(); }, 500);
+    refreshTimer = setTimeout(refresh, 500);
   }).observe($('timing'), {childList: true});
+  // Typing before the saved personality arrives would be overwritten.
+  for (const field of FIELDS) $('persona-' + field).disabled = true;
   refresh();
 })();

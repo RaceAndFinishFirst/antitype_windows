@@ -115,16 +115,18 @@ The test writes a new timestamped `data/local-voice-test-*.wav` (or an explicit,
 
 ## 3. Personality and saved memory
 
-Open **Personality and memory** under the conversation. Everything here stays on this computer, in the gitignored `data/` folder. Neither file is encrypted, so anyone who can use your Windows account can read them.
+Open **Personality and memory** under the conversation. Everything here stays on this computer, in the gitignored `data/` folder. Neither file is encrypted, so anyone who can use your Windows account can read them. While Antitype is running, any other program or Windows account on this PC can also open its page and read or change them.
 
 **Personality** makes the assistant speak as you. Fill in your name, facts about you, how you talk and a few things you say, then save. To get a first draft of "How I talk", paste some of your own writing and press **Describe my style**. The local model writes the description for you to edit, and the samples are not saved. The result is `data/local-persona.md`, which you can also edit by hand; restart Antitype afterwards. Clearing every field and saving returns to the standard assistant. This is separate from the cloud version's `data/persona.md`.
 
 **Saved memory** is on by default and lives in `data/local-memory.json`:
 
-- **Notes** are things you ask it to keep. Say or type "Remember that my sister visits in May", or add one on the page. It holds up to 50 notes of 200 characters.
+- **Notes** are things you ask it to keep. Say or type "Remember that my sister visits in May", or add one on the page. It holds up to 50 notes of 200 characters. In hands-free mode anyone it hears can add one, including a visitor or a TV, so the page shows each new note with an **Undo** button.
 - **Past conversations** are the last 200 exchanges, each side shortened to 240 characters. For an interrupted reply, only the part you heard is saved. A later question brings back up to two exchanges that share words with it. It matches words, not meaning, so a question phrased very differently may find nothing.
 
-You can remove single items or erase everything on the page. Untick **Remember between conversations** to stop both saving and using memory; what was saved stays until you erase it. **Clear** at the top of the conversation only starts a new chat and does not erase saved memory.
+You can remove single items or erase everything on the page. Untick **Remember between conversations** to stop both saving and using memory; what was saved stays until you erase it. **Clear** at the top of the conversation only starts a new chat and does not erase saved memory. After removing something from memory, press **Clear** too, because the current chat still contains it. Past conversations that mention it are separate items.
+
+Saved text is given to the model as background information that it must not take instructions from. A small model can still be misled, so remove notes you do not recognize. Saved memory must never start or change a computer-control task.
 
 The model's context is 2,048 tokens and includes room for its reply. Personality text is capped at about 1,500 characters and memory at 800 characters per question, with the most relevant notes chosen first. When space runs short, the oldest turns of the current chat are left out.
 

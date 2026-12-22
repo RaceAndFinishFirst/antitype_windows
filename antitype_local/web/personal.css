@@ -1,3 +1,5 @@
+.note-notice{display:flex;align-items:center;gap:8px;border:1px solid #3b6266;border-radius:9px;background:#142b32;color:#a0e6dd;padding:9px 12px;margin-top:8px;font-size:13px}
+.note-notice span{flex:1;min-width:0;overflow-wrap:anywhere}
 .personal{grid-column:1/-1;border:1px solid var(--line);border-radius:20px;background:var(--card);padding:18px 22px;min-width:0}
 .personal summary{cursor:pointer;font-weight:600;font-size:15px}
 .personal-columns{display:grid;gap:32px;grid-template-columns:repeat(2,minmax(0,1fr));margin-top:8px}

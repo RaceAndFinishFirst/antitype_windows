@@ -90,7 +90,7 @@ Local version:
 - Streaming speech, interruption and hands-free mode with the real models. They pass in a real browser with stand-in models; `tests/benchmark_conversation.py` takes the timings. The timings above are from before this change.
 - A real microphone. The test PC did not have one, and hands-free mode needs tuning with one.
 - Sound through real speakers.
-- Running offline with the real Ollama, Kokoro, Sherpa and Qwen voice cloning. The rest of the app has passed offline.
+- Running offline with the real Ollama, Kokoro, Sherpa, Qwen voice cloning or the lifelike face. Whisper, the Windows voice and the app itself have passed offline.
 - Windows' built-in voices (`-Voice system`) on the test PC, where they failed in an early restricted session. They work on GitHub's Windows machines.
 - Calling from a real iPhone through Tailscale. It passes in Chromium with stand-ins.
 - The [lifelike face](../FACE_LOCAL.md): its speed and video memory use on the RTX 3060, and how it looks with a real photo.

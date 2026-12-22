@@ -6,6 +6,7 @@ Each `.toml` file here is one optional extra. The installer, tray menu and updat
 title = "Short name for the menu"          # required
 description = "What it gives you."
 download_mb = 370                          # shown before installing
+packages_mb = 20                           # how much of download_mb is `packages`; the rest is models
 recommended = true                         # install and switch on without asking
 
 # Setup, run in this order

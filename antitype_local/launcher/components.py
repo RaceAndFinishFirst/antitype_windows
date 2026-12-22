@@ -19,6 +19,8 @@ class Component:
     title: str
     description: str = ""
     download_mb: int = 0
+    # How much of that is `packages`; the rest is models. Packages need more room once unpacked.
+    packages_mb: int = 0
     # Installed by the first setup and switched on, without asking.
     recommended: bool = False
     # Gives something outside this PC, or the assistant itself, more access.
@@ -88,6 +90,8 @@ def _parse(path: Path) -> Component:
         elif type(value).__name__ != kind:
             raise ValueError(f"{key} must be a {kind}")
         values[key] = value
+    if values.get("packages_mb", 0) > values.get("download_mb", 0):
+        raise ValueError("packages_mb is part of download_mb, so it cannot be larger")
     if not values.get("title"):
         raise ValueError("title is missing")
     if values.get("sensitive") and (values.get("recommended") or not values.get("warning")):

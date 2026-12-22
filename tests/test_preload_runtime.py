@@ -27,19 +27,19 @@ class OllamaPreloadTests(unittest.TestCase):
     def test_empty_chat_is_local_verified_and_preserves_context(self):
         brain = OllamaBrain(cfg(context_tokens=1024, keep_alive=42))
         brain._request = Mock(side_effect=[
-            {"models":[{"name":"qwen3:4b", "size":123} ]},
+            {"models":[{"name":"qwen3:4b-instruct", "size":123} ]},
             {"model_info":{}},
             {"done":True, "load_duration":3_456_000_000},
         ])
         self.assertEqual(brain.preload(), 3456)
         routes = [call.args[0] for call in brain._request.call_args_list]
         self.assertEqual(routes, ["/api/tags", "/api/show", "/api/chat"])
-        self.assertEqual(brain._request.call_args.args[1], {"model":"qwen3:4b", "messages":[],
+        self.assertEqual(brain._request.call_args.args[1], {"model":"qwen3:4b-instruct", "messages":[],
             "stream":False, "keep_alive":42, "options":{"num_ctx":1024}})
 
     def test_cloud_metadata_prevents_loading(self):
         brain = OllamaBrain(cfg())
-        brain._request = Mock(side_effect=[{"models":[{"name":"qwen3:4b", "size":123}]}, {"remote_model":"remote"}])
+        brain._request = Mock(side_effect=[{"models":[{"name":"qwen3:4b-instruct", "size":123}]}, {"remote_model":"remote"}])
         with self.assertRaisesRegex(RuntimeError, "cloud"):
             brain.preload()
         self.assertEqual(brain._request.call_count, 2)

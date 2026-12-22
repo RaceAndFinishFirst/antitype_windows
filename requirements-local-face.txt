@@ -1,0 +1,10 @@
+# Optional lifelike face, installed into its own .venv-face by setup-face-windows.ps1.
+# talkinghead: Apache 2.0, derived from Ditto. The revision is pinned because antitype_local/face_worker.py
+# uses its internal stages.
+ampixa-talkinghead @ https://github.com/Ampixa/talkinghead/archive/887c7fc0581cd58ec68ab5f3951722befa861109.zip
+numpy==2.5.5
+opencv-python==4.14.0.94
+opencv-contrib-python==4.14.0.94
+librosa==1.0.1
+mediapipe==1.5.0
+onnxruntime==1.32.0

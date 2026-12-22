@@ -11,10 +11,10 @@ This repository is a public fork of [dominikbraun/antitype](https://github.com/d
 | Code | `antitype_local/` | `antitype/` | `antitype/` |
 | Settings | `antitype-local.toml` | `antitype.toml`, `[windows.*]` sections, and `.env` | `antitype.toml` and `.env` |
 | Python environment | `.venv-local` | `.venv` | `.venv` |
-| Brain | Qwen3 4B through Ollama | Claude API | Claude API |
+| Brain | Qwen3 4B Instruct through Ollama | Claude API | Claude API |
 | Speech to text | Whisper Small on the CPU, with optional Sherpa live captions | Whisper Small on the CPU | Whisper on Apple MLX |
 | Voice | Windows voice, Flite, Kokoro, or a Qwen3 clone of your voice | Qwen3 clone of your voice on the GPU | Qwen3 clone of your voice on Apple MLX |
-| Avatar | Animated robot in the browser | Your face, through Anam | Your face, through Anam |
+| Avatar | Animated robot in the browser, or an optional [talking face](../FACE_LOCAL.md) made from a photo | Your face, through Anam | Your face, through Anam |
 | Conversation | Spoken as it is written, interruptible, optional hands-free | Live call through LiveKit | Live call through LiveKit |
 | Computer control | Experimental, off by default | Written, off by default, never run end to end | Yes |
 | Accounts needed | None | LiveKit, Anam and Anthropic | LiveKit, Anam and Anthropic |
@@ -27,7 +27,7 @@ The cloud Windows version shares its code with the macOS app. A change in `antit
 You need 64-bit Python 3.12, a current NVIDIA driver, [Ollama for Windows](https://ollama.com/download/windows) and a Chromium-based browser. The internet is only needed for the first install. Run these in PowerShell from the repository folder:
 
 ```powershell
-# First install: Whisper Small and Qwen3 4B, several GB in total
+# First install: Whisper Small and Qwen3 4B Instruct, several GB in total
 powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-local-windows.ps1
 
 # Optional: the Kokoro voice and Sherpa captions, about 420 MB
@@ -38,6 +38,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Voice kok
 ```
 
 The app opens at `http://127.0.0.1:8790`. Press Ctrl+C to stop it. Without the optional step, use `-Voice system` or `-Voice flite` (Flite needs FFmpeg) and leave out `-Preview sherpa`.
+
+To talk to it from your iPhone, which also gives a PC without a microphone one, see [PHONE.md](../PHONE.md).
 
 More detail: [LOCAL.md](../LOCAL.md), [KOKORO_LOCAL.md](../KOKORO_LOCAL.md) and [SHERPA_PREVIEW.md](../SHERPA_PREVIEW.md).
 
@@ -83,8 +85,10 @@ Local version:
 - Streaming speech, interruption and hands-free mode with the real models. They pass in a real browser with stand-in models; `tests/benchmark_conversation.py` takes the timings. The timings above are from before this change.
 - A real microphone. The test PC did not have one, and hands-free mode needs tuning with one.
 - Sound through real speakers.
+- Calling from a real iPhone through Tailscale. It passes in Chromium with stand-ins.
 - Running with the network disconnected.
 - Windows' built-in voices (`-Voice system`), which failed in an early restricted session and have not been retried.
+- The [lifelike face](../FACE_LOCAL.md): its speed and video memory use on the RTX 3060, and how it looks with a real photo.
 - Cloning your voice with Qwen3 on the GPU (`-Voice qwen`), including how much video memory it uses.
 
 Cloud Windows version:
@@ -120,8 +124,8 @@ To run the tests yourself on Windows, after the local install:
 
 ```powershell
 $env:PYTHONPATH = 'tests'
-.\.venv-local\Scripts\python.exe -m unittest test_local_runtime test_live_transcription test_live_conversation test_preload_runtime test_streaming_integration test_sherpa_preview test_kokoro test_kokoro_isolation test_optional_setup test_windows_profile test_windows_hands
-node --test tests/test_live_captions_web.js tests/test_avatar_web.js
+.\.venv-local\Scripts\python.exe -m unittest test_local_runtime test_live_transcription test_live_conversation test_preload_runtime test_streaming_integration test_sherpa_preview test_kokoro test_kokoro_isolation test_optional_setup test_face test_windows_profile test_windows_hands test_phone
+node --test tests/test_live_captions_web.js tests/test_avatar_web.js tests/test_face_web.js
 ```
 
 If you change `pyproject.toml`, run `uv lock` and commit `uv.lock` too, or installing on a Mac with `uv sync --locked` will fail.

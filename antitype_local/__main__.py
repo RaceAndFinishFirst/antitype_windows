@@ -47,7 +47,13 @@ def main(argv=None):
     serve.add_argument("--preview", choices=["whisper", "sherpa"], help="Choose local live caption provider")
     serve.add_argument("--preload-brain", action="store_true", default=None, help="Warm the model in the background at startup (CPU voice/text only)")
     serve.add_argument("--model", help="Use an explicitly selected installed local Ollama model for this session")
+    serve.add_argument("--face", action="store_true", default=None, help="Show the optional lifelike face instead of the robot")
     serve.add_argument("--no-browser", action="store_true")
+    serve.add_argument("--phone", action="store_true", help="Also allow your own phone, through Tailscale; see PHONE.md")
+    serve.add_argument("--pair-phone", action="store_true", help="Like --phone, and show a code to pair another phone")
+    face = sub.add_parser("face-check", help="Render one sample with the lifelike face and report its speed")
+    face.add_argument("--wav", type=Path, help="Speech to use instead of the built-in sample")
+    face.add_argument("--out", type=Path, help="New MP4 filename (existing files are never overwritten)")
     smoke = sub.add_parser("smoke", help="Run one actual local text turn and optionally validate synthesized WAV audio")
     smoke.add_argument("--model", help="Use an explicitly selected installed local Ollama model for this test")
     smoke.add_argument("--voice", choices=["system", "qwen", "flite", "kokoro", "off"], default="off")
@@ -176,19 +182,36 @@ def main(argv=None):
         elif args.command == "hands":
             from .hands import run_command
             return run_command(cfg, task=args.task, auto=args.auto, dry_run=args.dry_run, check=args.check)
+        elif args.command == "face-check":
+            import time
+            from .face import private_folder, run_check
+            return run_check(cfg, args.out or private_folder(cfg) / f"face-check-{time.time_ns()}.mp4", args.wav)
         elif args.command == "serve":
             cfg = replace(cfg, voice_provider=args.voice or cfg.voice_provider, model=args.model or cfg.model,
                           preview_provider=args.preview or cfg.preview_provider,
+                          face_enabled=args.face or cfg.face_enabled,
                           preload_brain=cfg.preload_brain if args.preload_brain is None else args.preload_brain).validated()
-            with LocalServer(Conversation(cfg)) as server:
+            face = None
+            if cfg.face_enabled:
+                from .face import Face
+                face = Face(cfg)
+            with LocalServer(Conversation(cfg), face=face) as server:
                 server.conversation.start_preload()
+                if face is not None:
+                    face.start()
                 print(f"Antitype Local: {server.origin}\nNo cloud APIs. Ctrl+C stops the server.", flush=True)
+                if args.phone or args.pair_phone:
+                    from .phone import start_phone
+                    start_phone(server, new_phone=args.pair_phone)
                 if not args.no_browser:
                     webbrowser.open(server.origin)
                 try:
                     server.serve_forever()
                 except KeyboardInterrupt:
                     pass
+                finally:
+                    if face is not None:
+                        face.stop()
     except (RuntimeError, ValueError, ImportError, OSError) as exc:
         print(f"Antitype: {exc}", file=sys.stderr)
         return 1

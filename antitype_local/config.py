@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 class LocalConfig:
     root: Path
     port: int = 8790
-    model: str = "qwen3:4b"
+    model: str = "qwen3:4b-instruct"
     endpoint: str = "http://127.0.0.1:11435"
     context_tokens: int = 2048
     max_reply_tokens: int = 128
@@ -45,6 +45,12 @@ class LocalConfig:
     hands_model: str = "qwen3-vl:8b-instruct"
     hands_max_steps: int = 15
     hands_blocked_apps: tuple[str, ...] = ("1Password", "Bitwarden", "Dashlane", "KeePass", "KeePassXC", "LastPass", "Proton Pass")
+    face_enabled: bool = False
+    face_photo: str = "data/face.jpg"
+    face_env: str = ".venv-face"
+    face_weights: str = "data/local-models/talkinghead"
+    face_renderer: str = "auto"
+    face_size: int = 640
 
     def path(self, value: str) -> Path:
         return (self.root / value).resolve()
@@ -68,10 +74,10 @@ class LocalConfig:
         if self.kokoro_speaker not in ("af_heart", "af_bella", "am_michael", "am_onyx", "bf_emma"):
             raise ValueError("Choose a supported Kokoro English speaker preset.")
         # Optional model locations are explicitly staged under this project, never UNC shares or URLs.
-        for name in ("sherpa_path", "kokoro_path"):
+        for name in ("sherpa_path", "kokoro_path", "face_photo", "face_env", "face_weights"):
             value = getattr(self, name)
             if not isinstance(value, str) or not value or len(value) > 256:
-                raise ValueError(f"{name} must be a local relative model directory.")
+                raise ValueError(f"{name} must be a local relative path.")
             windows_path = PureWindowsPath(value)
             if (windows_path.anchor or not windows_path.parts or ".." in windows_path.parts or ":" in value
                     or (name == "kokoro_path" and "," in value)
@@ -80,6 +86,10 @@ class LocalConfig:
                 raise ValueError(f"{name} must stay inside the project directory.")
         if self.path(self.sherpa_path) == self.path(self.kokoro_path):
             raise ValueError("Sherpa and Kokoro must use separate model directories.")
+        if type(self.face_enabled) is not bool:
+            raise ValueError("face enabled must be a boolean.")
+        if self.face_renderer not in ("auto", "torch"):
+            raise ValueError("Face renderer must be auto or torch.")
         if type(self.preload_brain) is not bool:
             raise ValueError("preload_brain must be a boolean.")
         limits = {
@@ -91,6 +101,7 @@ class LocalConfig:
             "max_chunk_chars": (self.max_chunk_chars, 32, 220), "max_new_tokens": (self.max_new_tokens, 32, 512),
             "hands_max_steps": (self.hands_max_steps, 1, 50),
             "sherpa_threads": (self.sherpa_threads, 1, 8), "kokoro_threads": (self.kokoro_threads, 1, 8),
+            "face_size": (self.face_size, 256, 1024),
         }
         for name, (value, low, high) in limits.items():
             if type(value) is not int or not low <= value <= high:
@@ -112,6 +123,7 @@ def load_config(path: Path) -> LocalConfig:
               "speech": {"whisper_path", "whisper_repo", "max_recording_seconds", "end_silence_ms", "preview_provider", "sherpa_path", "sherpa_threads"},
               "voice": {"provider", "qwen_path", "qwen_repo", "reference_audio", "reference_transcript", "min_free_vram_gib", "max_chunk_chars", "max_new_tokens", "release_after_turn", "kokoro_path", "kokoro_speaker", "kokoro_threads"},
               "hands": {"enabled", "model", "max_steps", "blocked_apps"},
+              "face": {"enabled", "photo", "env", "weights", "renderer", "size"},
               "server": {"port"}}
     values = {}
     for section, content in raw.items():
@@ -121,5 +133,7 @@ def load_config(path: Path) -> LocalConfig:
             if section == "hands":
                 key = f"hands_{key}"
                 value = tuple(value) if isinstance(value, list) else value
+            if section == "face":
+                key = "face_" + key
             values["voice_provider" if section == "voice" and key == "provider" else key] = value
     return replace(LocalConfig(root=path.parent), **values).validated()

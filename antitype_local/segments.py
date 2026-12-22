@@ -11,9 +11,13 @@ _CLAUSE_END = re.compile(r"[,;:](?=\s)|\s[–—-](?=\s)")
 FIRST_CLAUSE_MIN_CHARS = 24
 
 
+_EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D\u20E3]+")
+
+
 def speakable(text: str) -> str:
-    """Remove Markdown marks that a voice would read aloud or stumble over."""
+    """Remove emojis and Markdown marks that a voice would read aloud or stumble over."""
     text = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", text)
+    text = _EMOJI.sub(" ", text)
     text = re.sub(r"(?m)^\s*(?:[#>]+|[-*•]|\d+[.)])\s+", "", text)
     text = " ".join(re.sub(r"[*`#_~|]+", " ", text).split())
     text = re.sub(r"\s+([,.;:!?])", r"\1", text)

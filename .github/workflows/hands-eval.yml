@@ -4,8 +4,6 @@ name: Hands model evaluation
 # so it is started by hand, never by a pull request.
 on:
   workflow_dispatch:
-  push:
-    branches: [claude/project-thread-hnq55v]
 
 permissions:
   contents: read

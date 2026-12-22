@@ -8,12 +8,15 @@ import json
 import logging
 from pathlib import Path
 import secrets
+import struct
+from urllib.parse import parse_qs, urlsplit
 from .runtime import Conversation, BusyError
 from .telemetry import Telemetry
 
 WEB = Path(__file__).with_name("web")
 LOG = logging.getLogger(__name__)
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+          "/face.js": ("face.js", "application/javascript; charset=utf-8"),
           "/vad.js": ("vad.js", "application/javascript; charset=utf-8"),
           "/avatar.js": ("avatar.js", "application/javascript; charset=utf-8"), "/styles.css": ("styles.css", "text/css; charset=utf-8"),
           "/pcm-worklet.js": ("pcm-worklet.js", "application/javascript; charset=utf-8")}
@@ -33,8 +36,9 @@ class LocalServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
 
-    def __init__(self, conversation: Conversation, port: int | None = None):
+    def __init__(self, conversation: Conversation, port: int | None = None, face=None):
         self.conversation = conversation
+        self.face = face
         self.telemetry = Telemetry(conversation.cfg)
         self.token = secrets.token_urlsafe(32)
         super().__init__(("127.0.0.1", conversation.cfg.port if port is None else port), Handler)
@@ -86,6 +90,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send_headers(200, "application/x-ndjson; charset=utf-8", None)
             while event is not None:
                 if event["type"] == "audio":
+                    if self.server.face is not None:
+                        event["face_job"] = self.server.face.submit(event["audio"])
                     event = {**event, "audio_b64": base64.b64encode(event["audio"]).decode("ascii")}
                     del event["audio"]
                 self._write_event(event)
@@ -129,7 +135,7 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"mode":"local", "model":cfg.model, "voice":cfg.voice_provider,
                              "max_recording_seconds":cfg.max_recording_seconds, "max_input_chars":cfg.max_input_chars,
                              "preview_provider":cfg.preview_provider, "end_silence_ms":cfg.end_silence_ms,
-                             "desktop":False})
+                             "face":self.server.face is not None, "desktop":False})
             return
         if self.path == "/api/progress":
             # Same-origin GETs may omit Origin, but the launch token is required.
@@ -139,6 +145,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             sample = self.server.telemetry.snapshot()
             self._json(200, {**self.server.conversation.progress(), "preload": self.server.conversation.preload_status(), **sample})
+            return
+        if self.path.startswith("/api/face/"):
+            self._face()
             return
         route = STATIC.get(self.path)
         if route is None:
@@ -150,13 +159,38 @@ class Handler(BaseHTTPRequestHandler):
             body = body.replace(b"__LOCAL_TOKEN__", self.server.token.encode("ascii"))
         self._send(200, body, content_type)
 
+    def _face(self):
+        """Face status as JSON; frames as a u32 header length, a JSON header, then the JPEGs."""
+        origins = self.headers.get_all("Origin", [])
+        if origins not in ([], [self.server.origin]) or not self._valid_token():
+            self._json(403, {"error":"Local request authorization failed."})
+            return
+        face, url = self.server.face, urlsplit(self.path)
+        if face is None or url.path not in ("/api/face/status", "/api/face/idle", "/api/face/frames"):
+            self._json(404, {"error":"Not found."})
+            return
+        if url.path == "/api/face/status":
+            self._json(200, face.status())
+            return
+        query = parse_qs(url.query)
+        numbers = {key: values[0] for key, values in query.items()
+                   if len(values) == 1 and values[0].isascii() and values[0].isdigit() and len(values[0]) <= 9}
+        expected = {"from"} if url.path == "/api/face/idle" else {"from", "job"}
+        if set(query) != expected or set(numbers) != expected:
+            self._json(400, {"error":"Invalid face frame request."})
+            return
+        start = int(numbers["from"])
+        header, frames = face.idle(start) if "job" not in expected else face.frames(int(numbers["job"]), start)
+        head = json.dumps({**header, "sizes":[len(frame) for frame in frames]}).encode("ascii")
+        self._send(200, struct.pack(">I", len(head)) + head + b"".join(frames), "application/octet-stream")
+
     def do_POST(self):
         if not self._valid_host():
             return
         if self.headers.get_all("Origin") != [self.server.origin] or not self._valid_token():
             self._json(403, {"error":"Local request authorization failed."})
             return
-        if self.path not in ("/api/turn", "/api/turn/stream", "/api/interrupt", "/api/reset", "/api/partial", "/api/partial/reset"):
+        if self.path not in ("/api/turn", "/api/turn/stream", "/api/interrupt", "/api/reset", "/api/partial", "/api/partial/reset", "/api/face/cancel"):
             self._json(404, {"error":"Not found."})
             return
         if (len(self.headers.get_all("Content-Type", [])) != 1 or
@@ -186,6 +220,13 @@ class Handler(BaseHTTPRequestHandler):
                 if payload:
                     raise ValueError("Reset does not accept parameters.")
                 self.server.conversation.reset()
+                self._json(200, {"ok":True})
+                return
+            if self.path == "/api/face/cancel":
+                if set(payload) != {"through"} or type(payload["through"]) is not int or not 0 <= payload["through"] < 2**32:
+                    raise ValueError("Expected only the last face job to cancel.")
+                if self.server.face is not None:
+                    self.server.face.cancel(payload["through"])
                 self._json(200, {"ok":True})
                 return
             if self.path == "/api/partial":
@@ -225,10 +266,13 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("recording must be a base64 WAV string.")
             wav = base64.b64decode(recording, validate=True) if recording is not None else None
             if streaming:
+                if self.server.face is not None:
+                    self.server.face.cancel()  # Whatever the previous reply left behind.
                 self._stream_events(self.server.conversation.stream_turn(turn_id=turn_id, text=text, audio=wav, speak=speak))
                 return
             result = self.server.conversation.turn(text=text, audio=wav, speak=speak)
             audio = result.pop("audio")
+            result["face_job"] = self.server.face.submit(audio) if audio and self.server.face is not None else None
             result["audio_b64"] = base64.b64encode(audio).decode("ascii") if audio else None
             self._json(200, result)
         except BusyError as exc:

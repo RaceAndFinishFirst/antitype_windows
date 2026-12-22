@@ -16,7 +16,9 @@ import zipfile
 REPO = Path(__file__).resolve().parents[1]
 # Spaces and an ampersand, because people unzip into folders like this.
 HOME = Path(os.environ["RUNNER_TEMP"]) / "My Antitype & friends (1)"
-MODEL = "qwen3:0.6b"  # Small enough for a machine without a graphics card.
+# Small enough for a machine without a graphics card. Not a reasoning model: those can use up
+# the reply limit before answering, which would fail this test at random.
+MODEL = "qwen2.5:0.5b"
 PORTS = (8790, 11435)
 
 

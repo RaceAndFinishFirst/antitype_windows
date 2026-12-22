@@ -69,6 +69,15 @@ class PortTests(unittest.TestCase):
                 other.bind(("127.0.0.1", server.server_port))
                 other.listen()
 
+    def test_a_page_load_does_not_overflow_the_connection_queue(self):
+        # The browser asks for all the page's files at once. Windows refuses
+        # connections beyond the queue, and the page then misses a style or script.
+        conversation = Conversation(LocalConfig(ROOT, voice_provider="off"), brain=Mock(), stt=Mock())
+        with LocalServer(conversation, 0) as server:  # not serving yet, so every connection waits
+            for _ in range(20):
+                waiting = socket.create_connection(("127.0.0.1", server.server_port), timeout=2)
+                self.addCleanup(waiting.close)
+
 
 if __name__ == "__main__":
     unittest.main()

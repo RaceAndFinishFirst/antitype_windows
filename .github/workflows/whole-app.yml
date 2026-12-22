@@ -31,7 +31,9 @@ jobs:
           python-version: "3.12"
 
       - name: Install the app's and the tests' requirements
-        run: python -m pip install -r requirements-local.txt -r tests/whole_app/requirements.txt
+        run: |
+          python -m pip install --require-hashes -r requirements-local.lock.txt
+          python -m pip install -r tests/whole_app/requirements.txt
 
       # The app's own installer step, and the same Whisper Small it uses on a PC.
       - name: Download the Whisper weights

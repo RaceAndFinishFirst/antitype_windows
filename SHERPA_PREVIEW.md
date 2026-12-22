@@ -14,7 +14,7 @@ From the development worktree, after ensuring the ordinary local setup is ready:
 powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-local-windows.ps1 -OptionalOnly -WithSherpa
 ```
 
-The explicit optional setup installs `requirements-local-sherpa.txt` (pinned
+The explicit optional setup installs `requirements-local-optional.lock.txt` (pinned
 `sherpa-onnx==1.12.28`) and stages the English Zipformer weights. This version
 also matches the optional Kokoro voice backend's sherpa dependency. The package
 has a Windows x64 CPython 3.12 wheel in its release listing; that does not by

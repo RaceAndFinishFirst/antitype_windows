@@ -22,7 +22,8 @@ is:
 
     .\.venv-local\Scripts\python.exe -m antitype_local prefetch-optional --kokoro
 
-The optional requirements are recorded in requirements-local-kokoro.txt.
+The optional requirements are recorded in requirements-local-kokoro.txt,
+and setup installs the exact versions in requirements-local-optional.lock.txt.
 Use the 64-bit CPython 3.12 Windows wheel of sherpa-onnx==1.12.28 and matching
 CPU dependencies; this specific API supports the v1.0 bundle's eSpeak NG data
 directory. The upstream newer v2 API deprecates that integration and must

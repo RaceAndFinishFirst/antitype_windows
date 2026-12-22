@@ -17,7 +17,6 @@ import threading
 import time
 import wave
 
-MODEL = "qwen3:4b"
 MICROPHONE_RATE = 48000
 PHRASES = {
     "What is the weather": (300, 620, 1270),
@@ -108,7 +107,8 @@ class Ollama(ThreadingHTTPServer):
     """Replaces the Ollama server, over HTTP, so the app's own client is tested."""
     daemon_threads = True
 
-    def __init__(self, port: int = 0):
+    def __init__(self, model: str, port: int = 0):
+        self.model = model
         self.reply = reply_of(2)
         self.delay = 0.0
         self.prompts: list[list[dict]] = []
@@ -141,9 +141,9 @@ class _OllamaHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == "/api/tags":
-            self._json({"models": [{"name": MODEL, "size": 1}]})
+            self._json({"models": [{"name": self.server.model, "size": 1}]})
         elif self.path == "/api/ps":
-            self._json({"models": [{"name": MODEL, "size_vram": 3 * 1024 ** 3}]})
+            self._json({"models": [{"name": self.server.model, "size_vram": 3 * 1024 ** 3}]})
         else:
             self.send_error(404)
 

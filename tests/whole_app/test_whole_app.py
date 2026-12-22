@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from playwright.sync_api import expect
 
-from harness import WholeAppTest, wait_until
+from harness import MODEL, WholeAppTest, wait_until
 from stand_ins import Ollama, microphone, reply_of, say, sentence_pitch, silence
 
 WEATHER, STORY = "What is the weather", "Tell me a story"
@@ -129,7 +129,7 @@ class WholeApp(WholeAppTest):
         self.ask("Hello there")
         expect(page.locator("#warning")).to_contain_text("Local Ollama is not reachable", timeout=20000)
         expect(page.locator("#message")).to_have_value("Hello there")
-        self.ollama = Ollama(port)
+        self.ollama = Ollama(MODEL, port)
         self.addCleanup(self.ollama.stop)
         page.locator("#send").click()
         self.expect_messages("assistant", ["".join(reply_of(2))])

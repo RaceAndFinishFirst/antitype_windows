@@ -11,10 +11,10 @@ This repository is a public fork of [dominikbraun/antitype](https://github.com/d
 | Code | `antitype_local/` | `antitype/` | `antitype/` |
 | Settings | `antitype-local.toml` | `antitype.toml`, `[windows.*]` sections, and `.env` | `antitype.toml` and `.env` |
 | Python environment | `.venv-local` | `.venv` | `.venv` |
-| Brain | Qwen3 4B through Ollama | Claude API | Claude API |
+| Brain | Qwen3 4B Instruct through Ollama | Claude API | Claude API |
 | Speech to text | Whisper Small on the CPU, with optional Sherpa live captions | Whisper Small on the CPU | Whisper on Apple MLX |
 | Voice | Windows voice, Flite, Kokoro, or a Qwen3 clone of your voice | Qwen3 clone of your voice on the GPU | Qwen3 clone of your voice on Apple MLX |
-| Avatar | Animated robot in the browser | Your face, through Anam | Your face, through Anam |
+| Avatar | Animated robot in the browser, or an optional [talking face](../FACE_LOCAL.md) made from a photo | Your face, through Anam | Your face, through Anam |
 | Conversation | Spoken as it is written, interruptible, optional hands-free | Live call through LiveKit | Live call through LiveKit |
 | Computer control | No | No | Yes |
 | Accounts needed | None | LiveKit, Anam and Anthropic | LiveKit, Anam and Anthropic |
@@ -27,7 +27,7 @@ The cloud Windows version shares its code with the macOS app. A change in `antit
 You need 64-bit Python 3.12, a current NVIDIA driver, [Ollama for Windows](https://ollama.com/download/windows) and a Chromium-based browser. The internet is only needed for the first install. Run these in PowerShell from the repository folder:
 
 ```powershell
-# First install: Whisper Small and Qwen3 4B, several GB in total
+# First install: Whisper Small and Qwen3 4B Instruct, several GB in total
 powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-local-windows.ps1
 
 # Optional: the Kokoro voice and Sherpa captions, about 420 MB
@@ -38,6 +38,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Voice kok
 ```
 
 The app opens at `http://127.0.0.1:8790`. Press Ctrl+C to stop it. Without the optional step, use `-Voice system` or `-Voice flite` (Flite needs FFmpeg) and leave out `-Preview sherpa`.
+
+To talk to it from your iPhone, which also gives a PC without a microphone one, see [PHONE.md](../PHONE.md).
 
 More detail: [LOCAL.md](../LOCAL.md), [KOKORO_LOCAL.md](../KOKORO_LOCAL.md) and [SHERPA_PREVIEW.md](../SHERPA_PREVIEW.md).
 
@@ -90,6 +92,8 @@ Local version:
 - Sound through real speakers.
 - Running offline with the real Ollama, Kokoro, Sherpa and Qwen voice cloning. The rest of the app has passed offline.
 - Windows' built-in voices (`-Voice system`) on the test PC, where they failed in an early restricted session. They work on GitHub's Windows machines.
+- Calling from a real iPhone through Tailscale. It passes in Chromium with stand-ins.
+- The [lifelike face](../FACE_LOCAL.md): its speed and video memory use on the RTX 3060, and how it looks with a real photo.
 - Cloning your voice with Qwen3 on the GPU (`-Voice qwen`), including how much video memory it uses.
 
 Cloud Windows version:
@@ -123,8 +127,8 @@ To run the tests yourself on Windows, after the local install:
 
 ```powershell
 $env:PYTHONPATH = 'tests'
-.\.venv-local\Scripts\python.exe -m unittest test_local_runtime test_live_transcription test_live_conversation test_preload_runtime test_streaming_integration test_sherpa_preview test_kokoro test_kokoro_isolation test_optional_setup test_windows_profile
-node --test tests/test_live_captions_web.js tests/test_avatar_web.js
+.\.venv-local\Scripts\python.exe -m unittest test_local_runtime test_live_transcription test_live_conversation test_preload_runtime test_streaming_integration test_sherpa_preview test_kokoro test_kokoro_isolation test_optional_setup test_download_and_port_safety test_face test_windows_profile test_phone
+node --test tests/test_live_captions_web.js tests/test_avatar_web.js tests/test_face_web.js
 ```
 
 To run the whole-app tests, with Google Chrome installed (they take about two minutes):
@@ -138,10 +142,30 @@ On your own PC these check the app's Python code and the page for outside contac
 
 If you change `pyproject.toml`, run `uv lock` and commit `uv.lock` too, or installing on a Mac with `uv sync --locked` will fail.
 
+## Pinned downloads
+
+The local installer only accepts the exact files that were chosen for it:
+
+- **Python packages:** `requirements-local*.lock.txt` list exact versions with SHA-256 hashes, for 64-bit Windows and Python 3.12. The CUDA builds of PyTorch are the exception: they are a fixed version from PyTorch's own site, without a hash.
+- **Models:** the Whisper and Qwen voice pins are in `antitype_local/pinned_models.py`, Kokoro's in `optional_models.py` and Sherpa's in `streaming_stt.py`. Ollama checks its own downloads. The lifelike face pins its package and model revision, but does not check hashes.
+
+After changing a `requirements-local*.txt` file, rebuild the lock files with [uv](https://docs.astral.sh/uv/), Qwen first so that all three agree. Keep the comment lines at the top of each file.
+
+```bash
+OPTS="--python-platform windows --python-version 3.12 --generate-hashes --no-header --no-annotate"
+printf 'torch==2.8.0\ntorchaudio==2.8.0\n' > torch.tmp
+uv pip compile $OPTS requirements-local-qwen.txt -c torch.tmp --no-emit-package torch --no-emit-package torchaudio -o qwen.tmp
+grep == qwen.tmp | sed 's/ \\//' > versions.tmp
+uv pip compile $OPTS requirements-local.txt -c versions.tmp -o base.tmp
+uv pip compile $OPTS requirements-local.txt requirements-local-kokoro.txt requirements-local-sherpa.txt -c versions.tmp -o optional.tmp
+```
+
+The cloud version's models and packages are not pinned this way.
+
 ## Licenses
 
 The code is under Apache 2.0, from the original project. The optional Kokoro setup also installs components with GPL-related terms, so check [KOKORO_LOCAL.md](../KOKORO_LOCAL.md) before redistributing a bundle that includes it.
 
 ## Keep out of the repository
 
-The repository is public. Never commit `.env` files, API keys, voice recordings or their transcripts, photos, or model weights. `.gitignore` already covers `.env`, `data/` and audio files. Also, never run the checks on your own computer as a self-hosted runner, because anyone can open a pull request here.
+The repository is public. Never commit `.env` files, API keys, voice recordings or their transcripts, photos, or model weights. `.gitignore` covers `.env` files, `data/`, audio and video files, `.jpg` and `.heic` photos, and voice transcripts. It does not cover `.png`, so keep personal photos in `data/`. Also, never run the checks on your own computer as a self-hosted runner, because anyone can open a pull request here.

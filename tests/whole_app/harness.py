@@ -10,6 +10,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 import unittest
 
 from playwright.sync_api import expect, sync_playwright
@@ -18,6 +19,7 @@ from stand_ins import Ollama
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+MODEL = tomllib.loads((ROOT / "antitype-local.toml").read_text(encoding="utf-8"))["brain"]["model"]
 
 # Records what the page sends to the speakers: when, how loud, and at what pitch.
 LISTEN = """(() => {
@@ -121,7 +123,7 @@ class WholeAppTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(temporary.cleanup)
         folder = Path(temporary.name).resolve()
-        self.ollama = Ollama()
+        self.ollama = Ollama(MODEL)
         self.addCleanup(self.ollama.stop)
         self.app = App(folder, self.ollama.server_port, whisper=self.whisper)
         self.addCleanup(self.app.stop)
@@ -149,7 +151,7 @@ class WholeAppTest(unittest.TestCase):
         # Runs before the clean-ups above, while the app is still up.
         self.addCleanup(self._check_app_behaved)
         self.page.goto(self.app.origin)
-        expect(self.page.locator("#model")).to_have_text("qwen3:4b")
+        expect(self.page.locator("#model")).to_have_text(MODEL)
         return self.page
 
     def _note_console(self, message) -> None:

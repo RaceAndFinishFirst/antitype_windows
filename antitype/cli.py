@@ -14,6 +14,7 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from typing import Any
 import uuid
 
@@ -34,7 +35,7 @@ class _SpawnOptions:
     ephemeral_avatar_id: str = ""
     prewarmed_synth: Any = None
     prewarmed_vad: Any = None
-    stt_prewarmed: bool = False
+    prewarmed_stt: Any = None
 
 
 def _inspect_voice_ref(wav_path: Path, expected_sr: int) -> tuple[bool, bool, str]:
@@ -83,7 +84,7 @@ def _dir_has_model_weights(model_dir: Path) -> bool:
                 return all((model_dir / shard).is_file() for shard in shards)
         except (OSError, json.JSONDecodeError):
             return False
-    return any(model_dir.glob("*.safetensors")) or any(model_dir.glob("*.npz"))
+    return any(model_dir.glob("*.safetensors")) or any(model_dir.glob("*.npz")) or (model_dir / "model.bin").is_file()
 
 
 def _is_hf_model_cached(model_id: str) -> bool | None:
@@ -97,7 +98,7 @@ def _is_hf_model_cached(model_id: str) -> bool | None:
         snap_dir = Path(
             snapshot_download(
                 repo_id=model_id,
-                allow_patterns=["*.json", "*.safetensors", "*.npz"],
+                allow_patterns=["*.json", "*.safetensors", "*.npz", "*.bin"],
                 local_files_only=True,
             )
         )
@@ -154,9 +155,20 @@ def run_preflight(
 
     has_ffmpeg = shutil.which("ffmpeg") is not None
     if snap_avatar and not has_ffmpeg:
-        errors.append("ffmpeg not found on PATH (required for --snap-avatar). Install with: brew install ffmpeg")
+        errors.append("ffmpeg not found on PATH (required for --snap-avatar).")
 
-    if not no_hands:
+    if sys.platform == "win32":
+        from antitype.cuda_runtime import check_cuda
+
+        try:
+            check_cuda(cfg.voice.device, cfg.voice.min_free_vram_gib)
+        except (RuntimeError, ValueError) as exc:
+            errors.append(str(exc))
+        if not no_hands:
+            errors.append("Windows desktop control is not yet supported. Use --no-hands for voice/avatar mode.")
+        if snap_avatar:
+            errors.append("Windows webcam capture is not yet supported. Use snap-avatar --image PATH first.")
+    elif not no_hands:
         try:
             from antitype.hands.desktop import MacDesktopController
 
@@ -186,7 +198,7 @@ def run_preflight(
     ]
     if uncached:
         warnings.append(
-            "Local MLX models not yet cached ("
+            "Local speech models not yet cached ("
             + ", ".join(uncached)
             + "). Run `uv run antitype prefetch` beforehand to avoid first-run download delays."
         )
@@ -224,7 +236,7 @@ def _cmd_onboard(config_path: Path | None = None) -> int:
     if dotenv_file.is_file():
         _ok(".env", str(dotenv_file))
     else:
-        _warn(".env", f"not found at {dotenv_file} (run: cp .env.example .env)")
+        _warn(".env", f"not found at {dotenv_file} (copy .env.example to .env)")
 
     ref_audio = cfg.resolve_path(cfg.voice.ref_audio)
     ref_text = cfg.resolve_path(cfg.voice.ref_text_path)
@@ -287,6 +299,26 @@ def _cmd_onboard(config_path: Path | None = None) -> int:
         else:
             _warn(f"{label} cache", f"UNKNOWN ({model_id})")
 
+    if sys.platform == "win32":
+        from antitype.cuda_runtime import check_cuda
+
+        try:
+            _, summary = check_cuda(cfg.voice.device, cfg.voice.min_free_vram_gib)
+            _ok("CUDA", summary)
+        except (RuntimeError, ValueError) as exc:
+            _fail("CUDA", str(exc))
+        _warn("Windows desktop control", "Not supported yet; use spawn --no-hands.")
+    else:
+        _check_macos_permissions(_ok, _warn)
+
+    print(f"\nSummary: {failures} failed, {warnings} warning(s).")
+    if failures:
+        print("Fix the [FAIL] items above, then re-run antitype onboard.")
+        return 1
+    return 0
+
+
+def _check_macos_permissions(_ok, _warn) -> None:
     try:
         from antitype.hands.desktop import MacDesktopController
 
@@ -311,13 +343,6 @@ def _cmd_onboard(config_path: Path | None = None) -> int:
     except Exception as exc:
         _warn("macOS permissions", f"check skipped ({exc})")
 
-    print(f"\nSummary: {failures} failed, {warnings} warning(s).")
-    if failures:
-        print("Fix the [FAIL] items above, then re-run `uv run antitype onboard`.")
-        return 1
-    return 0
-
-
 def _cmd_prefetch(config_path: Path | None = None) -> int:
     from huggingface_hub import snapshot_download
     from livekit.plugins import silero
@@ -341,6 +366,34 @@ def _cmd_prefetch(config_path: Path | None = None) -> int:
 
 def _cmd_test_voice(config_path: Path | None = None) -> int:
     cfg = load_config(config_path)
+    if sys.platform == "win32":
+        from antitype.voice import QwenVoiceSynthesizer
+        import wave
+
+        synth = QwenVoiceSynthesizer.from_config(cfg.voice, base_dir=cfg.base_dir)
+        synth.warmup()
+        started = time.perf_counter()
+        first = None
+        audio = bytearray()
+        for chunk in synth.stream_pcm("Hello, this is Antitype running on Windows."):
+            if first is None:
+                first = time.perf_counter() - started
+            audio.extend(chunk)
+        elapsed = time.perf_counter() - started
+        if not audio:
+            print("ERROR: Qwen generated no audio.")
+            return 1
+        output = cfg.resolve_path("data/test_voice.wav")
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with wave.open(str(output), "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(2)
+            wav.setframerate(cfg.voice.sample_rate)
+            wav.writeframes(audio)
+        duration = len(audio) / (2 * cfg.voice.sample_rate)
+        print(f"First audio: {first:.2f}s; generation: {elapsed:.2f}s; RTF: {elapsed/duration:.2f}")
+        print(f"Voice test saved to {output}")
+        return 0
     ref_audio = cfg.resolve_path(cfg.voice.ref_audio)
     ref_text_path = cfg.resolve_path(cfg.voice.ref_text_path)
     ref_text = (
@@ -426,6 +479,8 @@ def handle_remote_control(
     action = str(msg.get("action") or "").strip().lower()
     status = getattr(bus.get_status(), "status", "")
     if action == "pause":
+        if desktop is None:
+            return None
         if status not in ("halted", "paused", "done", "error"):
             bus.pause()
             bus.emit("task_paused", {"source": sender_identity})
@@ -433,6 +488,8 @@ def handle_remote_control(
             return "paused"
         return None
     if action == "resume":
+        if desktop is None:
+            return None
         if status == "paused":
             bus.resume()
             bus.emit("task_resumed", {"source": sender_identity})
@@ -440,7 +497,8 @@ def handle_remote_control(
             return "resumed"
         return None
     if action == "halt":
-        desktop.halt()
+        if desktop is not None:
+            desktop.halt()
         if status == "halted":
             return None
         bus.halt()
@@ -499,7 +557,6 @@ def _make_spawn_entrypoint(cfg: AntitypeConfig, opts: _SpawnOptions):
             run_proactive_updates,
         )
         from antitype.bus import InMemoryTaskBus
-        from antitype.hands import ComputerUseWorker, MacDesktopController, QuartzKillSwitch
         from antitype.stt import MlxWhisperSTT
         from antitype.voice import QwenLiveKitTTS, wrap_livekit_tts
 
@@ -526,7 +583,8 @@ def _make_spawn_entrypoint(cfg: AntitypeConfig, opts: _SpawnOptions):
         hands_task: asyncio.Task[None] | None = None
         grace_task: asyncio.Task[None] | None = None
         session: AgentSession | None = None
-        killswitch: QuartzKillSwitch | None = None
+        killswitch = None
+        desktop = None
         anam_api_key = ""
         connected = False
 
@@ -538,11 +596,19 @@ def _make_spawn_entrypoint(cfg: AntitypeConfig, opts: _SpawnOptions):
 
             await ctx.connect()
             connected = True
-            bus = InMemoryTaskBus(task=opts.task, status="running", last_step="Starting task")
+            bus = InMemoryTaskBus(
+                task=opts.task,
+                status="idle" if opts.no_hands else "running",
+                last_step="Voice/avatar only; desktop disabled" if opts.no_hands else "Starting task",
+            )
 
-            desktop = MacDesktopController(blocked_apps=cfg.safety.blocked_apps)
-            killswitch = QuartzKillSwitch(on_trigger=lambda: (desktop.halt(), bus.halt()))
-            killswitch.start()
+            if not opts.no_hands:
+                from antitype.hands import MacDesktopController, QuartzKillSwitch
+
+                desktop = MacDesktopController(blocked_apps=cfg.safety.blocked_apps)
+                killswitch = QuartzKillSwitch(on_trigger=lambda: (desktop.halt(), bus.halt()))
+                if not killswitch.start():
+                    raise RuntimeError("Could not arm the desktop emergency kill-switch.")
 
             async def _forward_bus_events() -> None:
                 async for ev in bus.events():
@@ -560,8 +626,9 @@ def _make_spawn_entrypoint(cfg: AntitypeConfig, opts: _SpawnOptions):
             brain_llm = build_brain_llm(cfg.anthropic)
             brain_llm.prewarm()
 
-            whisper_stt = MlxWhisperSTT.from_config(cfg.stt)
-            if not opts.stt_prewarmed:
+            whisper_stt = opts.prewarmed_stt
+            if whisper_stt is None:
+                whisper_stt = MlxWhisperSTT.from_config(cfg.stt)
                 await whisper_stt.warmup()
 
             if opts.prewarmed_synth is not None:
@@ -615,12 +682,20 @@ def _make_spawn_entrypoint(cfg: AntitypeConfig, opts: _SpawnOptions):
                     return
                 raise
 
+            instructions = load_persona(cfg.resolve_path("data/persona.md"))
+            if opts.no_hands:
+                instructions += (
+                    "\nDesktop control and screen capture are disabled in this session. "
+                    "Do not claim to execute computer tasks or see the screen. "
+                    "Converse with the caller and explain this limitation when relevant."
+                )
             await session.start(
                 room=ctx.room,
                 agent=AntitypeAgent(
                     bus=bus,
                     desktop=desktop,
-                    instructions=load_persona(cfg.resolve_path("data/persona.md")),
+                    instructions=instructions,
+                    desktop_enabled=not opts.no_hands,
                 ),
                 room_options=room_io.RoomOptions(close_on_disconnect=False),
             )
@@ -730,11 +805,15 @@ def _make_spawn_entrypoint(cfg: AntitypeConfig, opts: _SpawnOptions):
 
             # Finish the intro cleanly before keyboard noise starts
             await session.say(
-                opts.greeting,
+                "Hi, I'm ready to chat. Desktop control is off."
+                if opts.no_hands and opts.greeting == "I'm the clone. And I'll start with my task on this computer now."
+                else opts.greeting,
                 allow_interruptions=False,
             )
 
             if not opts.no_hands:
+                from antitype.hands import ComputerUseWorker
+
                 proactive_task = asyncio.create_task(
                     run_proactive_updates(
                         bus=bus,
@@ -818,6 +897,9 @@ def _cmd_snap_avatar(
     preview_only: bool = False,
     config_path: Path | None = None,
 ) -> int:
+    if sys.platform == "win32" and (list_only or image is None):
+        print("Windows webcam capture is not yet supported; use snap-avatar --image PATH.")
+        return 1
     from antitype.avatar_snap import (
         DEFAULT_PRESERVE_IMAGE_PATH,
         DEFAULT_SNAP_IMAGE_PATH,
@@ -970,7 +1052,7 @@ def _cmd_spawn(
                     return 1
 
             if not no_prewarm:
-                logger.info("Prewarming local MLX voice/STT models and Silero VAD...")
+                logger.info("Prewarming local voice/STT models and Silero VAD...")
                 from antitype.mlx_worker import get_mlx_executor
 
                 synth = QwenVoiceSynthesizer.from_config(cfg.voice, base_dir=cfg.base_dir)
@@ -978,18 +1060,18 @@ def _cmd_spawn(
                 await stt_probe.warmup()
                 await loop.run_in_executor(get_mlx_executor(), synth.warmup)
                 opts.prewarmed_synth = synth
-                opts.stt_prewarmed = True
+                opts.prewarmed_stt = stt_probe
                 opts.prewarmed_vad = await asyncio.to_thread(
                     silero.VAD.load,
                     min_silence_duration=cfg.stt.vad_silence_ms / 1000.0,
                     min_speech_duration=0.15,
                 )
-                logger.info("Local MLX models and Silero VAD ready.")
+                logger.info("Local speech models and Silero VAD ready.")
 
             if not no_web and actual_port is not None:
                 print(f"\nLiveKit Room:     {active_room}")
                 print(f"OBS /stage URL:   http://127.0.0.1:{actual_port}/stage?k={auth_token}")
-                print(f"Interactive Mac:  http://127.0.0.1:{actual_port}/stage?k={auth_token}&mic=1")
+                print(f"Interactive PC:   http://127.0.0.1:{actual_port}/stage?k={auth_token}&mic=1")
                 print(f"Local /phone URL: http://127.0.0.1:{actual_port}/phone?k={auth_token}")
                 print(
                     f"iPhone HTTPS tip: tailscale serve https / http://127.0.0.1:{actual_port}  (private, recommended)\n"
@@ -1098,6 +1180,11 @@ def _build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     sub.add_parser(
+        "gpu-check",
+        parents=[config_parent],
+        help="Check CUDA PyTorch and available video memory on Windows.",
+    )
+    sub.add_parser(
         "onboard",
         parents=[config_parent],
         help="Verify voice files, persona, env vars, models, and macOS permissions.",
@@ -1184,6 +1271,24 @@ def main() -> int:
     parser = _build_parser()
     args = parser.parse_args()
     config_path: Path | None = getattr(args, "config", None)
+    if args.command == "gpu-check":
+        if sys.platform != "win32":
+            print("gpu-check is for the Windows CUDA backend.")
+            return 1
+        from antitype.cuda_runtime import check_cuda
+
+        cfg = load_config(config_path)
+        try:
+            torch, summary = check_cuda(cfg.voice.device, cfg.voice.min_free_vram_gib)
+            # Prove that a CUDA kernel runs, not merely that the driver is visible.
+            value = (torch.ones(16, device=cfg.voice.device) * 2).sum().item()
+            if value != 32:
+                raise RuntimeError("CUDA arithmetic smoke test failed.")
+            print(f"CUDA ready: {summary}; PyTorch {torch.__version__}; kernel test passed.")
+            return 0
+        except (RuntimeError, ValueError) as exc:
+            print(f"CUDA check failed: {exc}", file=sys.stderr)
+            return 1
     if args.command == "onboard":
         return _cmd_onboard(config_path=config_path)
     if args.command == "prefetch":

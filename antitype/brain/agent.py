@@ -82,10 +82,12 @@ class AntitypeAgent(Agent):
         bus: InMemoryTaskBus,
         desktop: MacDesktopController | None = None,
         instructions: str | None = None,
+        desktop_enabled: bool = True,
     ) -> None:
         super().__init__(instructions=instructions or load_persona())
         self._bus = bus
         self._desktop = desktop
+        self._desktop_enabled = desktop_enabled
 
     async def on_user_turn_completed(
         self, turn_ctx: llm.ChatContext, new_message: llm.ChatMessage
@@ -146,6 +148,8 @@ class AntitypeAgent(Agent):
         )
     )
     async def redirect_task(self, instruction: str) -> str:
+        if not self._desktop_enabled:
+            return "Desktop control is disabled; I cannot perform computer tasks in this session."
         status = self._bus.get_status().status
         if status == "halted":
             return "Stopped by the emergency kill-switch; cannot start new actions right now."
@@ -160,6 +164,8 @@ class AntitypeAgent(Agent):
         description="Pause what you are currently doing on the MacBook."
     )
     async def pause_task(self) -> str:
+        if not self._desktop_enabled:
+            return "Desktop control is disabled; there is no desktop task to pause."
         status = self._bus.get_status().status
         if status in ("halted", "error", "done"):
             return f"Not currently running (status: {status}), so there is nothing to pause."
@@ -172,6 +178,8 @@ class AntitypeAgent(Agent):
         description="Resume what you paused on the MacBook."
     )
     async def resume_task(self) -> str:
+        if not self._desktop_enabled:
+            return "Desktop control is disabled; there is no desktop task to resume."
         status = self._bus.get_status().status
         if status != "paused":
             return f"Not currently paused (status: {status}), so there is nothing to resume."

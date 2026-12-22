@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import sys
 from pathlib import Path
 import tempfile
 import threading
@@ -725,6 +726,13 @@ class WorkerResilienceTests(unittest.IsolatedAsyncioTestCase):
 
 
 class PreflightAndOnboardTests(unittest.TestCase):
+    def setUp(self) -> None:
+        # These tests validate configuration, not the real GPU. The Windows
+        # profile tests separately exercise CUDA success and failure handling.
+        patcher = mock.patch("antitype.cuda_runtime.check_cuda", return_value=(None, "test CUDA"))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_preflight_and_onboard_report_missing_requirements_and_exit_nonzero(self) -> None:
         import numpy as np
         import soundfile as sf
@@ -804,6 +812,7 @@ class PreflightAndOnboardTests(unittest.TestCase):
         self.assertEqual(getattr(a2, "config", None), Path("/tmp/b.toml"))
         self.assertEqual(getattr(a3, "config", None), Path("/tmp/c.toml"))
 
+    @unittest.skipUnless(sys.platform == "darwin", "Quartz permission check requires macOS")
     def test_permission_status_uses_cg_preflight_listen_event_access(self) -> None:
         from antitype.hands.desktop import MacDesktopController
 
@@ -860,6 +869,7 @@ class PreflightAndOnboardTests(unittest.TestCase):
                 errs_xvec, _ = run_preflight(loaded_xvec, no_hands=True)
                 self.assertEqual(errs_xvec, [])
 
+    @unittest.skipIf(sys.platform == "win32", "MLX-specific speaker verification is macOS-only")
     def test_qwen_synthesizer_icl_guard_retries_drifted_prefill_and_stops_trailing_silence(self) -> None:
         import importlib
         import sys

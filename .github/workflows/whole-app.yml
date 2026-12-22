@@ -1,0 +1,50 @@
+name: Whole app
+
+# Runs the local app in a real browser, with the network blocked. On GitHub's
+# own hosted machines only, like checks.yml: never use a self-hosted runner.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  whole-app:
+    name: Whole app, offline
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install the app's and the tests' requirements
+        run: python -m pip install -r requirements-local.txt -r tests/whole_app/requirements.txt
+
+      # The app's own installer step, and the same Whisper Small it uses on a PC.
+      - name: Download the Whisper weights
+        run: python -m antitype_local prefetch
+
+      - name: Block the network
+        run: ./tests/whole_app/network-guard.ps1 -Start -Python (python -c "import sys; print(sys.executable)")
+
+      - name: Use the app
+        run: python -m unittest discover -s tests/whole_app -v
+        env:
+          ANTITYPE_WHISPER: data/local-models/whisper-small
+
+      - name: Check that nothing tried to reach the network
+        if: ${{ !cancelled() }}
+        run: ./tests/whole_app/network-guard.ps1 -Check

@@ -1,26 +1,39 @@
 """Split a streaming reply into short pieces that can be spoken straight away."""
 from __future__ import annotations
 
+from dataclasses import dataclass
 import re
 
 # A full stop after one of these does not end a sentence.
 _ABBREVIATIONS = frozenset("mr mrs ms dr prof sr jr st vs etc e.g i.e eg ie approx no inc ltd dept fig u.s u.k a.m p.m".split())
 _SENTENCE_END = re.compile(r"[.!?]+[\"')\]”’]*(?=\s)|\n+")
 _CLAUSE_END = re.compile(r"[,;:](?=\s)|\s[–—-](?=\s)")
-# Very short sentences are spoken together with what follows.
-MIN_PIECE_CHARS = 25
 # How long a piece takes to prepare and to hear, rounded to the safe side from
 # timings on the RTX 3060. A piece that takes longer to prepare than everything
 # before it takes to hear would leave a silence.
 PIECE_MS = 250
-VOICE_MS_PER_CHAR = 24
-SHARED_GPU_VOICE_MS_PER_CHAR = 34  # cloned voice while the lifelike face renders
+PREPARE_MS_PER_CHAR = 24
 HEARD_MS_PER_CHAR = 50
-# A long opening sentence stops at a comma, or before a joining word, where a
-# pause sounds natural, so that speech starts sooner.
-FIRST_PIECE_MIN_CHARS = 35
-FIRST_PIECE_CHARS = 60
-FIRST_PIECE_MAX_CHARS = 80
+
+
+@dataclass(frozen=True)
+class Pace:
+    """How to cut a reply so that speech starts soon and then keeps going."""
+    # Shorter sentences are spoken together with what follows.
+    min_chars: int = 25
+    # A long opening sentence stops at a comma from first_min on, or before a
+    # joining word near first_chars, so that speech starts sooner.
+    first_min: int = 35
+    first_chars: int = 45
+    first_max: int = 60
+    # The part of the listening time in which the next piece can be prepared.
+    free: float = 1.0
+
+
+NORMAL = Pace()
+# The lifelike face renders each piece on the same GPU as the cloned voice, which
+# takes about half the time. A longer first piece gives the voice a head start.
+SHARED_GPU = Pace(min_chars=45, first_min=50, first_chars=65, first_max=80, free=0.5)
 _JOINING_WORD = re.compile(r"\s(?=(?:because|and|but|or|so|that|which|when|while|where|if|with|for|from|by|in|as|to)\s)", re.IGNORECASE)
 
 
@@ -42,12 +55,12 @@ def speakable(text: str) -> str:
 class SpeechSegmenter:
     """Feed text as it arrives; get back complete pieces no longer than the limit."""
 
-    def __init__(self, max_chars: int, voice_ms_per_char: int = VOICE_MS_PER_CHAR):
+    def __init__(self, max_chars: int, pace: Pace = NORMAL):
         self.max_chars = max_chars
-        self._ms_per_char = voice_ms_per_char
-        self._min = min(MIN_PIECE_CHARS, max_chars // 2)
+        self.pace = pace
+        self._min = min(pace.min_chars, max_chars // 2)
         self._buffer = ""
-        self._lead_ms: int | None = None  # speech still to be heard once the last piece is ready
+        self._lead_ms: int | None = None  # time to prepare the next piece in
 
     def feed(self, delta: str) -> list[str]:
         self._buffer += delta
@@ -56,8 +69,8 @@ class SpeechSegmenter:
             piece, self._buffer = self._buffer[:cut].strip(), self._buffer[cut:].lstrip()
             if piece:
                 pieces.append(piece)
-                left = 0 if self._lead_ms is None else max(0, self._lead_ms - PIECE_MS - self._ms_per_char * len(piece))
-                self._lead_ms = left + HEARD_MS_PER_CHAR * len(piece)
+                left = 0 if self._lead_ms is None else max(0, self._lead_ms - PIECE_MS - PREPARE_MS_PER_CHAR * len(piece))
+                self._lead_ms = left + int(HEARD_MS_PER_CHAR * self.pace.free * len(piece))
         return pieces
 
     def flush(self) -> list[str]:
@@ -71,19 +84,18 @@ class SpeechSegmenter:
         text, first = self._buffer, self._lead_ms is None
         limit = self.max_chars
         if not first:
-            limit = min(limit, max(2 * self._min, (self._lead_ms - PIECE_MS) // self._ms_per_char))
+            limit = min(limit, max(self._min + 15, (self._lead_ms - PIECE_MS) // PREPARE_MS_PER_CHAR))
         sentences = [m.end() for m in _SENTENCE_END.finditer(text) if m.end() <= limit and self._ends_sentence(m)]
-        shortest = min(FIRST_PIECE_MIN_CHARS, limit // 2) if first else self._min
-        clauses = [m.end() for m in _CLAUSE_END.finditer(text) if shortest <= m.end() <= limit]
-        joins = [m.start() for m in _JOINING_WORD.finditer(text) if shortest <= m.start() <= limit]
+        clauses = [m.end() for m in _CLAUSE_END.finditer(text) if self._min <= m.end() <= limit]
+        joins = [m.start() for m in _JOINING_WORD.finditer(text) if self._min <= m.start() <= limit]
         if long_enough := [cut for cut in sentences if cut >= self._min]:
             return long_enough[0]
         if first:
-            if clauses:
-                return clauses[0]
-            if len(text) > FIRST_PIECE_MAX_CHARS and (joins := [cut for cut in joins if cut <= FIRST_PIECE_MAX_CHARS]):
+            if early := [cut for cut in clauses if cut >= self.pace.first_min]:
+                return early[0]
+            if len(text) > self.pace.first_max and joins:
                 # Longer pieces leave more time to prepare the next one.
-                return max((cut for cut in joins if cut <= FIRST_PIECE_CHARS), default=joins[0])
+                return max((cut for cut in joins if cut <= self.pace.first_chars), default=joins[0])
         if len(text) <= limit:
             return None
         # Too long for one piece: stop where a pause sounds most natural.

@@ -12,7 +12,7 @@ from .audio import WhisperSTT, QwenVoice, SystemVoice, FliteVoice, offline_envir
 from .brain import Cancellation, OllamaBrain
 from .kokoro import KokoroVoice
 from .personal import Personal, style_prompt, style_text
-from .segments import SHARED_GPU_VOICE_MS_PER_CHAR, VOICE_MS_PER_CHAR, SpeechSegmenter, speakable
+from .segments import NORMAL, SHARED_GPU, SpeechSegmenter, speakable
 from .stage import StageRelay
 
 LOG = logging.getLogger(__name__)
@@ -451,7 +451,6 @@ class Conversation:
             # A voice that needs the GPU to itself waits for the whole answer.
             piecewise = not self.cfg.voice_needs_whole_gpu
             sharing = self.cfg.face_enabled and self.cfg.voice_provider == "qwen"
-            voice_speed = SHARED_GPU_VOICE_MS_PER_CHAR if sharing else VOICE_MS_PER_CHAR
 
             def add_piece(piece: str) -> None:
                 turn.pieces.append(piece)
@@ -459,7 +458,7 @@ class Conversation:
 
             def write() -> None:
                 try:
-                    segmenter = SpeechSegmenter(self.cfg.max_chunk_chars, voice_speed)
+                    segmenter = SpeechSegmenter(self.cfg.max_chunk_chars, SHARED_GPU if sharing else NORMAL)
                     for delta in [fixed] if fixed else self.brain.stream(messages, turn.cancel):
                         if turn.cancel.is_set():
                             break

@@ -247,6 +247,10 @@ class Conversation:
             return self.personal.messages(self.history, text)
         return [{"role":"system", "content": self.cfg.system_prompt}, *self.history, {"role":"user", "content": text}]
 
+    def _fixed_reply(self, text: str) -> str | None:
+        """A reply that needs no model, if there is one for this message."""
+        return self.personal.fixed_reply(text) if self.personal is not None else None
+
     def turn(self, *, text: str | None = None, audio: bytes | None = None, speak: bool = True) -> dict:
         if (text is None) == (audio is None):
             raise ValueError("Provide exactly one of message or recording.")
@@ -271,7 +275,7 @@ class Conversation:
                     raise BusyError("Local model preload is still running. Please wait and try again.")
                 preload_wait_ms = round((time.perf_counter() - started)*1000)
             self._set_phase("thinking")
-            answer = self.brain.reply(messages)
+            answer = self._fixed_reply(text) or self.brain.reply(messages)
             llm_ms = round((time.perf_counter() - started)*1000)
             history = self.history + [{"role":"user", "content":text}, {"role":"assistant", "content":answer}]
             n = self.cfg.max_history_turns * 2
@@ -438,6 +442,7 @@ class Conversation:
                 timing["preload_wait_ms"] = elapsed(started)
             self._set_phase("thinking")
 
+            fixed = self._fixed_reply(text)
             events: Queue = Queue()
             speech: Queue = Queue()
             speaking = speak and self.voice is not None
@@ -451,7 +456,7 @@ class Conversation:
             def write() -> None:
                 try:
                     segmenter = SpeechSegmenter(self.cfg.max_chunk_chars)
-                    for delta in self.brain.stream(messages, turn.cancel):
+                    for delta in [fixed] if fixed else self.brain.stream(messages, turn.cancel):
                         if turn.cancel.is_set():
                             break
                         turn.written += delta

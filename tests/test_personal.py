@@ -72,7 +72,7 @@ class MemoryTests(PersonalCase):
 
     def test_spoken_request_is_saved_and_confirmed_in_the_same_turn(self):
         text = "Please remember that my sister visits in May."
-        self.assertIn("being saved", self.system(text))
+        self.assertIn("remember that", self.personal.fixed_reply(text))
         self.assertEqual(self.notes(), [])
         self.personal.record(text, "Noted.")
         self.assertEqual(self.notes(), ["my sister visits in May."])
@@ -81,6 +81,7 @@ class MemoryTests(PersonalCase):
 
     def test_questions_and_other_uses_of_remember_are_not_saved(self):
         for text in ("Do you remember my sister?", "Remember that time we met?", "I remember my school", "Remember when it snowed", "Remembering my keys is hard"):
+            self.assertIsNone(self.personal.fixed_reply(text))
             self.personal.record(text, "Hm.")
         self.assertEqual(self.notes(), [])
 
@@ -104,7 +105,7 @@ class MemoryTests(PersonalCase):
         self.personal.set_memory_enabled(False)
         self.personal = Personal(self.cfg)
         self.personal.record("Hello", "Hi")
-        self.assertIn("switched off", self.system("Remember that I like tea"))
+        self.assertIn("switched off", self.personal.fixed_reply("Remember that I like tea"))
         self.assertNotIn("rye", self.system("What bread do I like?"))
         self.assertEqual(self.notes(), ["I like rye bread"])
         self.assertEqual(self.personal.snapshot()["memory"]["exchanges"], [])
@@ -127,7 +128,8 @@ class MemoryTests(PersonalCase):
             self.personal.add_note(f"Note {i}")
         with self.assertRaisesRegex(ValueError, "50 notes"):
             self.personal.add_note("One more")
-        self.assertIn("cannot be saved", self.system("Remember that I am late"))
+        self.assertIn("full", self.personal.fixed_reply("Remember that I am late"))
+        self.assertIn("too long", self.personal.fixed_reply("Remember that " + "x" * 201))
         self.personal.record("Remember that I am late", "Full.")
         self.assertEqual(len(self.notes()), 50)
 
@@ -189,9 +191,17 @@ class StreamedTurnTests(PersonalCase):
 
     def test_finished_turn_is_saved_with_persona_in_the_prompt(self):
         self.personal.save_persona(ROBIN)
-        self.run_turn()
+        self.run_turn("My sister visits in May")
         self.assertIn("Robin Vale", self.brain.stream.call_args.args[0][0]["content"])
-        self.assertEqual(self.saved(), (["my sister visits in May"], [("Remember that my sister visits in May", "First part. Second part.")]))
+        self.assertEqual(self.saved(), ([], [("My sister visits in May", "First part. Second part.")]))
+
+    def test_request_to_remember_is_answered_without_the_model(self):
+        spoken = [event["text"] for event in self.run_turn() if event["type"] == "audio"]
+        self.assertEqual(" ".join(spoken), "Got it. I'll remember that.")
+        self.assertEqual(self.conversation.turn(text="Remember my shoe size is 42")["reply"], "Got it. I'll remember that.")
+        self.brain.stream.assert_not_called()
+        self.brain.reply.assert_not_called()
+        self.assertEqual(self.saved()[0], ["my sister visits in May", "my shoe size is 42"])
 
     def test_late_interruption_keeps_only_what_was_heard(self):
         self.run_turn()
@@ -201,6 +211,7 @@ class StreamedTurnTests(PersonalCase):
 
     def test_unfinished_question_leaves_nothing(self):
         self.run_turn("Remember that my sister")
+        self.assertEqual(self.saved()[0], ["my sister"])
         self.conversation.interrupt("one", discard=True)
         self.assertEqual(self.saved(), ([], []))
         self.conversation.interrupt("two", discard=True)
@@ -216,7 +227,7 @@ class StreamedTurnTests(PersonalCase):
     def test_failed_turn_is_not_saved(self):
         self.brain.stream.side_effect = RuntimeError("Ollama stopped")
         with self.assertRaises(RuntimeError):
-            self.run_turn()
+            self.run_turn("Hello")
         self.assertEqual(self.saved(), ([], []))
 
 

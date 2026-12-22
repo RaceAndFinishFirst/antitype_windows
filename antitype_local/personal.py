@@ -23,6 +23,9 @@ PERSONA_FILE = "data/local-persona.md"
 MEMORY_FILE = "data/local-memory.json"
 PERSONA_LIMITS = {"name": 60, "about": 500, "style": 500, "phrases": 400}
 HEADINGS = {"about": "About me", "style": "How I talk", "phrases": "Things I say"}
+# How each section is introduced to the model, which otherwise repeats phrases in every reply.
+PROMPT_HEADINGS = {"about": "About me, to mention only when it answers the question", "style": "How I talk",
+                   "phrases": "Phrases I use occasionally; most replies should have none"}
 MAX_SAMPLES = 2500
 MAX_NOTES, NOTE_CHARS = 50, 200
 MAX_EXCHANGES, EXCHANGE_CHARS = 200, 240
@@ -164,9 +167,9 @@ class Personal:
         if not p["name"]:
             return ""
         parts = [f"You are {p['name']}'s digital clone. Speak as {p['name']}, in the first person, the way {p['name']} talks. "
-                 "Below, \"I\" and \"my\" mean you. If asked something personal that is not written here, say you are not sure; "
-                 f"never make it up. If someone sincerely asks whether you are an AI, say you are {p['name']}'s AI clone."]
-        parts += [f"{heading}:\n{p[key]}" for key, heading in HEADINGS.items() if p[key]]
+                 "Below, \"I\" and \"my\" mean you. Respond to what was just said. If asked about your life or day beyond what is written here, "
+                 f"say you are not sure; never make up facts or events. If someone sincerely asks whether you are an AI, say you are {p['name']}'s AI clone."]
+        parts += [f"{heading}:\n{p[key]}" for key, heading in PROMPT_HEADINGS.items() if p[key]]
         return "\n\n".join(parts)
 
     # Saved memory
@@ -286,13 +289,11 @@ class Personal:
         reserve = cfg.max_reply_tokens + min(640, cfg.context_tokens // 3)  # Same bound as OllamaBrain.reply.
         with self._lock:
             parts = [cfg.system_prompt, self._persona_prompt()]
-            outcome = self._note_outcome(text)
-            room = int((cfg.context_tokens - reserve) * CHARS_PER_TOKEN) - len(text) - sum(map(len, parts)) - len(outcome)
+            room = int((cfg.context_tokens - reserve) * CHARS_PER_TOKEN) - len(text) - sum(map(len, parts))
             if self._memory["enabled"]:
                 memory = self._memory_prompt(text, history, min(MEMORY_PROMPT_CHARS, max(0, room)))
                 parts.append(memory)
                 room -= len(memory)
-            parts.append(outcome)  # Last, because text that changes stops Ollama reusing what follows.
         kept: list[dict[str, str]] = []
         for message in reversed(history):
             room -= len(message["content"])
@@ -303,17 +304,19 @@ class Personal:
             kept.pop(0)
         return [{"role": "system", "content": "\n\n".join(filter(None, parts))}, *kept, {"role": "user", "content": text}]
 
-    def _note_outcome(self, text: str) -> str:
-        """Tell the model whether record() will keep a note, so it does not promise falsely."""
+    def fixed_reply(self, text: str) -> str | None:
+        """Answer "remember that ..." without the model, which can be slow, fail, or promise falsely."""
         wanted = _requested_note(text)
         if not wanted:
-            return ""
-        if not self._memory["enabled"]:
-            return "Saved memory is switched off, so say you cannot keep this for later."
-        problem = f"Notes are limited to {NOTE_CHARS} characters." if len(wanted) > NOTE_CHARS else self._full()
-        if problem:
-            return f"The note cannot be saved, so say so. Reason: {problem}"
-        return "This request is being saved to your notes. Confirm it briefly."
+            return None
+        with self._lock:
+            if not self._memory["enabled"]:
+                return "Saved memory is switched off, so I can't keep that for later."
+            if len(wanted) > NOTE_CHARS:
+                return "That's too long for one note. Try a shorter version."
+            if self._full():
+                return "My notes are full. Remove one on the page, then tell me again."
+            return "Got it. I'll remember that."
 
 
 def style_prompt(samples: str) -> list[dict[str, str]]:
@@ -323,7 +326,7 @@ def style_prompt(samples: str) -> list[dict[str, str]]:
         raise ValueError(f"Paste 40 to {MAX_SAMPLES} characters of your own writing.")
     return [{"role": "system", "content": "You describe how a person talks so that someone else can imitate them. "
              "Write 3 to 5 short instructions covering tone, sentence length, humor, and favorite words or habits. "
-             "Describe only the style, not the topics or facts. Use plain sentences under 70 words in total, with no headings, lists or introduction."},
+             "Describe general habits, not topics, facts or jokes used once. Use plain sentences under 70 words in total, with no headings, lists or introduction."},
             {"role": "user", "content": f"Samples of the person's own words:\n\n{samples}"}]
 
 

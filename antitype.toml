@@ -36,6 +36,18 @@ model = "Systran/faster-whisper-small"
 device = "cpu"
 compute_type = "int8"
 
+# Computer control on Windows. Off until you switch it on. See WINDOWS.md first.
+[windows.hands]
+enabled = false
+
+# Refused for clicks and typing, and blacked out of screenshots. Use the program's
+# name without .exe. Terminals are listed because a typed command can do anything.
+[windows.safety]
+blocked_apps = [
+    "1Password", "Bitwarden", "Dashlane", "KeePass", "KeePassXC", "LastPass", "Proton Pass",
+    "cmd", "powershell", "pwsh", "WindowsTerminal", "conhost", "OpenConsole", "regedit", "mmc",
+]
+
 [avatar]
 api_key_env = "ANAM_API_KEY"
 avatar_model = "cara-4"

@@ -134,7 +134,9 @@ class AntitypeAgent(Agent):
                     "type": "image",
                     "source": {
                         "type": "base64",
-                        "media_type": "image/jpeg",
+                        "media_type": (
+                            "image/png" if jpeg_bytes.startswith(b"\x89PNG") else "image/jpeg"
+                        ),
                         "data": b64,
                     },
                 },

@@ -165,7 +165,13 @@ def run_preflight(
         except (RuntimeError, ValueError) as exc:
             errors.append(str(exc))
         if not no_hands:
-            errors.append("Windows desktop control is not yet supported. Use --no-hands for voice/avatar mode.")
+            if not cfg.windows_hands.enabled:
+                errors.append(
+                    "Windows desktop control is off. Use --no-hands for voice/avatar mode, or read "
+                    "WINDOWS.md and set enabled = true under [windows.hands] in antitype.toml."
+                )
+            else:
+                warnings.append("Desktop control is on. Press Ctrl+Alt+Backspace to stop it at any time.")
         if snap_avatar:
             errors.append("Windows webcam capture is not yet supported. Use snap-avatar --image PATH first.")
     elif not no_hands:
@@ -307,7 +313,10 @@ def _cmd_onboard(config_path: Path | None = None) -> int:
             _ok("CUDA", summary)
         except (RuntimeError, ValueError) as exc:
             _fail("CUDA", str(exc))
-        _warn("Windows desktop control", "Not supported yet; use spawn --no-hands.")
+        if cfg.windows_hands.enabled:
+            _ok("Windows desktop control", "On. Ctrl+Alt+Backspace stops it.")
+        else:
+            _ok("Windows desktop control", "Off (the default); use spawn --no-hands.")
     else:
         _check_macos_permissions(_ok, _warn)
 
@@ -603,10 +612,25 @@ def _make_spawn_entrypoint(cfg: AntitypeConfig, opts: _SpawnOptions):
             )
 
             if not opts.no_hands:
-                from antitype.hands import MacDesktopController, QuartzKillSwitch
+                def _emergency_stop() -> None:
+                    if desktop is not None:
+                        desktop.halt()
+                    bus.halt()
 
-                desktop = MacDesktopController(blocked_apps=cfg.safety.blocked_apps)
-                killswitch = QuartzKillSwitch(on_trigger=lambda: (desktop.halt(), bus.halt()))
+                if sys.platform == "win32":
+                    from antitype.hands import WindowsDesktopController, WindowsKillSwitch
+
+                    if not cfg.windows_hands.enabled:
+                        raise RuntimeError("Windows desktop control is off in antitype.toml.")
+                    killswitch = WindowsKillSwitch(on_trigger=_emergency_stop)
+                    desktop = WindowsDesktopController(
+                        blocked_apps=cfg.safety.blocked_apps, killswitch=killswitch
+                    )
+                else:
+                    from antitype.hands import MacDesktopController, QuartzKillSwitch
+
+                    desktop = MacDesktopController(blocked_apps=cfg.safety.blocked_apps)
+                    killswitch = QuartzKillSwitch(on_trigger=_emergency_stop)
                 if not killswitch.start():
                     raise RuntimeError("Could not arm the desktop emergency kill-switch.")
 

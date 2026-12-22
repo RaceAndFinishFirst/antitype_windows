@@ -51,6 +51,9 @@ jobs:
         env:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
+          # Lets test_windows_hands.py move the mouse and type. Safe here only
+          # because this machine is thrown away afterwards.
+          ANTITYPE_DESKTOP_TESTS: "1"
         run: |
           shopt -s nullglob
           modules=()

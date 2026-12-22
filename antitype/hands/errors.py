@@ -7,3 +7,7 @@ class DesktopHaltedError(RuntimeError):
 
 class BlockedAppError(RuntimeError):
     """Raised when the foreground app is in safety.blocked_apps."""
+
+
+class BlockedShortcutError(BlockedAppError):
+    """Raised for a keyboard shortcut that desktop control never presses."""

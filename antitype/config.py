@@ -79,6 +79,12 @@ class SafetyConfig:
 
 
 @dataclass(frozen=True)
+class HandsConfig:
+    # Windows only: desktop control stays off until this is switched on in the config.
+    enabled: bool = False
+
+
+@dataclass(frozen=True)
 class AntitypeConfig:
     livekit: LiveKitConfig
     anthropic: AnthropicConfig
@@ -87,6 +93,7 @@ class AntitypeConfig:
     avatar: AvatarConfig
     ui: UiConfig
     safety: SafetyConfig
+    windows_hands: HandsConfig = field(default_factory=HandsConfig)
     base_dir: Path = field(default_factory=lambda: Path.cwd())
     config_path: Path = field(default_factory=lambda: Path("antitype.toml"))
 
@@ -176,6 +183,7 @@ def load_config(
     raw = tomllib.loads(resolved_cfg.read_text(encoding="utf-8"))
     voice = raw.get("voice", {})
     stt = raw.get("stt", {})
+    safety = raw.get("safety", {})
     if sys.platform == "win32":
         # The platform-specific checkpoints are not interchangeable with MLX files.
         voice = {
@@ -189,6 +197,7 @@ def load_config(
             "model": "Systran/faster-whisper-small",
             **raw.get("windows", {}).get("stt", {}),
         }
+        safety = {**safety, **raw.get("windows", {}).get("safety", {})}
     return AntitypeConfig(
         livekit=_build_section(LiveKitConfig, "livekit", raw.get("livekit", {})),
         anthropic=_build_section(AnthropicConfig, "anthropic", raw.get("anthropic", {})),
@@ -196,7 +205,10 @@ def load_config(
         stt=_build_section(SttConfig, "stt", stt),
         avatar=_build_section(AvatarConfig, "avatar", raw.get("avatar", {})),
         ui=_build_section(UiConfig, "ui", raw.get("ui", {})),
-        safety=_build_section(SafetyConfig, "safety", raw.get("safety", {})),
+        safety=_build_section(SafetyConfig, "safety", safety),
+        windows_hands=_build_section(
+            HandsConfig, "windows.hands", raw.get("windows", {}).get("hands", {})
+        ),
         base_dir=base_dir,
         config_path=resolved_cfg.resolve(),
     )

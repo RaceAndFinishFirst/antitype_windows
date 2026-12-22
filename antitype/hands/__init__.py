@@ -1,6 +1,6 @@
-"""Native macOS desktop control, independent Quartz kill-switch, and computer-use worker."""
+"""Native desktop control, independent emergency stop, and computer-use worker."""
 
-from .errors import BlockedAppError, DesktopHaltedError
+from .errors import BlockedAppError, BlockedActionError, DesktopHaltedError
 
 
 def __getattr__(name):
@@ -11,6 +11,12 @@ def __getattr__(name):
     if name == "QuartzKillSwitch":
         from .killswitch import QuartzKillSwitch
         return QuartzKillSwitch
+    if name == "WindowsDesktopController":
+        from .windows import WindowsDesktopController
+        return WindowsDesktopController
+    if name == "WindowsKillSwitch":
+        from .windows_killswitch import WindowsKillSwitch
+        return WindowsKillSwitch
     if name == "ComputerUseWorker":
         from .worker import ComputerUseWorker
         return ComputerUseWorker
@@ -18,8 +24,11 @@ def __getattr__(name):
 
 __all__ = [
     "BlockedAppError",
+    "BlockedActionError",
     "ComputerUseWorker",
     "DesktopHaltedError",
     "MacDesktopController",
     "QuartzKillSwitch",
+    "WindowsDesktopController",
+    "WindowsKillSwitch",
 ]

@@ -17,7 +17,7 @@ This repository is a public fork of [dominikbraun/antitype](https://github.com/d
 | Avatar | Animated robot in the browser, or an optional [talking face](../FACE_LOCAL.md) made from a photo | Your face, through Anam | Your face, through Anam |
 | Personality and memory | Set on the page, saved in `%LOCALAPPDATA%\Antitype` | `data/persona.md`, no saved memory | `data/persona.md`, no saved memory |
 | Conversation | Spoken as it is written, interruptible, optional hands-free | Live call through LiveKit | Live call through LiveKit |
-| Computer control | No | No | Yes |
+| Computer control | Experimental, off by default | Written, off by default, never run end to end | Yes |
 | Accounts needed | None | LiveKit, Anam and Anthropic | LiveKit, Anam and Anthropic |
 | Status | Works on the test PC, with the open items below | Installer and code written, never run end to end | Maintained by the original author |
 
@@ -66,16 +66,22 @@ Then:
 .\.venv\Scripts\python.exe -m antitype.cli spawn --no-hands --task "Talk with me"
 ```
 
-`--no-hands` is required, because computer control only exists on macOS. More detail: [WINDOWS.md](../WINDOWS.md).
+`--no-hands` is required unless you switch computer control on. Read [HANDS_WINDOWS.md](../HANDS_WINDOWS.md) first. More detail: [WINDOWS.md](../WINDOWS.md).
 
 ## What has been tested
 
 On a Windows PC with an RTX 3060 (12 GB), using recorded or synthetic speech in place of a microphone:
 
-- **Local version, full conversation:** passed. With Kokoro, Sherpa and Qwen3 running together, the spoken reply came 9.8 seconds after recording stopped on the first question, and 6.2 seconds once warmed up.
+- **Local version, full conversation:** passed. With Kokoro, Sherpa and Qwen3 running together, the spoken reply came 9.8 seconds after recording stopped on the first question, and 6.2 seconds once warmed up. That was before replies were streamed.
+- **Streamed replies:** passed with Kokoro and `qwen3:4b-instruct`. Speech started about 2.2 seconds after the recording ended once warmed up, and after 5.5 to 7.1 seconds on the first question.
 - **Browser page:** passed in Chrome running without a visible window. The page loaded without errors, the avatar rendered, and it made no requests to outside sites.
 - **Sherpa captions:** passed. The first caption appeared after 4.4 seconds, and 2.1 seconds once warmed up. Captions are in capitals without punctuation and can miss a word. Whisper still writes the final text.
 - **Kokoro voices:** the four American voices passed. The British voice, `bf_emma`, failed until its language code was corrected to `en-gb-x-rp`.
+
+On GitHub's Windows machines, on every pull request (see [Checks and merging](#checks-and-merging)):
+
+- **The whole app in Chrome:** typing, recording, spoken replies, interrupting, hands-free, clearing, and recovering from a stopped Ollama, with a stand-in for each model.
+- **Offline:** a spoken conversation with the real Whisper and the real Windows voice, with Windows Firewall blocking the app. Nothing tried to reach beyond the PC. Ollama was a stand-in, and Kokoro, Sherpa and Qwen voice cloning were not part of it.
 
 [VALIDATION_WINDOWS.md](../VALIDATION_WINDOWS.md) has the measurements and how they were taken.
 
@@ -85,13 +91,13 @@ The cloud Windows version has only passed automated tests with stand-ins for the
 
 Local version:
 
-- Streaming speech, interruption and hands-free mode with the real models. They pass in a real browser with stand-in models; `tests/benchmark_conversation.py` takes the timings. The timings above are from before this change.
+- Interrupting and hands-free mode with a person talking. They pass in a real browser with simulated speech.
 - A real microphone. The test PC did not have one, and hands-free mode needs tuning with one.
 - Sound through real speakers.
+- Running offline with the real Ollama, Kokoro, Sherpa, Qwen voice cloning or the lifelike face. Whisper, the Windows voice and the app itself have passed offline.
+- Windows' built-in voices (`-Voice system`) on the test PC, where they failed in an early restricted session. They work on GitHub's Windows machines.
 - The filming stage in OBS itself. It passes in Chromium with stand-ins (`tests/browser_stage.py`).
 - Calling from a real iPhone through Tailscale. It passes in Chromium with stand-ins.
-- Running with the network disconnected.
-- Windows' built-in voices (`-Voice system`), which failed in an early restricted session and have not been retried.
 - The [lifelike face](../FACE_LOCAL.md): its speed and video memory use on the RTX 3060, and how it looks with a real photo.
 - Cloning your voice with Qwen3 on the GPU (`-Voice qwen`), including how much video memory it uses.
 
@@ -100,7 +106,11 @@ Cloud Windows version:
 - Completing `setup-windows.ps1` on a normal connection.
 - Voice quality, speed and video memory use on the GPU.
 - A first call with real LiveKit, Anam and Anthropic accounts.
-- Webcam capture and computer control, which are not written for Windows.
+- Webcam capture, which is not written for Windows.
+
+Computer control on Windows:
+
+- A first try-out on a real PC. So far it has only run on GitHub's throwaway Windows machines. [HANDS_WINDOWS.md](../HANDS_WINDOWS.md) has the steps.
 
 Shared code:
 
@@ -109,6 +119,8 @@ Shared code:
 ## Checks and merging
 
 [`.github/workflows/checks.yml`](../.github/workflows/checks.yml) runs on every pull request and on every push to `main`. It uses GitHub's own Windows machines to compile the Python code and run the Python and web tests. The tests use stand-ins, so they cannot prove that real voices, models or the GPU work. Test those on an RTX 3060 PC and record the results in `VALIDATION_WINDOWS.md`.
+
+[`.github/workflows/whole-app.yml`](../.github/workflows/whole-app.yml) uses the local app the way a person does, in a real Chrome with a simulated microphone and the network blocked. It fails if the app, its helper programs or the page try to contact anything beyond the PC. The tests are in `tests/whole_app/`. If you add a feature that people see or hear, add a test there.
 
 The original app's tests, `tests/test_core.py`, need macOS and are not part of the Windows check. [Pull request #3](https://github.com/RaceAndFinishFirst/antitype_windows/pull/3) adds a Mac check for them.
 
@@ -124,9 +136,18 @@ To run the tests yourself on Windows, after the local install:
 
 ```powershell
 $env:PYTHONPATH = 'tests'
-.\.venv-local\Scripts\python.exe -m unittest test_local_runtime test_live_transcription test_live_conversation test_preload_runtime test_streaming_integration test_sherpa_preview test_kokoro test_kokoro_isolation test_optional_setup test_personal test_download_and_port_safety test_face test_windows_profile test_phone test_stage
+.\.venv-local\Scripts\python.exe -m unittest test_local_runtime test_live_transcription test_live_conversation test_preload_runtime test_streaming_integration test_sherpa_preview test_kokoro test_kokoro_isolation test_optional_setup test_personal test_download_and_port_safety test_face test_windows_profile test_windows_hands test_phone test_stage
 node --test tests/test_live_captions_web.js tests/test_avatar_web.js tests/test_face_web.js tests/test_stage_web.js
 ```
+
+To run the whole-app tests, with Google Chrome installed (they take about two minutes):
+
+```powershell
+.\.venv-local\Scripts\python.exe -m pip install -r tests/whole_app/requirements.txt
+.\.venv-local\Scripts\python.exe -m unittest discover -s tests/whole_app -v
+```
+
+On your own PC these check the app's Python code and the page for outside contact. The firewall check, which also covers native libraries and helper programs, runs only on GitHub.
 
 If you change `pyproject.toml`, run `uv lock` and commit `uv.lock` too, or installing on a Mac with `uv sync --locked` will fail.
 

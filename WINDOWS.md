@@ -69,8 +69,8 @@ The voice test writes data/test_voice.wav and prints time to first audio and
 real-time factor. The spawn command prints a local authenticated stage URL.
 Keep the stage and phone URLs private; cloud service usage may incur charges.
 For webcam capture on Windows, use an existing image until DirectShow is
-validated. Desktop control, screenshot capture, and the Quartz kill switch
-remain intentionally disabled on Windows.
+validated. Desktop control and screenshots are off by default on Windows. Read
+[HANDS_WINDOWS.md](HANDS_WINDOWS.md) before you switch them on.
 
 ## Validation status
 

@@ -64,6 +64,12 @@ class SegmentTests(unittest.TestCase):
         self.assertEqual(segments("The nearest star to the Sun, by far, is Proxima. It is dim, though, and small."),
                          ["The nearest star to the Sun,", "by far, is Proxima.", "It is dim, though, and small."])
 
+    def test_long_opening_sentence_is_split_before_a_joining_word(self):
+        self.assertEqual(segments("The sky looks blue because tiny air molecules scatter blue light from the Sun far more than red light. "
+                                  "Violet scatters even more because its waves are shorter but our eyes barely see it."),
+                         ["The sky looks blue because tiny air molecules scatter blue light", "from the Sun far more than red light.",
+                          "Violet scatters even more because its waves are shorter but our eyes barely see it."])
+
     def test_long_text_is_bounded_and_nothing_is_lost(self):
         text = "word " * 100 + "x" * 300
         pieces = segments(text, limit=60)

@@ -123,7 +123,24 @@ Run on 2026-12-22 on the same RTX 3060 PC, with typed questions and no speech. E
 | `qwen3:4b` (reasons first) | 8 of 30 | 1.6-11 s |
 | `qwen3:4b-instruct` | 0 of 30 | 0.1-0.6 s |
 
-Other programs may have been using the PC, so the times are approximate. `qwen3:4b-instruct` is now the default. It invents more detail when given a persona, and likes emojis, which are now left out of speech. Speech timings with this model are still to be measured.
+Other programs may have been using the PC, so the times are approximate. `qwen3:4b-instruct` is now the default. It invents more detail when given a persona, and likes emojis, which are now left out of speech.
+
+## Spoken reply timings with streaming
+
+Run on 2026-12-22 on the same PC (Intel Core i7-12700, RTX 3060 12 GB) with `tests/benchmark_conversation.py`: Whisper Small, the real language model and Kokoro (`af_heart`). The questions were synthetic recordings. Times count from the end of the recording, so they leave out the microphone, the speakers and the 0.7 s hands-free pause. Each median covers three questions with the models loaded.
+
+| Run | Kokoro threads | Median first speech | Range | First question, model not loaded |
+| --- | ---: | ---: | ---: | ---: |
+| `qwen3:4b-instruct` | 2 | 2.23 s | 1.73-4.10 s | 7.06 s |
+| `qwen3:4b-instruct`, repeated | 2 | 2.28 s | 1.93-3.95 s | 5.52 s |
+| `qwen3:4b-instruct`, repeated | 2 | 2.23 s | 1.84-4.07 s | 5.67 s |
+| `qwen3:4b-instruct` | 4 | 2.27 s | 1.88-3.88 s | 6.14 s |
+| `qwen3:4b` | 2 | 6.22 s | 6.05-6.46 s | 11.78 s |
+
+- With `qwen3:4b-instruct`, speech recognition took about 1.2 s of the wait. Four Kokoro threads made the voice faster but speech recognition slower, so the default stays at 2.
+- The slowest question, about 4 s in every run, opened with one long sentence that the voice had to finish first. Long openings are now split sooner; that change has not been timed yet.
+- After an interruption, the next turn could start within 0.7-1.5 s.
+- GPU memory peaked at about 4.1 GB, of which 1.2 GB was in use before the test.
 
 ## Personality and saved memory: real models
 

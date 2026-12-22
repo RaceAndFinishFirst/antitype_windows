@@ -11,7 +11,7 @@ This repository is a public fork of [dominikbraun/antitype](https://github.com/d
 | Code | `antitype_local/` | `antitype/` | `antitype/` |
 | Settings | `antitype-local.toml` | `antitype.toml`, `[windows.*]` sections, and `.env` | `antitype.toml` and `.env` |
 | Python environment | `.venv-local` | `.venv` | `.venv` |
-| Brain | Qwen3 4B through Ollama | Claude API | Claude API |
+| Brain | Qwen3 4B Instruct through Ollama | Claude API | Claude API |
 | Speech to text | Whisper Small on the CPU, with optional Sherpa live captions | Whisper Small on the CPU | Whisper on Apple MLX |
 | Voice | Windows voice, Flite, Kokoro, or a Qwen3 clone of your voice | Qwen3 clone of your voice on the GPU | Qwen3 clone of your voice on Apple MLX |
 | Avatar | Animated robot in the browser, or an optional [talking face](../FACE_LOCAL.md) made from a photo | Your face, through Anam | Your face, through Anam |
@@ -27,7 +27,7 @@ The cloud Windows version shares its code with the macOS app. A change in `antit
 You need 64-bit Python 3.12, a current NVIDIA driver, [Ollama for Windows](https://ollama.com/download/windows) and a Chromium-based browser. The internet is only needed for the first install. Run these in PowerShell from the repository folder:
 
 ```powershell
-# First install: Whisper Small and Qwen3 4B, several GB in total
+# First install: Whisper Small and Qwen3 4B Instruct, several GB in total
 powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-local-windows.ps1
 
 # Optional: the Kokoro voice and Sherpa captions, about 420 MB

@@ -9,6 +9,9 @@ needed. Run from the repository folder, for example:
 Prints one JSON object. "first_audio_ms" is the wait from the end of the
 recording to the first playable speech; "without_streaming_ms" adds up all the
 steps, which was the wait before replies were spoken piece by piece.
+"gaps_ms" lists the silences inside a reply, where one piece had been heard
+before the next was ready. It assumes that playback starts as soon as a piece
+arrives. --face renders each piece on the GPU as well, as in the page.
 """
 from __future__ import annotations
 
@@ -18,6 +21,7 @@ import json
 from pathlib import Path
 import statistics
 import sys
+import threading
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -38,16 +42,62 @@ def to_16k(wav: bytes) -> bytes:
     return pcm_wav(np.interp(np.arange(count) * rate / 16000, np.arange(len(samples)), samples).astype("<i2").tobytes(), 16000)
 
 
-def measure(conversation: Conversation, recordings: list[bytes]) -> list[dict]:
+class TimedVoice:
+    """The real voice, noting how long each piece took."""
+
+    def __init__(self, voice):
+        self.voice, self.seconds = voice, []
+
+    def synthesize(self, text: str) -> bytes:
+        begun = time.perf_counter()
+        wav = self.voice.synthesize(text)
+        self.seconds.append(time.perf_counter() - begun)
+        return wav
+
+
+def start_face(cfg):
+    from antitype_local.face import Face
+    face = Face(cfg)
+    face.start()
+    while (status := face.status())["state"] != "ready":
+        if status["state"] in ("failed", "off"):
+            raise RuntimeError(status["reason"])
+        time.sleep(0.5)
+    return face
+
+
+def drain(face, job: int) -> None:
+    """Take the frames as the page does, so that the renderer keeps going."""
+    count, done = 0, False
+    while not done:
+        header, frames = face.frames(job, count)
+        count, done = count + len(frames), header["done"]
+
+
+def measure(conversation: Conversation, recordings: list[bytes], face=None) -> list[dict]:
     turns = []
     for number, recording in enumerate(recordings):
-        pieces = 0
+        pieces, gaps, heard_until = [], [], None
+        conversation.voice.seconds.clear()
         for event in conversation.stream_turn(turn_id=f"benchmark-{number}", audio=recording):
-            pieces += event["type"] == "audio"
             if event["type"] == "warning":
                 raise RuntimeError(event["text"])
-        turns.append({**event["timing"], "without_streaming_ms": sum(event["timing"][key] for key in ("stt_ms", "brain_ms", "voice_ms")), "pieces": pieces,
-                      "reply_chars": len(event["reply"])})
+            if event["type"] != "audio":
+                continue
+            now = time.perf_counter()
+            pcm, rate = read_wav(event["audio"], 60, force_16k=False)
+            if heard_until is not None and now > heard_until:
+                gaps.append(round((now - heard_until) * 1000))
+            heard_until = max(now, heard_until or now) + len(pcm) / 2 / rate
+            pieces.append({"chars": len(event["text"]), "speech_ms": round(len(pcm) / 2 / rate * 1000)})
+            if face is not None and (job := face.submit(event["audio"])) is not None:
+                threading.Thread(target=drain, args=(face, job), daemon=True).start()
+        for piece, seconds in zip(pieces, conversation.voice.seconds):
+            piece["voice_ms"] = round(seconds * 1000)
+        turns.append({**event["timing"], "without_streaming_ms": sum(event["timing"][key] for key in ("stt_ms", "brain_ms", "voice_ms")),
+                      "gaps_ms": gaps, "pieces": pieces, "reply_chars": len(event["reply"])})
+        if face is not None:  # The face finishes one reply before the next question, as when listening to it.
+            time.sleep(max(0, heard_until - time.perf_counter()))
     return turns
 
 
@@ -69,23 +119,28 @@ def main() -> None:
     parser.add_argument("--voice", choices=["system", "flite", "kokoro", "qwen"], default="kokoro")
     parser.add_argument("--model", action="append", help="Installed Ollama model; repeat to compare several")
     parser.add_argument("--kokoro-threads", type=int)
+    parser.add_argument("--face", action="store_true", help="Render the lifelike face at the same time")
     args = parser.parse_args()
     cfg = replace(load_config(args.config), voice_provider=args.voice)
     if args.kokoro_threads:
         cfg = replace(cfg, kokoro_threads=args.kokoro_threads)
     first = Conversation(cfg)
     recordings = [to_16k(first.voice.synthesize(question)) for question in QUESTIONS]
-    report = {"voice": args.voice, "kokoro_threads": cfg.kokoro_threads, "models": {}}
+    face = start_face(cfg) if args.face else None
+    report = {"voice": args.voice, "kokoro_threads": cfg.kokoro_threads, "face": args.face, "models": {}}
     for model in args.model or [cfg.model]:
         # Share the speech models, which are warm by now; the language model is cold.
-        conversation = Conversation(replace(cfg, model=model), stt=first.stt, voice=first.voice)
-        turns = measure(conversation, recordings)
+        conversation = Conversation(replace(cfg, model=model), stt=first.stt, voice=TimedVoice(first.voice))
+        turns = measure(conversation, recordings, face)
         warm = turns[1:]
         report["models"][model] = {
             "cold": turns[0], "warm": warm,
             "warm_median": {key: statistics.median(turn[key] for turn in warm)
                             for key in ("stt_ms", "first_text_ms", "first_audio_ms", "without_streaming_ms")},
+            "gaps_ms": [gap for turn in turns for gap in turn["gaps_ms"]],
             "interruption": measure_interruption(conversation)}
+    if face is not None:
+        face.stop()
     print(json.dumps(report, indent=2))
 
 

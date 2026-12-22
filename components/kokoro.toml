@@ -1,0 +1,9 @@
+title = "Natural voice (Kokoro)"
+description = "A natural-sounding American or British English voice. Runs on the processor."
+download_mb = 370
+recommended = true
+packages = [["--require-hashes", "-r", "requirements-local-optional.lock.txt"]]
+commands = [["prefetch-optional", "--kokoro"]]
+ready_files = ["{kokoro_path}/model.onnx", "{kokoro_path}/voices.bin", "{kokoro_path}/tokens.txt"]
+ready_modules = ["sherpa_onnx"]
+voice = "kokoro"

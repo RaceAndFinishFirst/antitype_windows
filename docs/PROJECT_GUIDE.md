@@ -15,7 +15,7 @@ This repository is a public fork of [dominikbraun/antitype](https://github.com/d
 | Speech to text | Whisper Small on the CPU, with optional Sherpa live captions | Whisper Small on the CPU | Whisper on Apple MLX |
 | Voice | Windows voice, Flite, Kokoro, or a Qwen3 clone of your voice | Qwen3 clone of your voice on the GPU | Qwen3 clone of your voice on Apple MLX |
 | Avatar | Animated robot in the browser | Your face, through Anam | Your face, through Anam |
-| Personality and memory | Set on the page, saved in `data/` | `data/persona.md`, no saved memory | `data/persona.md`, no saved memory |
+| Personality and memory | Set on the page, saved in `%LOCALAPPDATA%\Antitype` | `data/persona.md`, no saved memory | `data/persona.md`, no saved memory |
 | Conversation | Spoken as it is written, interruptible, optional hands-free | Live call through LiveKit | Live call through LiveKit |
 | Computer control | No | No | Yes |
 | Accounts needed | None | LiveKit, Anam and Anthropic | LiveKit, Anam and Anthropic |

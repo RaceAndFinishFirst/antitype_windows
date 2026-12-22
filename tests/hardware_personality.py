@@ -38,13 +38,13 @@ def ask(conversation, question):
 def run(cfg, persona):
     with tempfile.TemporaryDirectory() as folder:
         cfg = replace(cfg, root=Path(folder), voice_provider="off")
-        personal = Personal(cfg)
+        personal = Personal(cfg, Path(folder))
         if persona:
             personal.save_persona(ROBIN)
         conversation = Conversation(cfg, personal=personal)
         answers = [ask(conversation, question) for question in FIRST]
         # New objects read everything back from disk, as after closing the app.
-        conversation = Conversation(cfg, personal=Personal(cfg))
+        conversation = Conversation(cfg, personal=Personal(cfg, Path(folder)))
         answers += [ask(conversation, question) for question in AFTER_RESTART]
         return answers
 

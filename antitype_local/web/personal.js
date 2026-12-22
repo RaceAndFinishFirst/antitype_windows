@@ -66,7 +66,7 @@
       const data = await api('/api/personal');
       showMemory(data.memory);
       if (!loaded) {
-        loaded = true; showPersona(data.persona);
+        loaded = true; showPersona(data.persona); $('personal-folder').textContent = data.folder;
         for (const field of FIELDS) Object.assign($('persona-' + field), {maxLength: data.limits[field], disabled: false});
         $('persona-samples').maxLength = data.limits.samples; $('note-text').maxLength = data.limits.note;
       }

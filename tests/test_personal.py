@@ -1,6 +1,7 @@
 """Personality and saved memory, using a made-up person. No models or network."""
 from dataclasses import replace
 import json
+import os
 from pathlib import Path
 import tempfile
 import threading
@@ -10,7 +11,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from antitype_local.config import LocalConfig
-from antitype_local.personal import MEMORY_FILE, PERSONA_FILE, PERSONA_LIMITS, Personal
+from antitype_local.personal import MEMORY_FILE, PERSONA_FILE, PERSONA_LIMITS, Personal, default_folder
 from antitype_local.runtime import Conversation
 from antitype_local.server import LocalServer
 
@@ -24,7 +25,7 @@ class PersonalCase(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         self.cfg = replace(LocalConfig(self.root), voice_provider="off")
-        self.personal = Personal(self.cfg)
+        self.personal = Personal(self.cfg, self.root)
 
     def system(self, text="Hello", history=()):
         return self.personal.messages(list(history), text)[0]["content"]
@@ -36,7 +37,7 @@ class PersonaTests(PersonalCase):
 
     def test_saved_persona_reaches_the_prompt_and_survives_a_restart(self):
         self.personal.save_persona(ROBIN)
-        self.personal = Personal(self.cfg)
+        self.personal = Personal(self.cfg, self.root)
         self.assertEqual(self.personal.snapshot()["persona"], ROBIN)
         prompt = self.system()
         for expected in (self.cfg.system_prompt, "Robin Vale's digital clone", "dog called Biscuit", "Dry humor", "Crumbs!"):
@@ -48,14 +49,13 @@ class PersonaTests(PersonalCase):
 
     def test_hand_written_file_with_other_headings_is_kept(self):
         path = self.root/PERSONA_FILE
-        path.parent.mkdir()
         path.write_text("\ufeff# Robin\nBaker.\n## Hobbies\nRowing\n## how i talk\nBriefly.\n", encoding="utf-8")
-        persona = Personal(self.cfg).snapshot()["persona"]
+        persona = Personal(self.cfg, self.root).snapshot()["persona"]
         self.assertEqual(persona, {"name": "Robin", "about": "Baker.\nHobbies\nRowing", "style": "Briefly.", "phrases": ""})
 
     def test_heading_marks_in_fields_do_not_move_text(self):
         self.personal.save_persona({**ROBIN, "about": "## How I talk\nLoudly"})
-        self.assertEqual(Personal(self.cfg).snapshot()["persona"]["about"], "How I talk\nLoudly")
+        self.assertEqual(Personal(self.cfg, self.root).snapshot()["persona"]["about"], "How I talk\nLoudly")
 
     def test_limits_and_missing_name(self):
         for bad in ({**ROBIN, "about": "x" * 501}, {**ROBIN, "name": " "}, {**ROBIN, "style": 3}):
@@ -70,6 +70,16 @@ class PersonaTests(PersonalCase):
         self.assertEqual(self.system(), self.cfg.system_prompt)
 
 
+class LocationTests(unittest.TestCase):
+    def test_files_stay_out_of_the_project_folder(self):
+        with tempfile.TemporaryDirectory() as local, patch.dict(os.environ, {"LOCALAPPDATA": local}):
+            self.assertEqual(default_folder(), Path(local)/"Antitype")
+            personal = Personal(LocalConfig(Path("project")))
+            personal.add_note("I like tea")
+            self.assertEqual(personal.snapshot()["folder"], str(Path(local)/"Antitype"))
+            self.assertEqual([p.name for p in (Path(local)/"Antitype").iterdir()], [MEMORY_FILE])
+
+
 class MemoryTests(PersonalCase):
     def notes(self):
         return [note["text"] for note in self.personal.snapshot()["memory"]["notes"]]
@@ -80,7 +90,7 @@ class MemoryTests(PersonalCase):
         self.assertEqual(self.notes(), [])
         self.personal.record(text, "Noted.")
         self.assertEqual(self.notes(), ["my sister visits in May."])
-        self.personal = Personal(self.cfg)
+        self.personal = Personal(self.cfg, self.root)
         self.assertIn("my sister visits in May.", self.system("Hi"))
 
     def test_questions_and_other_uses_of_remember_are_not_saved(self):
@@ -92,7 +102,7 @@ class MemoryTests(PersonalCase):
     def test_relevant_exchange_is_recalled_after_a_restart(self):
         self.personal.record("My boat needs a new engine", "Pricey. Diesel or petrol?")
         self.personal.record("The oven is broken", "Call the repair man.")
-        self.personal = Personal(self.cfg)
+        self.personal = Personal(self.cfg, self.root)
         prompt = self.system("What about the boat's engine?")
         self.assertIn("My boat needs a new engine", prompt)
         self.assertNotIn("oven", prompt)
@@ -120,7 +130,7 @@ class MemoryTests(PersonalCase):
     def test_off_neither_saves_nor_uses(self):
         self.personal.add_note("I like rye bread")
         self.personal.set_memory_enabled(False)
-        self.personal = Personal(self.cfg)
+        self.personal = Personal(self.cfg, self.root)
         self.personal.record("Hello", "Hi")
         self.assertIn("switched off", self.personal.fixed_reply("Remember that I like tea"))
         self.assertNotIn("rye", self.system("What bread do I like?"))
@@ -160,11 +170,10 @@ class MemoryTests(PersonalCase):
 
     def test_damaged_file_is_reported_and_left_alone(self):
         path = self.root/MEMORY_FILE
-        path.parent.mkdir()
         for broken in ("{", "[]", '{"enabled": true, "next_id": 1, "notes": [{"id": 1}], "exchanges": []}'):
             path.write_text(broken, encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "damaged"):
-                Personal(self.cfg)
+                Personal(self.cfg, self.root)
             self.assertEqual(path.read_text(encoding="utf-8"), broken)
 
 
@@ -284,7 +293,7 @@ class HttpTests(PersonalCase):
         samples = "Right then. The oven is on and nobody is awake but me."
         self.assertEqual(self.call("/api/persona/draft", {"samples": samples}), (200, {"style": "Short and dry."}))
         self.assertEqual(self.server.conversation.history, [])
-        self.assertFalse((self.root/"data").exists())
+        self.assertEqual(list(self.root.iterdir()), [])
         self.assertEqual(self.call("/api/persona/draft", {"samples": "Too short"})[0], 400)
 
     def test_requires_token_and_exact_fields(self):

@@ -1,4 +1,7 @@
-"""Personality and saved memory: two small files under data/, never sent off this PC.
+"""Personality and saved memory: two small files outside the project folder.
+
+The project may sit in a synced folder such as OneDrive, which would copy them
+to the cloud, so they go in the Windows local app data folder instead.
 
 Both have to share a 2,048-token context with the conversation, so everything
 here is bounded in characters. Recall uses word overlap instead of another model
@@ -23,9 +26,8 @@ import threading
 from .config import LocalConfig
 
 LOG = logging.getLogger(__name__)
-# Not data/persona.md: the cloud version uses that file as its whole prompt.
-PERSONA_FILE = "data/local-persona.md"
-MEMORY_FILE = "data/local-memory.json"
+PERSONA_FILE = "persona.md"
+MEMORY_FILE = "memory.json"
 PERSONA_LIMITS = {"name": 60, "about": 500, "style": 500, "phrases": 400}
 HEADINGS = {"about": "About me", "style": "How I talk", "phrases": "Things I say"}
 # Small models put a listed phrase in nearly every reply, so they see the list only on some turns.
@@ -45,6 +47,11 @@ doing don down for from get go going good got had has have he her here him his h
 make me more my no not now of off ok okay on one or our out over please really remember said say see she should so some
 something tell than that the their them then there these they thing think this those to too up us very want was we well were
 what when where which who why will with would yeah yes you your what's that's i'm don't""".split())
+
+
+def default_folder() -> Path:
+    local = os.environ.get("LOCALAPPDATA")
+    return Path(local)/"Antitype" if local else Path.home()/".local"/"share"/"antitype"
 
 
 def _clean(value, limit: int, label: str, *, lines: bool = False) -> str:
@@ -135,10 +142,11 @@ def _load_memory(path: Path) -> dict:
 class Personal:
     """The clone's personality and what it has saved from past conversations."""
 
-    def __init__(self, cfg: LocalConfig):
+    def __init__(self, cfg: LocalConfig, folder: Path | None = None):
         self.cfg = cfg
-        self._persona_path = cfg.path(PERSONA_FILE)
-        self._memory_path = cfg.path(MEMORY_FILE)
+        self.folder = folder or default_folder()
+        self._persona_path = self.folder/PERSONA_FILE
+        self._memory_path = self.folder/MEMORY_FILE
         self._lock = threading.RLock()
         self._turns = 0
         text = self._persona_path.read_text(encoding="utf-8-sig") if self._persona_path.is_file() else ""
@@ -151,7 +159,7 @@ class Personal:
     def snapshot(self) -> dict:
         """Everything saved, for the dashboard to show."""
         with self._lock:
-            return {"persona": dict(self._persona), "limits": {**PERSONA_LIMITS, "samples": MAX_SAMPLES, "note": NOTE_CHARS},
+            return {"folder": str(self.folder), "persona": dict(self._persona), "limits": {**PERSONA_LIMITS, "samples": MAX_SAMPLES, "note": NOTE_CHARS},
                     "memory": {"enabled": self._memory["enabled"], "notes": [dict(n) for n in self._memory["notes"]],
                                "exchanges": [dict(e) for e in self._memory["exchanges"]]}}
 

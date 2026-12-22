@@ -1,0 +1,17 @@
+title = "Your cloned voice (Qwen)"
+description = "Speaks in a voice copied from a short recording. Needs an NVIDIA card."
+download_mb = 6000
+needs_nvidia = true
+packages = [
+    ["torch==2.8.0", "torchaudio==2.8.0", "--index-url", "https://download.pytorch.org/whl/cu128"],
+    ["-r", "requirements-local-qwen.txt"],
+]
+commands = [["prefetch", "--qwen"]]
+ready_files = [
+    "{qwen_path}/config.json",
+    "{qwen_path}/model.safetensors",
+    "{qwen_path}/speech_tokenizer/model.safetensors",
+]
+ready_modules = ["torch", "qwen_tts"]
+user_files = ["{reference_audio}", "{reference_transcript}"]
+voice = "qwen"

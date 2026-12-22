@@ -26,6 +26,8 @@ This fork adds two Windows versions. Neither can control the computer yet.
 | **Local** | Runs entirely on your PC, with no accounts or API keys. Turn-based chat with an animated robot avatar. | [LOCAL.md](LOCAL.md) |
 | **Cloud** | The original app with your face and voice, using Claude, Anam and LiveKit. Not yet run end to end on Windows. | [WINDOWS.md](WINDOWS.md) |
 
+**To install the local version, download the ZIP, extract it and double-click `Antitype.cmd`.** See [Easy start](docs/EASY_START.md).
+
 Start with the [project guide](docs/PROJECT_GUIDE.md) for setup, test results, what is still open, and how changes get checked and merged. The rest of this page covers the original macOS app.
 
 ## Prerequisites

@@ -24,6 +24,10 @@ The cloud Windows version shares its code with the macOS app. A change in `antit
 
 ## Install and run the local version
 
+Double-click `Antitype.cmd`. It installs what is missing, continues interrupted downloads, and runs Antitype from a tray icon with voices, extras and updates. See [Easy start](EASY_START.md). The code is in `antitype_local/launcher/`, and optional extras are described by files in [`components/`](../components/README.md).
+
+To do it by hand instead:
+
 You need 64-bit Python 3.12, a current NVIDIA driver, [Ollama for Windows](https://ollama.com/download/windows) and a Chromium-based browser. The internet is only needed for the first install. Run these in PowerShell from the repository folder:
 
 ```powershell
@@ -80,6 +84,7 @@ The cloud Windows version has only passed automated tests with stand-ins for the
 
 Local version:
 
+- `Antitype.cmd` on a PC with an NVIDIA card and an existing install, and clicking through the tray menu by hand.
 - Streaming speech, interruption and hands-free mode with the real models. They pass in a real browser with stand-in models; `tests/benchmark_conversation.py` takes the timings. The timings above are from before this change.
 - A real microphone. The test PC did not have one, and hands-free mode needs tuning with one.
 - Sound through real speakers.
@@ -101,6 +106,8 @@ Shared code:
 ## Checks and merging
 
 [`.github/workflows/checks.yml`](../.github/workflows/checks.yml) runs on every pull request and on every push to `main`. It uses GitHub's own Windows machines to compile the Python code and run the Python and web tests. The tests use stand-ins, so they cannot prove that real voices, models or the GPU work. Test those on an RTX 3060 PC and record the results in `VALIDATION_WINDOWS.md`.
+
+[`.github/workflows/installer.yml`](../.github/workflows/installer.yml) runs when a pull request touches the installer. It does a real install on a GitHub Windows machine, cuts off a download, continues it, starts the app, asks a question, kills it, and updates it.
 
 The original app's tests, `tests/test_core.py`, need macOS and are not part of the Windows check. [Pull request #3](https://github.com/RaceAndFinishFirst/antitype_windows/pull/3) adds a Mac check for them.
 

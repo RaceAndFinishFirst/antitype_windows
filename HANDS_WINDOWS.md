@@ -1,0 +1,52 @@
+# Computer control on Windows
+
+Antitype can take screenshots, move the mouse and type on Windows. **This is off by default**, in both the local and the cloud version, and it has not been tried on a real PC yet.
+
+## What protects you
+
+- **Emergency stop: Ctrl+Alt+Backspace.** It works in any window. A separate small program holds these keys, so the stop does not depend on Antitype itself. If Antitype does not react within two seconds, that program closes it and releases any held key or mouse button. If the stop program is not running, Antitype cannot click, type or take screenshots.
+- **Blocked apps.** Password managers, terminals and the registry editor are listed in the config files. Antitype refuses to click or type in them, and paints them black in screenshots. Windows' own password and administrator prompts and the lock screen are always blocked. So is any program whose name Windows won't reveal.
+- **Blocked shortcuts.** Win+R, Win+X and Win+L are never pressed.
+- **Approval.** The local version asks before every step, unless you start it with `-Auto`.
+
+These are guard rails, not a sealed box:
+
+- Blocked apps are recognized by program name. A password manager running inside your browser is not recognized, so close it first.
+- Terminals are blocked, but File Explorer and the Start menu can also start programs.
+- Only the main display is used.
+- Programs running as administrator ignore Antitype's input.
+
+## Try it on your PC
+
+Each stage does a little more than the one before. Close anything private first.
+
+1. **Check the screenshot and emergency stop.** Nothing is clicked or typed, and no model is needed:
+
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\start-hands.ps1 -Check
+   ```
+
+2. **Get the vision model** (about 6 GB) with `ollama pull qwen3-vl:8b-instruct`. Then set `enabled = true` under `[hands]` in `antitype-local.toml`.
+3. **See its first idea without acting:**
+
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\start-hands.ps1 -Task "Open Notepad" -DryRun
+   ```
+
+4. **Let it act, one approved step at a time.** Leave out `-DryRun`. Click the window you want it to use during the five-second countdown, because the terminal you started it from is a blocked app.
+
+To turn it off again, set `enabled = false`.
+
+## Can a local model drive it well enough?
+
+@@RESULTS@@
+
+## The cloud version
+
+`[windows.hands] enabled = true` in `antitype.toml` lets `spawn` run without `--no-hands`. Claude then drives the same controller, and screenshots are sent to Anthropic. It does **not** ask before each step. This path has never been run end to end on Windows, so try the local stages above first.
+
+## Tests
+
+`tests/test_windows_hands.py` runs on every pull request. On GitHub's throwaway Windows machine it really clicks, types, takes screenshots, blocks an app, presses the emergency stop, and freezes a program to check that the stop still ends it. Those parts are skipped unless `ANTITYPE_DESKTOP_TESTS=1` is set. Don't set it on a PC you are using, because the tests take over the mouse and keyboard.
+
+`tests/evaluate_hands_model.py` scores a model. Start it from the "Hands model evaluation" workflow in the repository's Actions tab.

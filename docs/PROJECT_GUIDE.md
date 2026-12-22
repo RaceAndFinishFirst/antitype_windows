@@ -16,7 +16,7 @@ This repository is a public fork of [dominikbraun/antitype](https://github.com/d
 | Voice | Windows voice, Flite, Kokoro, or a Qwen3 clone of your voice | Qwen3 clone of your voice on the GPU | Qwen3 clone of your voice on Apple MLX |
 | Avatar | Animated robot in the browser | Your face, through Anam | Your face, through Anam |
 | Conversation | Turn by turn | Live call through LiveKit | Live call through LiveKit |
-| Computer control | No | No | Yes |
+| Computer control | Experimental, off by default | Written, off by default, never run end to end | Yes |
 | Accounts needed | None | LiveKit, Anam and Anthropic | LiveKit, Anam and Anthropic |
 | Status | Works on the test PC, with the open items below | Installer and code written, never run end to end | Maintained by the original author |
 
@@ -61,7 +61,7 @@ Then:
 .\.venv\Scripts\python.exe -m antitype.cli spawn --no-hands --task "Talk with me"
 ```
 
-`--no-hands` is required, because computer control only exists on macOS. More detail: [WINDOWS.md](../WINDOWS.md).
+`--no-hands` is required unless you switch computer control on. Read [HANDS_WINDOWS.md](../HANDS_WINDOWS.md) first. More detail: [WINDOWS.md](../WINDOWS.md).
 
 ## What has been tested
 
@@ -91,7 +91,11 @@ Cloud Windows version:
 - Completing `setup-windows.ps1` on a normal connection.
 - Voice quality, speed and video memory use on the GPU.
 - A first call with real LiveKit, Anam and Anthropic accounts.
-- Webcam capture and computer control, which are not written for Windows.
+- Webcam capture, which is not written for Windows.
+
+Computer control on Windows:
+
+- A first try-out on a real PC. So far it has only run on GitHub's throwaway Windows machines. [HANDS_WINDOWS.md](../HANDS_WINDOWS.md) has the steps.
 
 Shared code:
 
@@ -115,7 +119,7 @@ To run the tests yourself on Windows, after the local install:
 
 ```powershell
 $env:PYTHONPATH = 'tests'
-.\.venv-local\Scripts\python.exe -m unittest test_local_runtime test_live_transcription test_preload_runtime test_streaming_integration test_sherpa_preview test_kokoro test_kokoro_isolation test_optional_setup test_windows_profile
+.\.venv-local\Scripts\python.exe -m unittest test_local_runtime test_live_transcription test_preload_runtime test_streaming_integration test_sherpa_preview test_kokoro test_kokoro_isolation test_optional_setup test_windows_profile test_windows_hands
 node --test tests/test_live_captions_web.js tests/test_avatar_web.js
 ```
 

@@ -36,6 +36,7 @@ Start Antitype with `-Phone`, open the bookmark, tap **Call** and allow the micr
 - To stop Safari asking about the microphone each time, open the page menu in the address bar, then the website settings, and set Microphone to Allow.
 - With the [lifelike face](FACE_LOCAL.md) running (`-Face`), the phone shows it too. It uses much more data than the robot, so tap **Show robot** on a slow connection.
 - The phone and the PC page share one conversation, and only one can be answered at a time.
+- They also share the personality and [saved memory](LOCAL.md#3-personality-and-saved-memory). "Remember that..." works on the phone, but you can only see, remove or switch off memory on the PC page.
 
 ## Turn it off
 

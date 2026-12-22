@@ -52,4 +52,4 @@ The same things work from a terminal: `Antitype.cmd setup`, `setup --with voice-
 
 ## Remove it
 
-Quit Antitype, turn off **Start with Windows**, then delete the folder and the two shortcuts. Ollama and Python are separate programs, so uninstall them in Windows Settings if nothing else uses them. Language models are in `.ollama` in your user folder.
+Quit Antitype, turn off **Start with Windows**, then delete the folder and the two shortcuts. Ollama and Python are separate programs, so uninstall them in Windows Settings if nothing else uses them. Language models are in `.ollama` in your user folder, and your saved personality and memory are in `%LOCALAPPDATA%\Antitype`.

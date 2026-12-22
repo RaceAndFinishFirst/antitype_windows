@@ -57,7 +57,9 @@
     speaking:{accent:[.20,.93,.91],eye:1.06,light:.45}
   };
   let glRenderer=null,raf=0,last=0,disposed=false,needsDraw=true,covered=false;
-  function reduced(){return !!reduce?.matches;}
+  // The stage page is for filming: it always moves, and asks for a sharper robot.
+  const options=canvas.dataset||{};
+  function reduced(){return options.motion!=='always'&&!!reduce?.matches;}
   function schedule(){
     if(!disposed&&!covered&&!document.hidden&&!raf&&(!reduced()||needsDraw))raf=requestAnimationFrame(frame);
   }
@@ -66,6 +68,7 @@
     setState(state){if(motion.setState(state))invalidate();},
     setMouth(value){if(value===0)motion.resetSpeech();else motion.setSpeech({open:value,round:.5});invalidate();},
     setSpeechSamples(samples,spectrum,sampleRate){if(!reduced())motion.setSpeech(speechPose(samples,spectrum,sampleRate));},
+    setPose(pose){motion.setSpeech(pose);},
     setListeningSamples(samples){if(!reduced())motion.setListening(samples);},
     // Stop drawing while the optional lifelike face is shown instead.
     setCovered(value){covered=!!value;canvas.style.visibility=fallback.style.visibility=covered?'hidden':'';if(!covered){last=0;invalidate();}},
@@ -111,7 +114,7 @@
       program=gl.createProgram();gl.attachShader(program,vs);gl.attachShader(program,fs);gl.linkProgram(program);
       if(!gl.getProgramParameter(program,gl.LINK_STATUS))throw new Error('Avatar shader link failed');gl.useProgram(program);
       // Shared low-poly ellipsoid, rather than a mesh per facial component.
-      const verts=[],indices=[],rows=16,cols=24;
+      const detail=Number(options.detail)||1,verts=[],indices=[],rows=16*detail,cols=24*detail;
       for(let j=0;j<=rows;j++){const t=j*Math.PI/rows;for(let i=0;i<=cols;i++){
         const p=i*2*Math.PI/cols;verts.push(Math.sin(t)*Math.cos(p),Math.cos(t),Math.sin(t)*Math.sin(p));
       }}
@@ -128,7 +131,7 @@
       function draw(pose,now){
         // Cap density and total pixel count so the avatar stays cheap alongside inference.
         const width=Math.max(1,canvas.clientWidth),height=Math.max(1,canvas.clientHeight);
-        const dpr=Math.min(window.devicePixelRatio||1,1.25,Math.sqrt(1250000/(width*height)));
+        const dpr=Math.min(window.devicePixelRatio||1,1.25,Math.sqrt((Number(options.pixels)||1250000)/(width*height)));
         const w=Math.max(1,Math.floor(width*dpr)),h=Math.max(1,Math.floor(height*dpr));
         if(canvas.width!==w||canvas.height!==h){canvas.width=w;canvas.height=h;gl.viewport(0,0,w,h);}
         gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
@@ -171,12 +174,12 @@
   }
   function frame(now){
     raf=0;if(disposed||covered||document.hidden)return;
-    const interval=motion.state==='idle'?66:33;
+    const interval=api.onFrame?28:motion.state==='idle'?66:33;
     if(!needsDraw&&!reduced()&&now-last<interval){schedule();return;}
     const dt=last?now-last:interval;last=now;needsDraw=false;
     const pose=motion.step(dt,reduced());
     if(glRenderer){
-      try{glRenderer.draw(pose,now);}
+      try{glRenderer.draw(pose,now);api.onFrame?.(canvas);}
       catch{activateFallback();cssFrame(pose,now);}
     }else cssFrame(pose,now);
     schedule();

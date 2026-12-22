@@ -8,7 +8,9 @@ import json
 import logging
 from pathlib import Path
 import secrets
+import socket
 import struct
+import sys
 from urllib.parse import parse_qs, urlsplit
 from .runtime import Conversation, BusyError
 from .telemetry import Telemetry
@@ -34,7 +36,8 @@ def _unique_object(pairs):
 
 class LocalServer(ThreadingHTTPServer):
     daemon_threads = True
-    allow_reuse_address = True
+    # On Windows this option would let another program listen on the same port.
+    allow_reuse_address = sys.platform != "win32"
 
     def __init__(self, conversation: Conversation, port: int | None = None, face=None):
         self.conversation = conversation
@@ -44,6 +47,11 @@ class LocalServer(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", conversation.cfg.port if port is None else port), Handler)
         self.origin = f"http://127.0.0.1:{self.server_port}"
         self.host_value = f"127.0.0.1:{self.server_port}"
+
+    def server_bind(self):
+        if sys.platform == "win32":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
 
 
 class Handler(BaseHTTPRequestHandler):

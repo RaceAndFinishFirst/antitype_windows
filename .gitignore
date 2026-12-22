@@ -1,12 +1,28 @@
 .venv/
+.venv-local/
+.venv-face/
 __pycache__/
 *.py[cod]
 *.egg-info/
 .DS_Store
 .env
-out_*.wav
+.env.*
+!.env.example
+data/
+# This repository is public. Voices and photos of real people never belong in it,
+# wherever they are saved. App artwork can be .png, .webp or .svg.
 *.wav
 *.m4a
-data/
-.venv-local/
-.venv-face/
+*.mp3
+*.flac
+*.ogg
+*.opus
+*.aac
+*.wma
+*.mp4
+*.mov
+*.webm
+*.jpg
+*.jpeg
+*.heic
+voice_ref*.txt

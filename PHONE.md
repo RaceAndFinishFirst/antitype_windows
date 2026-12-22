@@ -1,72 +1,69 @@
-# Talk to Antitype from your iPhone
+# Global Connect
 
-Your iPhone becomes the microphone and speaker, and your PC does all the work. It works at home and away, as long as the PC is on and Antitype is running.
+**Talk to your locally running clone from a phone, tablet or another computer.**
 
-This uses [Tailscale](https://tailscale.com), a private network between your own devices. Safari only allows the microphone on a secure (HTTPS) page, and Tailscale provides one without opening your PC to the internet. Your voice travels encrypted between your phone and your PC.
+Global Connect uses a browser as the microphone, speaker and avatar display. The Windows PC runs the models and retains the conversation and memory. No dedicated messaging or video-call account is required, but remote connectivity uses a [Tailscale](https://tailscale.com) account and a private network connection.
 
-Phone access is off unless you start Antitype with `-Phone`.
+The feature is optional and off by default. It uses encrypted HTTPS through Tailscale Serve, not a public internet tunnel. Remote microphone access requires a secure browser context and user permission.
 
 ## Set up once
 
-1. **Install Tailscale** on the PC and on the iPhone, and sign in to both with the same account.
-2. **Turn on HTTPS.** In the Tailscale admin console, open the [DNS page](https://login.tailscale.com/admin/dns), turn on MagicDNS if it is off, then choose **Enable HTTPS** under HTTPS Certificates.
-   Tailscale's certificates are listed in a public log, so your PC's Tailscale name becomes publicly visible. Nobody can connect with it, but rename the PC in Tailscale first if the name is private.
-3. **Start Antitype with phone access**, along with your usual options:
+1. Install Tailscale on the Windows PC and the device you want to connect from. Sign in to both with the same account.
+2. In the [Tailscale DNS settings](https://login.tailscale.com/admin/dns), enable MagicDNS and HTTPS certificates.
+   Certificate names are recorded in public certificate logs. Choose a non-sensitive Tailscale machine name before enabling HTTPS.
+3. In the Antitype tray, select **Extras > Global Connect**, or launch it from the project folder:
 
    ```powershell
-   powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Preload -Phone
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Preload -Connect
    ```
 
-   It prints your phone's address, a command, and a 6-digit pairing code. If you use the tray icon instead, switch on **Extras > Phone access** and the same details appear in a small window.
-4. **Run the printed command** in a second PowerShell window. It looks like this, and Tailscale remembers it:
+   Antitype displays an HTTPS URL, any required setup command and a six-digit pairing code. The existing `-Phone` and `-PairPhone` flags remain valid aliases of `-Connect` and `-PairConnect`.
+4. If instructed, run the printed command in a second PowerShell window. It will resemble this:
 
    ```powershell
    & "C:\Program Files\Tailscale\tailscale.exe" serve --bg --https=9443 http://127.0.0.1:8791
    ```
 
-   Use `serve`, never `funnel`. Funnel is Tailscale's option for publishing to the internet.
-5. **Open the address on the iPhone** in Safari, with Tailscale switched on. The first visit can take a few seconds while the certificate is made. Enter the pairing code, then bookmark the page.
+   Use **Serve, never Funnel**. Funnel would publish a service to the internet.
+5. On your other device, connect to Tailscale, open the displayed HTTPS address in a supported browser, enter the pairing code and bookmark the page.
 
 ## Make a call
 
-Start Antitype with `-Phone`, open the bookmark, tap **Call** and allow the microphone. Then just talk: a short pause sends what you said, and you can talk over a reply or tap **Interrupt**. Tap **End call** to turn the microphone off.
+- Open your bookmark while Antitype is running. Select **Call**, grant microphone permission, and speak. A short pause sends your turn; you can speak over a reply or use **Interrupt**.
+- Select **End call** to stop microphone capture. Keep the page in the foreground during a call; switching tabs or apps ends the call. Wake lock is requested when supported.
+- In a noisy place, use **Type or record instead** and select **Record voice** for manual recording. Headphones can help avoid echo.
+- If the browser asks repeatedly for microphone access, review its site permissions.
+- The [lifelike face](FACE_LOCAL.md) is available if enabled on the PC; select **Show robot** on slow connections.
+- The remote and desktop pages share one conversation and memory. The remote browser cannot browse or manage saved memory; use the local PC page to do that.
 
-- Keep the page open. Locking the phone or switching apps ends the call. The screen stays on by itself during a call.
-- In a noisy place, open **Type or record instead** and use **Record voice**, which sends only when you stop it. Headphones also help.
-- To stop Safari asking about the microphone each time, open the page menu in the address bar, then the website settings, and set Microphone to Allow.
-- With the [lifelike face](FACE_LOCAL.md) running (`-Face`), the phone shows it too. It uses much more data than the robot, so tap **Show robot** on a slow connection.
-- The phone and the PC page share one conversation, and only one can be answered at a time.
-- They also share the personality and [saved memory](LOCAL.md#3-personality-and-saved-memory). "Remember that..." works on the phone, but you can only see, remove or switch off memory on the PC page.
+## Security and access
+
+All three requirements must be met: the client is on your Tailscale network, signed in as the same Tailscale user as the PC, and paired with a one-time code from the PC. Other users, shared users and tagged devices are refused. Five wrong code attempts close pairing until you restart with `-PairConnect`.
+
+Antitype uses a separate loopback-only server on `127.0.0.1:8791`, rejects unexpected origins, and restricts what the remote browser can reach. It refuses to start if Tailscale Funnel is publishing it. Remote access is conversation-only: no computer control, direct memory-management endpoints, or access to local files. Local programs on the host are outside this protection boundary. See [LOCAL.md](LOCAL.md) for the remaining local risks.
 
 ## Turn it off
 
-- **For now:** start Antitype without `-Phone`. Antitype doesn't answer the phone's address then.
-- **Remove the Tailscale address:** `tailscale serve --https=9443 off`. Do this if you stop using phone access. The address stays set up after Antitype closes, so another program that used port 8791 on your PC would be reachable from your Tailscale network.
-- **Pair another phone:** start with `-PairPhone` instead of `-Phone`.
-- **Unpair every phone,** for example after losing one: delete `data\phone-paired.json` and restart Antitype. Also remove the lost phone in Tailscale.
+- Disable **Extras > Global Connect** or start without `-Connect`.
+- Remove the persistent Tailscale route with `tailscale serve --https=9443 off`. Otherwise another program later using port 8791 could be reachable over your tailnet.
+- Pair another device by starting with `-PairConnect`.
+- To unpair every device, delete `data\phone-paired.json` and restart. Remove any lost devices from Tailscale as well.
 
-## Who can connect
+## Troubleshooting
 
-A phone needs all three of these:
-
-1. It is connected to your Tailscale network.
-2. It is signed in as the same Tailscale user as the PC. Other people in your network, shared users and tagged devices are refused.
-3. It was paired with a code from the PC's screen. A code works once, and five wrong tries close pairing until you restart with `-PairPhone`. This keeps out other computers that are signed in to your Tailscale account.
-
-The phone uses a separate server on `127.0.0.1:8791`, so Antitype still accepts no direct connections from the network and needs no firewall change. That server can only hold the conversation. It cannot reach any other feature of the PC page unless it is added to the short list in `antitype_local/phone.py`. Antitype refuses to start phone access if Tailscale Funnel is publishing it, and it never changes Tailscale's settings.
-
-Programs already running on your PC are not kept out, which is also true of the PC page.
-
-## If something goes wrong
-
-| What you see | What to do |
+| Problem | What to do |
 |---|---|
-| Safari can't open the page | Switch on Tailscale on the iPhone, and check that the printed command was run |
-| An empty page or "502" | Antitype is not running with `-Phone` |
-| "Only the owner's own Tailscale devices can open this." | Sign in to Tailscale on the iPhone with the same account as the PC |
-| "Pairing is closed" | Restart with `-PairPhone` for a new code |
-| You see the reply but hear nothing | Turn up the volume during the call, and check which speaker or headphones are selected |
+| Browser cannot open the page | Check Tailscale on both devices and run the printed Serve command. |
+| Empty page / 502 | Confirm Antitype is running with Connect enabled. |
+| Only the owner's devices can connect | Sign in to Tailscale with the same account on both devices. |
+| Pairing is closed | Restart with `-PairConnect` for a new code. |
+| No microphone | Use HTTPS and grant microphone permission in your browser. |
+| No sound | Check browser playback, volume and selected speaker or headphones. |
 
-## What has been tested
+## Validation
 
-Automated tests cover who can connect and what they can reach. `tests/browser_phone.py` pairs, calls, talks over a reply and hangs up in Chromium with an iPhone-sized screen, stand-in models and a stand-in for Tailscale. **It has not been tried on a real iPhone or through real Tailscale yet.** Things to check there: sound through the loudspeaker and with the silent switch on, whether replies interrupt themselves on the loudspeaker, and the delay on mobile data.
+Automated tests verify pairing, authentication and the restricted server routes. `tests/browser_phone.py` exercises pairing, calling, interruption and hang-up in Chromium using simulated audio, models and a proxy standing in for Tailscale. It offers mobile-size and desktop-size test modes. Real mobile devices, real Tailscale connections, audio quality, mobile-data delay, echo and real microphone behavior still require testing.
+
+## What's next
+
+An installable browser experience, improved live audio and optional private conferencing adapters are roadmap items, not built-in integrations today. See [ROADMAP.md](docs/ROADMAP.md).

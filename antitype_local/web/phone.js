@@ -1,12 +1,12 @@
-/* The call button for the phone page. A call is app.js's hands-free mode, with
- * the screen kept on and the iPhone's sound set up for a conversation.
+/* The call button for Global Connect. A call is app.js's hands-free mode, with
+ * the screen kept on and the browser's sound set up for a conversation.
  */
 (() => {
   const $=id=>document.getElementById(id),call=$('call'),handsFree=$('hands-free'),warning=$('warning');
   const token=document.querySelector('meta[name="local-token"]').content;
   let live=false,screenLock=null,droppedCall=false;
   function warn(text){warning.textContent=text;warning.hidden=false;}
-  // Without this, an iPhone on silent can play no sound. Only Safari has it.
+  // On browsers supporting Audio Session, select a call-friendly audio mode.
   function setAudioSession(type){try{if(navigator.audioSession&&navigator.audioSession.type!==type)navigator.audioSession.type=type;}catch{}}
   async function keepScreenOn(){
     try{
@@ -37,14 +37,14 @@
       // Antitype was restarted on the PC, so this page's token is out of date.
       if(response.status===403)location.reload();
       else if(!response.ok)throw new Error();
-    }catch{warn('Can’t reach Antitype. Check that Tailscale is on, and that Antitype is running on your PC with -Phone.');}
+    }catch{warn('Can’t reach Antitype. Check that Tailscale is on, and that Antitype is running on your PC with -Connect.');}
   }
   document.addEventListener('visibilitychange',()=>{
     if(!document.hidden){
       if(droppedCall)warn('The call ended because this page went to the background.');
       droppedCall=false;void checkConnection();return;
     }
-    // iOS cuts the microphone in the background, so end the call cleanly.
+    // Some browsers cut the microphone in the background, so end the call cleanly.
     if(handsFree.checked){droppedCall=true;endCall();}
   });
   // app.js shuts down when the page is left; Safari can bring back that stopped page.

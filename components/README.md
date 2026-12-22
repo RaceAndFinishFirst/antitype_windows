@@ -23,7 +23,7 @@ ready_modules = ["sherpa_onnx"]
 # How it is used. Choose one.
 voice = "kokoro"                           # adds a choice to the Voice menu (`serve --voice kokoro`)
 serve_args = ["--preview", "sherpa"]       # adds an on/off choice; passed to `serve` while on
-announce = "Phone:"                        # show the lines `serve` prints from here on, such as a pairing code
+announce = "Connect:"                        # show the lines `serve` prints from here on, such as a pairing code
 
 needs_nvidia = false
 user_files = []                            # files only the person can supply, such as a photo
@@ -34,7 +34,7 @@ The file name is the extra's name: `kokoro.toml` installs with `Antitype.cmd set
 
 Rules:
 
-- **Anything that opens Antitype to other devices, or lets it act on the PC, needs `sensitive = true` and a `warning`.** It is then never installed or switched on by itself, and the person sees the warning first. Computer control and phone access belong here.
+- **Anything that opens Antitype to other devices, or lets it act on the PC, needs `sensitive = true` and a `warning`.** It is then never installed or switched on by itself, and the person sees the warning first. Computer control and Global Connect belong here.
 - Commands must be safe to run again, and must continue a partial download. Setup reruns them after a failure.
 - Pin package versions with hashes (`--require-hashes` and a `.lock.txt` file).
 - Never replace a finished model.

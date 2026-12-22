@@ -259,7 +259,7 @@ class TrayTests(TempCase):
         self.assertEqual(settings_file(self.root).read()["voice"], "off")
 
     def test_extra_that_cannot_start_is_switched_off_again(self):
-        phone = components.Component("phone", "Phone", sensitive=True, warning="w", serve_args=("--phone",), announce="Phone:")
+        phone = components.Component("phone", "Phone", sensitive=True, warning="w", serve_args=("--phone",), announce="Connect:")
         self.control.components = [phone]
         shown = []
         self.control._announce = shown.append
@@ -275,7 +275,7 @@ class TrayTests(TempCase):
         self.assertIn("no Tailscale", self.notes)
         self.assertEqual((self.control.state, phone.enabled(self.control.settings.read())), ("ready", False))
         self.control.switch_extra(phone, True)
-        self.assertEqual(shown, ["Phone\n\nPhone: code 123"])
+        self.assertEqual(shown, ["Phone\n\nConnect: code 123"])
 
     def test_choice_while_stopped_does_not_start(self):
         self.control.choose_voice("off")
@@ -330,10 +330,10 @@ class SessionTests(TempCase):
 
     def test_announcement_only_when_there_is_something_to_do(self):
         running = session.Session(self.root, self.cfg, [])
-        self.write("data/logs/antitype.log", "INFO x\nPhone: https://a\nPairing code: 1\nAntitype Local: http://b\n")
-        self.assertEqual(running.announcement("Phone:"), "Phone: https://a\nPairing code: 1")
-        self.write("data/logs/antitype.log", "Phone: https://a\nAntitype Local: http://b\n")
-        self.assertEqual(running.announcement("Phone:"), "")
+        self.write("data/logs/antitype.log", "INFO x\nConnect: https://a\nPairing code: 1\nAntitype Local: http://b\n")
+        self.assertEqual(running.announcement("Connect:"), "Connect: https://a\nPairing code: 1")
+        self.write("data/logs/antitype.log", "Connect: https://a\nAntitype Local: http://b\n")
+        self.assertEqual(running.announcement("Connect:"), "")
 
     def test_private_ollama_ignores_websites_allowed_on_this_pc(self):
         class Group:

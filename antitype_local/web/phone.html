@@ -1,13 +1,13 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#0a1019"><meta name="local-token" content="__LOCAL_TOKEN__"><title>Antitype</title><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/phone.css"><script src="/avatar.js" defer></script><script src="/face.js" defer></script><script src="/vad.js" defer></script><script src="/stage-link.js" defer></script><script src="/app.js" defer></script><script src="/phone.js" defer></script></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#0a1019"><meta name="local-token" content="__LOCAL_TOKEN__"><title>Global Connect</title><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/phone.css"><script src="/avatar.js" defer></script><script src="/face.js" defer></script><script src="/vad.js" defer></script><script src="/stage-link.js" defer></script><script src="/app.js" defer></script><script src="/phone.js" defer></script></head>
 <body class="phone">
 <section class="stage" aria-label="Local animated avatar">
   <div class="stage-top"><span id="state" class="state">Ready</span><button id="face-toggle" class="quiet" type="button" hidden>Show robot</button><button id="clear" class="quiet" type="button">Clear</button></div>
   <div class="avatar-wrap"><canvas id="avatar" aria-label="Animated robot avatar"></canvas><canvas id="face" class="lifelike" role="img" aria-label="AI-generated talking face" hidden></canvas><div id="avatar-fallback" class="avatar-fallback" role="img" aria-label="Animated local robot avatar" hidden><div class="fallback-body"><span></span></div><div class="fallback-neck"></div><div class="face"><i></i><i></i><b></b></div></div></div>
 </section>
 <main>
-  <div class="messages" id="messages" role="log" aria-live="polite"><p class="intro">Tap Call and start talking.</p></div>
+  <div class="messages" id="messages" role="log" aria-live="polite"><p class="intro">Select Call and start talking.</p></div>
   <section id="live-caption" class="live-caption" aria-label="Live transcription preview" hidden><p id="live-caption-text" class="live-caption-text"></p><p id="live-caption-status" hidden></p></section>
   <div id="warning" class="warning" role="alert" hidden></div>
   <section id="voice-retry" class="voice-retry" aria-label="Unsubmitted recording" hidden><p>Your recording was not sent.</p><div class="retry-controls"><button id="retry-voice" class="quiet" type="button">Try again</button><button id="discard-voice" class="quiet" type="button">Discard</button></div></section>

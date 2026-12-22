@@ -1,27 +1,27 @@
 # Project guide
 
-Read this first if you are picking the project up. It covers the Windows work in this fork, as of December 22, 2026.
+Read this first if you are picking the project up. It covers the Windows-first modular implementation in this fork, as of December 22, 2026. See the [roadmap](ROADMAP.md) for the proposed provider profiles and unified controls.
 
-## The three versions
+## Windows implementations and target profiles
 
-This repository is a public fork of [dominikbraun/antitype](https://github.com/dominikbraun/antitype), a macOS app. The Windows work is ours. All three versions live side by side on `main`.
+This repository is a public fork of [dominikbraun/antitype](https://github.com/dominikbraun/antitype), focused on a modular Windows implementation. The free local implementation is the active baseline. Free-tier cloud, premium cloud and hybrid provider profiles are planned; the existing cloud Windows prototype is not yet fully validated. See the [roadmap](ROADMAP.md).
 
-| | Local Windows | Cloud Windows | Original macOS |
-|---|---|---|---|
-| Code | `antitype_local/` | `antitype/` | `antitype/` |
-| Settings | `antitype-local.toml` | `antitype.toml`, `[windows.*]` sections, and `.env` | `antitype.toml` and `.env` |
-| Python environment | `.venv-local` | `.venv` | `.venv` |
-| Brain | Qwen3 4B Instruct through Ollama | Claude API | Claude API |
-| Speech to text | Whisper Small on the CPU, with optional Sherpa live captions | Whisper Small on the CPU | Whisper on Apple MLX |
-| Voice | Windows voice, Flite, Kokoro, or a Qwen3 clone of your voice | Qwen3 clone of your voice on the GPU | Qwen3 clone of your voice on Apple MLX |
-| Avatar | Animated robot in the browser, or an optional [talking face](../FACE_LOCAL.md) made from a photo | Your face, through Anam | Your face, through Anam |
-| Personality and memory | Set on the page, saved in `%LOCALAPPDATA%\Antitype` | `data/persona.md`, no saved memory | `data/persona.md`, no saved memory |
-| Conversation | Spoken as it is written, interruptible, optional hands-free | Live call through LiveKit | Live call through LiveKit |
-| Computer control | Experimental, off by default | Written, off by default, never run end to end | Yes |
-| Accounts needed | None | LiveKit, Anam and Anthropic | LiveKit, Anam and Anthropic |
-| Status | Works on the test PC, with the open items below | Installer and code written, never run end to end | Maintained by the original author |
+| | Local Windows (active) | Cloud Windows (experimental) |
+|---|---|---|
+| Code | `antitype_local/` | `antitype/` |
+| Settings | `antitype-local.toml` | `antitype.toml`, `[windows.*]` sections, and `.env` |
+| Python environment | `.venv-local` | `.venv` |
+| Brain | Qwen3 4B Instruct through Ollama | Claude API |
+| Speech to text | Whisper Small on the CPU, with optional Sherpa live captions | Whisper Small on the CPU |
+| Voice | Windows voice, Flite, Kokoro, or a Qwen3 clone of an authorized voice | Qwen3 clone of an authorized voice on the GPU |
+| Avatar | Animated robot, or optional [talking face](../FACE_LOCAL.md) made from a photo | Hosted Anam avatar |
+| Personality and memory | Set on the page, saved in `%LOCALAPPDATA%\Antitype` | `data/persona.md`, no saved memory |
+| Conversation | Streaming, interruptible, optional hands-free and Global Connect | Live call through LiveKit |
+| Computer control | Experimental, off by default | Written, off by default, never run end to end |
+| Accounts needed | None for local inference; optional Tailscale for Global Connect | LiveKit, Anam and Anthropic |
+| Status | Works on the test PC, with the open items below | Installer and code written, never run end to end |
 
-The cloud Windows version shares its code with the macOS app. A change in `antitype/` can affect both, so check both before merging one.
+The cloud prototype shares its code with the preserved upstream runtime. A change in `antitype/` can affect both, so retain and test the shared compatibility paths.
 
 ## Install and run the local version
 
@@ -29,7 +29,7 @@ Double-click `Antitype.cmd`. It installs what is missing, continues interrupted 
 
 To do it by hand instead:
 
-You need 64-bit Python 3.12, a current NVIDIA driver, [Ollama for Windows](https://ollama.com/download/windows) and a Chromium-based browser. The internet is only needed for the first install. Run these in PowerShell from the repository folder:
+You need 64-bit Python 3.12, a current NVIDIA driver, [Ollama for Windows](https://ollama.com/download/windows) and a Chromium-based browser. The local inference profile needs internet for the first install; optional Global Connect requires network connectivity. Run these in PowerShell from the repository folder:
 
 ```powershell
 # First install: Whisper Small and Qwen3 4B Instruct, several GB in total
@@ -46,7 +46,7 @@ The app opens at `http://127.0.0.1:8790`. Press Ctrl+C to stop it. Without the o
 
 To film the clone with OBS, open the watch-only stage at `/stage`. See [FILMING_WINDOWS.md](../FILMING_WINDOWS.md).
 
-To talk to it from your iPhone, which also gives a PC without a microphone one, see [PHONE.md](../PHONE.md).
+To talk to it from a paired remote browser (including on a phone, tablet or computer with a microphone), use [Global Connect](../PHONE.md).
 
 More detail: [LOCAL.md](../LOCAL.md), [KOKORO_LOCAL.md](../KOKORO_LOCAL.md) and [SHERPA_PREVIEW.md](../SHERPA_PREVIEW.md).
 
@@ -104,7 +104,7 @@ Local version:
 - Running offline with the real Ollama, Kokoro, Sherpa, Qwen voice cloning or the lifelike face. Whisper, the Windows voice and the app itself have passed offline.
 - Windows' built-in voices (`-Voice system`) on the test PC, where they failed in an early restricted session. They work on GitHub's Windows machines.
 - The filming stage in OBS itself. It passes in Chromium with stand-ins (`tests/browser_stage.py`).
-- Calling from a real iPhone through Tailscale. It passes in Chromium with stand-ins.
+- Global Connect on real mobile and desktop devices through Tailscale. The browser integration has been tested with stand-ins; real network and device validation remain open.
 - The [lifelike face](../FACE_LOCAL.md) with a real person's photo, and its lip sync judged by eye and ear.
 - Cloning a real person's recording (`-Voice qwen`). Only a synthetic voice has been cloned so far, and nobody has judged the sound by ear.
 - The cloned voice together with computer control on one 12 GB card.
@@ -122,7 +122,7 @@ Computer control on Windows:
 
 Shared code:
 
-- The original app on a real Mac. Its tests run on Windows here, where the ones that need macOS are skipped.
+- The preserved upstream runtime has not been tested on its original target platform; platform-specific tests skip on Windows.
 
 ## Checks and merging
 
@@ -132,7 +132,7 @@ Shared code:
 
 [`.github/workflows/whole-app.yml`](../.github/workflows/whole-app.yml) uses the local app the way a person does, in a real Chrome with a simulated microphone and the network blocked. It fails if the app, its helper programs or the page try to contact anything beyond the PC. The tests are in `tests/whole_app/`. If you add a feature that people see or hear, add a test there.
 
-The original app's tests, `tests/test_core.py`, need that app's packages, so they run in their own job in `checks.yml`, also on Windows. The two that need macOS are skipped.
+The original app's tests, `tests/test_core.py`, need that app's packages, so they run in their own job in `checks.yml`, also on Windows. Platform-specific tests that cannot run on Windows are skipped.
 
 [`.github/workflows/hands-eval.yml`](../.github/workflows/hands-eval.yml) scores local models on computer-control tasks. It runs only when someone starts it by hand.
 
@@ -161,7 +161,7 @@ To run the whole-app tests, with Google Chrome installed (they take about two mi
 
 On your own PC these check the app's Python code and the page for outside contact. The firewall check, which also covers native libraries and helper programs, runs only on GitHub.
 
-If you change `pyproject.toml`, run `uv lock` and commit `uv.lock` too, or installing on a Mac with `uv sync --locked` will fail.
+If you change `pyproject.toml`, run `uv lock` and commit `uv.lock` too, or dependency installation with `uv sync --locked` will fail.
 
 ## Pinned downloads
 

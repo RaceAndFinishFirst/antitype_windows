@@ -1,7 +1,7 @@
-"""Optional phone access, off unless serve is started with --phone.
+"""Optional Global Connect access, off unless serve is started with --connect.
 
 A second loopback-only server that expects Tailscale Serve in front of it.
-Tailscale Serve provides the HTTPS that Safari needs for the microphone, and
+Tailscale Serve provides the HTTPS browsers need for the microphone, and
 says who is asking. This module only reads Tailscale's state; it never changes it.
 """
 from __future__ import annotations
@@ -46,7 +46,7 @@ def _find_tailscale() -> str:
     installed = Path(os.environ.get("ProgramFiles", r"C:\Program Files"))/"Tailscale"/"tailscale.exe"
     found = str(installed) if installed.is_file() else shutil.which("tailscale")
     if not found:
-        raise RuntimeError("Phone access needs Tailscale on this PC. See PHONE.md.")
+        raise RuntimeError("Global Connect needs Tailscale on this PC. See PHONE.md.")
     return found
 
 
@@ -71,7 +71,7 @@ def tailscale_access(port: int) -> Access:
         raise RuntimeError("Tailscale is not connected on this PC. Sign in to it and try again.")
     owner = ((status.get("User") or {}).get(str(this_pc.get("UserID"))) or {}).get("LoginName") or ""
     if this_pc.get("Tags") or not owner:
-        raise RuntimeError("This PC is not signed in to Tailscale as a person, so phone access can't tell which phones are yours.")
+        raise RuntimeError("This PC is not signed in to Tailscale as a person, so Global Connect cannot identify your devices.")
     if not status.get("CertDomains"):
         raise RuntimeError("Turn on HTTPS certificates for your Tailscale network first. See PHONE.md.")
 
@@ -84,7 +84,7 @@ def tailscale_access(port: int) -> Access:
                 if (target.get("Proxy") or "").rstrip("/") not in (f"http://127.0.0.1:{port}", f"http://localhost:{port}"):
                     continue
                 if address in public:
-                    raise RuntimeError(f"Tailscale Funnel is publishing {address} to the internet. Turn Funnel off before using phone access.")
+                    raise RuntimeError(f"Tailscale Funnel is publishing {address} to the internet. Turn Funnel off before using Global Connect.")
                 ready = ready or (address.lower() == f"{name}:{HTTPS_PORT}" and path == "/")
     command = None if ready else f'& "{program}" serve --bg --https={HTTPS_PORT} http://127.0.0.1:{port}'
     return Access(f"{name}:{HTTPS_PORT}", owner, command)
@@ -101,7 +101,7 @@ class Pairing:
             if not isinstance(self._phones, list) or not all(isinstance(p["key_sha256"], str) for p in self._phones):
                 raise ValueError
         except (ValueError, KeyError, TypeError) as exc:
-            raise RuntimeError(f"{path} is damaged. Delete it and pair your phone again.") from exc
+            raise RuntimeError(f"{path} is damaged. Delete it and pair your device again.") from exc
         self.code = f"{secrets.randbelow(10**6):06}" if new_phone or not self._phones else None
         self._wrong = 0
 
@@ -114,7 +114,7 @@ class Pairing:
         """Exchange the code, which works once, for a key that the phone keeps."""
         with self._lock:
             if self.code is None:
-                raise PermissionError("Pairing is closed. On your PC, restart Antitype with -PairPhone to get a new code.")
+                raise PermissionError("Pairing is closed. On your PC, restart Antitype with -PairConnect to get a new code.")
             if not secrets.compare_digest("".join(code.split()).encode(), self.code.encode()):
                 self._wrong += 1
                 if self._wrong >= MAX_WRONG_CODES:
@@ -177,7 +177,7 @@ class PhoneHandler(Handler):
                 body = body.replace(b"__LOCAL_TOKEN__", self.server.token.encode("ascii"))
             self._send(200, body, "text/html; charset=utf-8")
         elif not paired and self.path not in BEFORE_PAIRING:
-            self._json(403, {"error": "Pair this phone first."})
+            self._json(403, {"error": "Pair this device first."})
         elif self.path in PHONE_STATIC:
             name, content_type = PHONE_STATIC[self.path]
             self._send(200, (WEB/name).read_bytes(), content_type)
@@ -192,7 +192,7 @@ class PhoneHandler(Handler):
         if self.path == "/api/pair":
             self._pair()
         elif not self._paired():
-            self._json(403, {"error": "Pair this phone first."})
+            self._json(403, {"error": "Pair this device first."})
         elif self.path in POST_API:
             super().do_POST()
         else:
@@ -220,19 +220,19 @@ class PhoneHandler(Handler):
         except OSError:
             self._json(503, {"error": "Your PC could not save the pairing."})
             return
-        print("A phone was paired.", flush=True)
+        print("A device was paired.", flush=True)
         self._json(200, {"ok": True})
 
 
 def start_phone(main: LocalServer, new_phone: bool = False) -> PhoneServer:
-    """Start phone access in the background and tell the user how to connect."""
+    """Start Global Connect in the background and tell the user how to connect."""
     cfg = main.conversation.cfg
     port = cfg.port + 1
     access = tailscale_access(port)
     pairing = Pairing(cfg.root/"data"/"phone-paired.json", new_phone)
     server = PhoneServer(main, access, pairing, port)
     threading.Thread(target=server.serve_forever, name="antitype-phone", daemon=True).start()
-    lines = [f"Phone: {server.origin}  (only for {access.owner}'s Tailscale devices)"]
+    lines = [f"Connect: {server.origin}  (only for {access.owner}'s Tailscale devices)"]
     if access.command:
         lines.append(f"To connect it, run this once in another PowerShell window:\n  {access.command}")
     if pairing.code:

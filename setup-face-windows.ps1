@@ -26,5 +26,7 @@ if (-not $SkipCheck) {
     Write-Host 'Rendering a sample. The first run can take several minutes while it prepares the GPU.'
     Invoke-Checked -Exe $local -Arguments @('-m','antitype_local','face-check')
 }
-Write-Host 'To use your own face, save a sharp, front-facing, closed-mouth photo as data\face.jpg. It stays on this PC.'
+$personal = Join-Path $env:LOCALAPPDATA 'Antitype'
+New-Item -ItemType Directory -Force -Path $personal | Out-Null
+Write-Host "To use your own face, save a sharp, front-facing, closed-mouth photo as $personal\face.jpg. That folder does not sync to OneDrive."
 Write-Host 'Start Antitype with: powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Face'

@@ -20,12 +20,11 @@ from .server import LocalServer
 
 def prefetch(cfg, include_qwen: bool):
     # Only this explicitly requested command contacts a model hub.
-    from huggingface_hub import snapshot_download
+    from .pinned_models import download_model
     for repo, location in [(cfg.whisper_repo, cfg.whisper_path)] + ([(cfg.qwen_repo, cfg.qwen_path)] if include_qwen else []):
         path = cfg.path(location)
-        path.mkdir(parents=True, exist_ok=True)
         print(f"Downloading {repo} -> {path}", flush=True)
-        snapshot_download(repo_id=repo, local_dir=str(path))
+        download_model(repo, path)
     print(f"For the brain, run: ollama pull {cfg.model}")
 
 
@@ -177,8 +176,8 @@ def main(argv=None):
             print(f"{output}: {seconds:.2f}s audio, {elapsed:.2f}s generation; RTF {elapsed/seconds:.2f}")
         elif args.command == "face-check":
             import time
-            from .face import run_check
-            return run_check(cfg, args.out or Path(f"data/face-check-{time.time_ns()}.mp4"), args.wav)
+            from .face import private_folder, run_check
+            return run_check(cfg, args.out or private_folder(cfg) / f"face-check-{time.time_ns()}.mp4", args.wav)
         elif args.command == "serve":
             cfg = replace(cfg, voice_provider=args.voice or cfg.voice_provider, model=args.model or cfg.model,
                           preview_provider=args.preview or cfg.preview_provider,

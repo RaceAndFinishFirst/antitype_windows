@@ -114,6 +114,17 @@ Sherpa's processing time excludes about 2 s of model loading; Whisper's includes
 
 These are single samples, not performance guarantees. Still open: a physical microphone, audible playback through speakers (Chrome was muted), a run with the network disconnected, and Qwen voice cloning.
 
+## Language model choice: qwen3:4b against qwen3:4b-instruct
+
+Run on 2026-12-22 on the same RTX 3060 PC, with typed questions and no speech. Each model gave 30 answers: ten short questions without a persona, and twice with a made-up one.
+
+| Model | Ended in the generation-limit error | Time per successful answer |
+| --- | ---: | ---: |
+| `qwen3:4b` (reasons first) | 8 of 30 | 1.6-11 s |
+| `qwen3:4b-instruct` | 0 of 30 | 0.1-0.6 s |
+
+Other programs may have been using the PC, so the times are approximate. `qwen3:4b-instruct` is now the default. It invents more detail when given a persona, and likes emojis, which are now left out of speech. Speech timings with this model are still to be measured.
+
 ## Personality and saved memory: real models
 
 Run on 2026-12-22 on the same RTX 3060 PC with `tests/hardware_personality.py`: typed questions, a made-up person, no speech. Each run asks 11 short questions; "Remember that..." gets a fixed reply, so 10 reach the model.

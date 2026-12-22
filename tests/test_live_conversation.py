@@ -74,6 +74,8 @@ class SegmentTests(unittest.TestCase):
         self.assertEqual(segments("1. Boil water.\n2. Add tea."), ["1. Boil water.", "2. Add tea."])
         self.assertEqual(speakable("2. **Add** `tea`, see [this](https://x.test)."), "Add tea, see this.")
         self.assertEqual(speakable("---"), "")
+        self.assertEqual(speakable("Good morning! ☀️ It is 20°C 👍🏽."), "Good morning! It is 20°C.")
+        self.assertEqual(speakable("🎉"), "")
 
 
 class FakeOllama(BaseHTTPRequestHandler):
@@ -122,7 +124,8 @@ class OllamaStreamTests(unittest.TestCase):
         self.addCleanup(self.ollama.shutdown)
 
     def brain(self, **options):
-        self.ollama.model = options.get("model", "qwen3:4b")
+        options.setdefault("model", "qwen3:4b")
+        self.ollama.model = options["model"]
         return OllamaBrain(cfg(endpoint=f"http://127.0.0.1:{self.ollama.server_port}", **options))
 
     def ask(self, brain=None, cancel=None):

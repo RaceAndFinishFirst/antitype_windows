@@ -19,19 +19,17 @@ if (-not (Test-Path -LiteralPath '.venv-local\Scripts\python.exe')) {
 }
 $py = Join-Path $PSScriptRoot '.venv-local\Scripts\python.exe'
 Invoke-Checked -Exe $py -Arguments @('-c',$pythonCheck)
-if (-not ($TextOnly -or $OptionalOnly)) { Invoke-Checked -Exe $py -Arguments @('-m','pip','install','--upgrade','pip') }
+# The .lock.txt files list exact versions and hashes; pip refuses anything that differs.
 if ($WithQwen) {
     Invoke-Checked -Exe $py -Arguments @('-m','pip','install','torch==2.8.0','torchaudio==2.8.0','--index-url','https://download.pytorch.org/whl/cu128')
-    Invoke-Checked -Exe $py -Arguments @('-m','pip','install','-r','requirements-local-qwen.txt')
+    Invoke-Checked -Exe $py -Arguments @('-m','pip','install','--require-hashes','-r','requirements-local-qwen.lock.txt')
     Invoke-Checked -Exe $py -Arguments @('-m','antitype_local','gpu-check')
 } elseif (-not ($TextOnly -or $OptionalOnly)) {
-    Invoke-Checked -Exe $py -Arguments @('-m','pip','install','-r','requirements-local.txt')
+    Invoke-Checked -Exe $py -Arguments @('-m','pip','install','--require-hashes','-r','requirements-local.lock.txt')
 }
 if ($WithKokoro -or $WithSherpa) {
-    $optionalRequirements = @('-m','pip','install')
-    if ($WithKokoro) { $optionalRequirements += @('-r','requirements-local-kokoro.txt') }
-    if ($WithSherpa) { $optionalRequirements += @('-r','requirements-local-sherpa.txt') }
-    Invoke-Checked -Exe $py -Arguments $optionalRequirements
+    # Kokoro and Sherpa use the same packages.
+    Invoke-Checked -Exe $py -Arguments @('-m','pip','install','--require-hashes','-r','requirements-local-optional.lock.txt')
 }
 Invoke-Checked -Exe $py -Arguments @('-m','pip','check')
 if (-not ($SkipPrefetch -or $TextOnly -or $OptionalOnly)) {
@@ -49,7 +47,7 @@ if (-not $SkipPrefetch -and ($WithKokoro -or $WithSherpa)) {
 }
 if (-not ($SkipOllamaPull -or $OptionalOnly)) {
     if (-not (Get-Command ollama -ErrorAction SilentlyContinue)) {
-        Write-Warning 'Install Ollama from https://ollama.com/download/windows and restart PowerShell, then run ollama pull qwen3:4b.'
+        Write-Warning 'Install Ollama from https://ollama.com/download/windows and restart PowerShell, then run ollama pull qwen3:4b-instruct.'
     } else {
         . (Join-Path $PSScriptRoot 'ollama-local.ps1')
         $endpoint = & $py -c "from pathlib import Path; from antitype_local.config import load_config; print(load_config(Path('antitype-local.toml')).endpoint)"

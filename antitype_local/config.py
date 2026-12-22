@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 class LocalConfig:
     root: Path
     port: int = 8790
-    model: str = "qwen3:4b"
+    model: str = "qwen3:4b-instruct"
     endpoint: str = "http://127.0.0.1:11435"
     context_tokens: int = 2048
     max_reply_tokens: int = 128

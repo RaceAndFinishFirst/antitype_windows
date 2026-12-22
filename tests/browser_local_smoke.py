@@ -25,7 +25,7 @@ try:
     context=browser.new_context(viewport={'width':1360,'height':800},permissions=['microphone'])
     page=context.new_page(); errors=[]; remote=[]
     page.on('pageerror',lambda e:errors.append(str(e)));page.on('request',lambda r:remote.append(r.url) if not r.url.startswith(server.origin) else None)
-    page.goto(server.origin);page.wait_for_function("document.querySelector('#model').textContent==='qwen3:4b'")
+    page.goto(server.origin);page.wait_for_function("document.querySelector('#model').textContent==='qwen3:4b-instruct'")
     page.locator('#message').fill('Hello local assistant');page.locator('#send').click();page.get_by_text('I am running locally. How can I help?').wait_for();page.wait_for_timeout(250)
     assert page.locator('#avatar').is_visible(); print('Avatar WebGL:', page.evaluate("!!document.querySelector('#avatar').getContext('webgl')"))
     page.locator('#stop').click() if page.locator('#stop').is_enabled() else None

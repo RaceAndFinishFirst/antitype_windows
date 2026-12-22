@@ -1,4 +1,6 @@
 # Install the matched CUDA torch/torchaudio wheels FIRST using setup-local-windows.ps1.
 -r requirements-local.txt
-qwen-tts==0.1.1
+# faster-qwen3-tts runs the same Qwen model with CUDA graphs. It brings qwen-tts-hf, which
+# provides the qwen_tts package; never install the original qwen-tts next to it.
+faster-qwen3-tts==0.5.4
 soundfile>=0.12,<1

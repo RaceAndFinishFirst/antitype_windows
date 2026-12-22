@@ -1,4 +1,4 @@
 # Used only by the local runtime, not the original cloud/macOS installation.
 faster-whisper>=1.1,<2
-huggingface-hub>=0.34,<1
+huggingface-hub>=0.34,<2
 numpy>=1.26,<3

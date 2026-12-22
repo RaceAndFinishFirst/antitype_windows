@@ -12,9 +12,9 @@ context_tokens = 2048
 # A reasoning Qwen3 model adds a bounded allowance for its separate reasoning field; only the final answer is spoken.
 max_reply_tokens = 128
 # Stay warm for follow-up text/system-voice turns (seconds, 0-300).
-# Qwen CUDA voice always unloads the LLM before synthesis, regardless of this value.
+# With the Qwen voice and release_after_turn = true, the LLM always unloads before speech instead.
 keep_alive = 120
-# Optional background warm-up for CPU-voice/text sessions; enable with -Preload.
+# Optional background warm-up of the language model and voice; enable with -Preload.
 preload_brain = false
 
 [speech]
@@ -40,12 +40,16 @@ qwen_repo = "Qwen/Qwen3-TTS-12Hz-0.6B-Base"
 kokoro_path = "data/local-models/kokoro-multi-lang-v1_0"
 kokoro_speaker = "af_heart"
 kokoro_threads = 2
+# The recording to clone. %LOCALAPPDATA%\Antitype\voice_ref.wav and voice_ref.txt are used first,
+# because OneDrive does not copy that folder; these are the fallback.
 reference_audio = "data/voice_ref.wav"
 reference_transcript = "data/voice_ref.txt"
 min_free_vram_gib = 4.5
 max_chunk_chars = 140
 max_new_tokens = 384
-release_after_turn = true
+# true makes the cloned voice and the language model take turns on the GPU. That saves about 3 GB
+# but makes every reply many seconds slower.
+release_after_turn = false
 
 [server]
 port = 8790

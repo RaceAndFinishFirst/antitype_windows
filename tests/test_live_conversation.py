@@ -254,10 +254,11 @@ class StreamedTurnTests(unittest.TestCase):
                 next(convo.stream_turn(**bad))
         self.assertFalse(convo.lock.locked())
 
-    def test_gpu_voice_waits_for_the_whole_answer(self):
-        convo = conversation(FakeBrain("One. ", "Two."), voice_provider="qwen")
-        list(convo.stream_turn(turn_id="a", text="Hi"))
-        convo.voice.synthesize.assert_called_once_with("One. Two.")
+    def test_cloned_voice_waits_for_the_whole_answer_only_when_it_needs_the_gpu(self):
+        for alone, spoken in ((True, ["One. Two."]), (False, ["One.", "Two."])):
+            convo = conversation(FakeBrain("One. ", "Two."), voice_provider="qwen", release_after_turn=alone)
+            list(convo.stream_turn(turn_id="a", text="Hi"))
+            self.assertEqual([call.args[0] for call in convo.voice.synthesize.call_args_list], spoken)
 
     def test_history_never_starts_with_an_answer(self):
         convo = conversation(FakeBrain("Fine."), max_history_turns=1)

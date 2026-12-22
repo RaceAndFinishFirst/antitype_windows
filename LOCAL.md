@@ -53,6 +53,12 @@ Typed chat, spoken replies, and the procedural avatar do not require a microphon
 
 Antitype's local profile is English-only: Faster-Whisper is given `language="en"` and `task="transcribe"` explicitly, avoiding automatic language detection. The assistant is instructed to answer in English, Windows SAPI selects an enabled English voice, Flite uses its English voice, and optional Qwen voice cloning requests English synthesis. This uses the existing multilingual Whisper weights without requiring an additional download.
 
+### Live transcription while recording
+
+Click **Record voice** to start capture explicitly. A provisional caption appears while you speak: after the initial audio buffer, the browser sends bounded, growing PCM16 snapshots to the local Whisper recognizer and schedules another preview about three seconds after the previous one completes. Captions may revise earlier words. Stopping releases the microphone, waits for any outstanding preview, and submits the complete recording for the authoritative transcript and assistant reply. Preview requests never send text to Ollama, generate speech, or alter the conversation. Automatic language detection remains disabled.
+
+This is rolling snapshot transcription, not native streaming ASR; the first caption can be delayed by a cold model load, and longer recordings repeat more work. No additional model or cloud service is required. An older server without the preview endpoint still supports final transcription. A preview has a 30-second network deadline; only an explicit server busy (HTTP 409) rejection permits retry of the final recording. If still rejected after the bounded retry window, the dashboard offers Retry or Discard for up to two minutes, holding only that rejected WAV in page memory. Ambiguous network errors are never automatically retried. For the next, streaming-native CPU provider and natural-voice options, see `LIVE_TRANSCRIPTION_PLAN.md` and `VOICE_PROVIDER_PLAN.md`.
+
 ## 2. Enable CUDA voice cloning
 
 Once the basic system voice works, install matched NVIDIA CUDA 12.8 PyTorch and Qwen packages into the same local environment:
@@ -83,7 +89,9 @@ The HTTP server binds only to 127.0.0.1. It rejects unexpected Host and Origin h
 
 ```powershell
 python -m unittest discover -s tests -p test_local_runtime.py -v
+python -m unittest discover -s tests -p test_live_transcription.py -v
 python -m compileall -q antitype_local
+node --test tests/test_live_captions_web.js
 ```
 
 Automated checks use mocked model backends to exercise text/voice pipeline behavior, offline model paths, loopback safeguards, request validation, serialized inference and history. JavaScript syntax is checked separately. These tests do **not** prove live NVIDIA inference, an installed Windows speech engine, microphone permission handling or WebGL rendering. A browser smoke test is included in `tests/browser_local_smoke.py` (optional Playwright + installed Chromium) and uses synthetic microphone audio. The target Windows PC has passed real CUDA-backed tests for Qwen2.5 3B and Qwen3 4B, and an actual Whisper-to-Qwen3-to-Flite synthetic speech turn. Qwen TTS, Windows SAPI, browser and physical microphone gates remain open. See `VALIDATION_WINDOWS.md` for the hardware evidence, performance measurements and blockers.
@@ -91,7 +99,7 @@ Automated checks use mocked model backends to exercise text/voice pipeline behav
 On the target Windows PC:
 
 1. Launch with the system voice and submit a typed question. Check that Ollama reports a local model.
-2. Click Record voice, speak, stop recording and verify the transcript, answer and audio. Check Stop speaking and Clear.
+2. Click Record voice, speak, check the provisional caption, stop recording and verify the final transcript, answer and audio. Check Stop speaking and Clear.
 3. Confirm avatar mouth movement follows audio, and the lightweight rendering maintains a stable framerate.
 4. Disconnect internet (not loopback) after installation and repeat the conversation.
 5. Install Qwen cloning optionally and run the CUDA/voice tests. Note peak VRAM with `nvidia-smi`, first response latency and voice quality. Try a larger model only after benchmarks.

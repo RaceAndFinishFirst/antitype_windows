@@ -5,10 +5,12 @@ import logging
 import threading
 import time
 from .config import LocalConfig
-from .audio import WhisperSTT, QwenVoice, SystemVoice, FliteVoice, offline_environment
+from .audio import WhisperSTT, QwenVoice, SystemVoice, FliteVoice, offline_environment, read_wav
 from .brain import OllamaBrain
 
 LOG = logging.getLogger(__name__)
+PARTIAL_MIN_INTERVAL_SECONDS = 0.5
+_NO_SPEECH_ERRORS = {"No audible speech detected.", "No speech detected. Try again."}
 
 
 class BusyError(RuntimeError):
@@ -27,6 +29,7 @@ class Conversation:
         self._progress_lock = threading.Lock()
         self._phase = "idle"
         self._turn_started = None
+        self._partial_not_before = 0.0
 
     def _set_phase(self, phase: str) -> None:
         with self._progress_lock:
@@ -41,6 +44,48 @@ class Conversation:
         with self._progress_lock:
             elapsed = 0 if self._turn_started is None else round((time.perf_counter() - self._turn_started)*1000)
             return {"phase":self._phase, "elapsed_ms":elapsed}
+
+    def preview(self, audio: bytes) -> str:
+        """Transcribe a bounded recording snapshot, without creating a conversation turn.
+
+        Whisper is reused under the same inference lock as final turns. A preview
+        is a complete, revisable hypothesis, not text to append to history.
+        """
+        if not isinstance(audio, bytes):
+            raise ValueError("recording must be PCM16 WAV bytes.")
+        if not self.lock.acquire(blocking=False):
+            raise BusyError("Local inference is already running. Wait for it to finish.")
+        try:
+            # Validate even if a substitute speech recognizer has been injected.
+            try:
+                pcm, _ = read_wav(audio, self.cfg.max_recording_seconds)
+            except RuntimeError as exc:
+                # wave's chunk parser raises RuntimeError for an invalid seek
+                # beyond the containing RIFF chunk. That's malformed input,
+                # not a failure of speech inference.
+                raise ValueError("Invalid WAV audio.") from exc
+            now = time.monotonic()
+            if now < self._partial_not_before:
+                raise BusyError("Wait briefly before requesting another transcription preview.")
+            self._partial_not_before = now + PARTIAL_MIN_INTERVAL_SECONDS
+            if not any(pcm):
+                # Exact digital silence needs neither model loading nor inference.
+                return ""
+            self._set_phase("transcribing")
+            try:
+                text = self.stt.transcribe(audio)
+            except ValueError as exc:
+                # Whisper uses these for valid WAVs with no recognized speech.
+                # Malformed recordings and other validation errors remain errors.
+                if str(exc) in _NO_SPEECH_ERRORS:
+                    return ""
+                raise
+            if not isinstance(text, str):
+                raise RuntimeError("Local transcription returned an invalid preview.")
+            return text.strip()[:self.cfg.max_input_chars]
+        finally:
+            self._set_phase("idle")
+            self.lock.release()
 
     def turn(self, *, text: str | None = None, audio: bytes | None = None, speak: bool = True) -> dict:
         if (text is None) == (audio is None):

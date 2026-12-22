@@ -18,6 +18,16 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js",
           "/pcm-worklet.js": ("pcm-worklet.js", "application/javascript; charset=utf-8")}
 
 
+def _unique_object(pairs):
+    """Reject ambiguous JSON objects rather than silently overwriting fields."""
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError("Duplicate JSON field.")
+        obj[key] = value
+    return obj
+
+
 class LocalServer(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -61,10 +71,20 @@ class Handler(BaseHTTPRequestHandler):
         self._send(code, json.dumps(body, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
     def _valid_host(self) -> bool:
-        if self.headers.get("Host") != self.server.host_value:
+        if self.headers.get_all("Host") != [self.server.host_value]:
             self._json(403, {"error":"Use the exact loopback URL printed by Antitype."})
             return False
         return True
+
+    def _valid_token(self) -> bool:
+        headers = self.headers.get_all("X-Local-Token", [])
+        if len(headers) != 1:
+            return False
+        try:
+            return secrets.compare_digest(headers[0], self.server.token)
+        except TypeError:
+            # compare_digest(str, str) rejects non-ASCII input.
+            return False
 
     def do_GET(self):
         if not self._valid_host():
@@ -77,8 +97,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == "/api/progress":
             # Same-origin GETs may omit Origin, but the launch token is required.
-            origin = self.headers.get("Origin")
-            if (origin is not None and origin != self.server.origin) or not secrets.compare_digest(self.headers.get("X-Local-Token", ""), self.server.token):
+            origins = self.headers.get_all("Origin", [])
+            if origins not in ([], [self.server.origin]) or not self._valid_token():
                 self._json(403, {"error":"Local request authorization failed."})
                 return
             sample = self.server.telemetry.snapshot()
@@ -97,22 +117,33 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._valid_host():
             return
-        if self.headers.get("Origin") != self.server.origin or not secrets.compare_digest(self.headers.get("X-Local-Token", ""), self.server.token):
+        if self.headers.get_all("Origin") != [self.server.origin] or not self._valid_token():
             self._json(403, {"error":"Local request authorization failed."})
             return
-        if self.path not in ("/api/turn", "/api/reset"):
+        if self.path not in ("/api/turn", "/api/reset", "/api/partial"):
             self._json(404, {"error":"Not found."})
             return
-        if self.headers.get_content_type() != "application/json" or self.headers.get("Transfer-Encoding"):
+        if (len(self.headers.get_all("Content-Type", [])) != 1 or
+                self.headers.get_content_type() != "application/json" or
+                self.headers.get_all("Transfer-Encoding") is not None):
             self._json(415, {"error":"Expected a JSON request with a fixed length."})
             return
         try:
-            size = int(self.headers.get("Content-Length", "0"))
+            lengths = self.headers.get_all("Content-Length", [])
+            if len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdigit():
+                raise ValueError("Expected one valid Content-Length.")
+            size = int(lengths[0])
             # 30 seconds of mono 16kHz PCM + base64 overhead.
             if not 1 <= size <= 1_400_000:
                 self._json(413, {"error":"Request exceeds recording limit."})
                 return
-            payload = json.loads(self.rfile.read(size))
+            raw = self.rfile.read(size)
+            if len(raw) != size:
+                raise ValueError("Incomplete JSON body.")
+            try:
+                payload = json.loads(raw, object_pairs_hook=_unique_object)
+            except RecursionError as exc:
+                raise ValueError("JSON body is nested too deeply.") from exc
             if not isinstance(payload, dict):
                 raise ValueError("Expected a JSON object.")
             if self.path == "/api/reset":
@@ -120,6 +151,13 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Reset does not accept parameters.")
                 self.server.conversation.reset()
                 self._json(200, {"ok":True})
+                return
+            if self.path == "/api/partial":
+                if set(payload) != {"recording"} or not isinstance(payload["recording"], str) or not payload["recording"]:
+                    raise ValueError("Expected exactly one nonempty base64 WAV recording.")
+                wav = base64.b64decode(payload["recording"], validate=True)
+                transcript = self.server.conversation.preview(wav)
+                self._json(200, {"transcript":transcript, "provisional":True})
                 return
             if set(payload) - {"message", "recording", "speak"}:
                 raise ValueError("Unexpected request fields.")

@@ -1,5 +1,12 @@
 # Antitype
 
+## Windows + NVIDIA RTX 3060 (12 GB)
+
+For the Windows CUDA port, see [WINDOWS.md](WINDOWS.md). It uses local 0.6B Qwen
+voice synthesis on the GPU and small INT8 Whisper on the CPU. Desktop control
+is disabled on Windows until a native implementation is validated. The
+original macOS instructions below remain applicable on Apple Silicon.
+
 **A live AI clone with your face, voice, and computer.**
 
 https://github.com/user-attachments/assets/04f800ae-2382-404c-a758-7063b24bd3f9

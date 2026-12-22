@@ -47,6 +47,18 @@ max_chunk_chars = 140
 max_new_tokens = 384
 release_after_turn = true
 
+# Experimental computer control. Off until you switch it on. See HANDS_WINDOWS.md first.
+[hands]
+enabled = false
+# A vision model for Ollama, separate from the chat model above.
+model = "qwen3-vl:8b-instruct"
+max_steps = 15
+# Refused for clicks and typing, and blacked out of screenshots. Program names without .exe.
+# Terminals and Windows' security screens are always blocked too.
+blocked_apps = [
+    "1Password", "Bitwarden", "Dashlane", "KeePass", "KeePassXC", "LastPass", "Proton Pass",
+]
+
 [server]
 port = 8790
 

@@ -90,14 +90,14 @@ class WindowsProfileTests(unittest.TestCase):
                 self.assertEqual(list(voice.stream_pcm("Hello", cancel=cancel)), [])
                 load.assert_not_called()
 
-    def test_windows_preflight_refuses_unported_desktop_and_webcam(self):
+    def test_windows_preflight_refuses_desktop_while_off_and_webcam(self):
         with patch("antitype.config.sys.platform", "win32"):
             cfg = load_config()
             with patch("antitype.cuda_runtime.check_cuda", return_value=(None, "ok")), patch(
                 "antitype.cli._is_hf_model_cached", return_value=True
             ):
                 errors, _ = run_preflight(cfg, no_hands=False, snap_avatar=True)
-        self.assertTrue(any("desktop control" in item for item in errors))
+        self.assertTrue(any("desktop control is off" in item for item in errors))
         self.assertTrue(any("webcam capture" in item for item in errors))
 
     def test_no_hands_remote_halt_does_not_access_desktop(self):

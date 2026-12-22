@@ -12,6 +12,7 @@ import socket
 import struct
 import sys
 from urllib.parse import parse_qs, urlsplit
+from . import clone_setup
 from .runtime import Conversation, BusyError
 from .stage import MAX_FRAME_BYTES, StageFullError
 from .telemetry import Telemetry
@@ -25,6 +26,8 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js",
           "/stage": ("stage.html", "text/html; charset=utf-8"), "/stage.js": ("stage.js", "application/javascript; charset=utf-8"),
           "/stage.css": ("stage.css", "text/css; charset=utf-8"), "/stage-link.js": ("stage-link.js", "application/javascript; charset=utf-8"),
           "/personal.js": ("personal.js", "application/javascript; charset=utf-8"), "/personal.css": ("personal.css", "text/css; charset=utf-8"),
+          "/clone-setup.js": ("clone-setup.js", "application/javascript; charset=utf-8"),
+          "/clone-setup.css": ("clone-setup.css", "text/css; charset=utf-8"),
           "/pcm-worklet.js": ("pcm-worklet.js", "application/javascript; charset=utf-8")}
 
 # Each route's exact JSON fields.
@@ -91,7 +94,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Frame-Options", "DENY")
-        self.send_header("Permissions-Policy", "microphone=(self), camera=(), geolocation=()")
+        camera = "(self)" if type(self.server) is LocalServer and urlsplit(self.path).path == "/" else "()"
+        self.send_header("Permissions-Policy", f"microphone=(self), camera={camera}, geolocation=()")
         self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
         self.end_headers()
 
@@ -181,6 +185,12 @@ class Handler(BaseHTTPRequestHandler):
             except StageFullError as exc:
                 self._json(409, {"error":str(exc)})
             return
+        if self.path == "/api/clone/status":
+            if self.headers.get_all("Origin", []) not in ([], [self.server.origin]) or not self._valid_token():
+                self._json(403, {"error":"Local request authorization failed."})
+                return
+            self._json(200, clone_setup.snapshot(self.server.conversation.cfg))
+            return
         if self.path == "/api/personal":
             origins = self.headers.get_all("Origin", [])
             if origins not in ([], [self.server.origin]) or not self._valid_token():
@@ -195,8 +205,9 @@ class Handler(BaseHTTPRequestHandler):
         if self.path.startswith("/api/face/"):
             self._face()
             return
-        # Only the stage takes options, such as /stage?transparent=1.
-        route = STATIC.get("/stage" if self.path.startswith("/stage?") else self.path)
+        # Ignore query parameters on the launcher page; the stage also takes display options.
+        page = urlsplit(self.path).path
+        route = STATIC.get(page if page in ("/", "/stage") else self.path)
         if route is None:
             self._json(404, {"error":"Not found."})
             return
@@ -278,7 +289,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/stage/frame":
             self._stage_frame()
             return
-        if self.path not in ("/api/stage/report", "/api/turn", "/api/turn/stream", "/api/interrupt", "/api/reset", "/api/partial", "/api/partial/reset", "/api/face/cancel", *PERSONAL_ROUTES):
+        if self.path not in ("/api/stage/report", "/api/turn", "/api/turn/stream", "/api/interrupt", "/api/reset", "/api/partial", "/api/partial/reset", "/api/face/cancel", *PERSONAL_ROUTES, *clone_setup.ROUTES):
             self._json(404, {"error":"Not found."})
             return
         if (len(self.headers.get_all("Content-Type", [])) != 1 or
@@ -335,6 +346,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == "/api/stage/report":
                 self._json(200, self.server.conversation.stage.report(payload))
+                return
+            if self.path in clone_setup.ROUTES:
+                self._json(200, clone_setup.save(self.server.conversation.cfg, self.path, payload))
                 return
             if self.path in PERSONAL_ROUTES:
                 self._json(200, self._personal(payload))

@@ -15,7 +15,7 @@
   <text x="48" y="166" font-size="57" fill="#f4f7fc" font-weight="700">Antitype Windows</text>
   <text x="51" y="207" font-size="26" fill="#a9c7d6">Your AI. Your hardware. Your choices.</text>
   <path d="M51 235H552" stroke="#3c5a72"/>
-  <text x="51" y="272" fill="#d2e2ed" font-size="17">Modular voice, avatar, memory and connectivity.</text>
+  <text x="51" y="272" fill="#d2e2ed" font-size="17">Record your voice. Add your face. Stay local.</text>
   <g font-size="14" font-weight="600">
     <rect x="51" y="301" width="139" height="37" rx="18" fill="#173a38" stroke="#53c4b6"/><text x="68" y="325" fill="#9af3d7">FREE LOCAL</text>
     <rect x="202" y="301" width="166" height="37" rx="18" fill="#182836" stroke="#38546b"/><text x="220" y="325" fill="#bed1e5">FREE-TIER CLOUD</text>

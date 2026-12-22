@@ -42,7 +42,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-local-windows.ps1 -O
 powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Voice kokoro -Preview sherpa -Preload
 ```
 
-The app opens at `http://127.0.0.1:8790`. Press Ctrl+C to stop it. Without the optional step, use `-Voice system` or `-Voice flite` (Flite needs FFmpeg) and leave out `-Preview sherpa`.
+The app opens at `http://127.0.0.1:8790`. Click **Set up my clone** to record an authorized reference voice and take or choose a portrait; see [Easy start](EASY_START.md#make-it-your-clone). The local enrollment routes require the page token, explicit consent and same-origin POSTs; Global Connect cannot use them. Press Ctrl+C to stop it. Without the optional step, use `-Voice system` or `-Voice flite` (Flite needs FFmpeg) and leave out `-Preview sherpa`.
 
 To film the clone with OBS, open the watch-only stage at `/stage`. See [FILMING_WINDOWS.md](../FILMING_WINDOWS.md).
 
@@ -105,6 +105,7 @@ Local version:
 - Windows' built-in voices (`-Voice system`) on the test PC, where they failed in an early restricted session. They work on GitHub's Windows machines.
 - The filming stage in OBS itself. It passes in Chromium with stand-ins (`tests/browser_stage.py`).
 - Global Connect on real mobile and desktop devices through Tailscale. The browser integration has been tested with stand-ins; real network and device validation remain open.
+- Guided clone setup has browser tests using simulated camera and microphone devices; real hardware and voice/face quality still need validation.
 - The [lifelike face](../FACE_LOCAL.md) with a real person's photo, and its lip sync judged by eye and ear.
 - Cloning a real person's recording (`-Voice qwen`). Only a synthetic voice has been cloned so far, and nobody has judged the sound by ear.
 - The cloned voice together with computer control on one 12 GB card.
@@ -201,4 +202,4 @@ The code is under Apache 2.0, from the original project. The optional Kokoro set
 
 ## Keep out of the repository
 
-The repository is public. Never commit `.env` files, API keys, voice recordings or their transcripts, photos, personality or saved memory files, or model weights. `.gitignore` covers `.env` files, `data/`, audio and video files, `.jpg` and `.heic` photos, and voice transcripts. It does not cover `.png`, so keep personal photos in `data/`. Also, never run the checks on your own computer as a self-hosted runner, because anyone can open a pull request here.
+The repository is public. Never commit `.env` files, API keys, voice recordings or their transcripts (including `voice-reference.json`), photos, personality or saved memory files, or model weights. `.gitignore` covers `.env` files, `data/`, audio and video files, `.jpg` and `.heic` photos, and voice transcripts. It does not cover `.png`, so keep personal photos in `data/`. Also, never run the checks on your own computer as a self-hosted runner, because anyone can open a pull request here.

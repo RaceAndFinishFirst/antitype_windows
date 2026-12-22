@@ -11,7 +11,7 @@ import re
 import sys
 import time
 import webbrowser
-from .audio import cuda_check, find_voice_reference, QwenVoice, SystemVoice, FliteVoice, offline_environment, read_wav
+from .audio import cuda_check, has_voice_reference, QwenVoice, SystemVoice, FliteVoice, offline_environment, read_wav
 from .brain import OllamaBrain
 from .config import load_config
 from .personal import Personal
@@ -124,7 +124,7 @@ def main(argv=None):
             checks["whisper"] = "ready" if (cfg.path(cfg.whisper_path)/"model.bin").exists() else "missing; run prefetch"
             checks["voice"] = cfg.voice_provider
             if cfg.voice_provider == "qwen":
-                checks["qwen"] = "files present" if (cfg.path(cfg.qwen_path)/"config.json").is_file() and find_voice_reference(cfg) else "missing weights or reference; see LOCAL.md"
+                checks["qwen"] = "files present" if (cfg.path(cfg.qwen_path)/"config.json").is_file() and has_voice_reference(cfg) else "missing weights or reference; see LOCAL.md"
             if cfg.voice_provider == "kokoro" or cfg.preview_provider == "sherpa":
                 import importlib.util
                 checks["sherpa_onnx"] = "ready" if importlib.util.find_spec("sherpa_onnx") is not None else "missing optional dependency"

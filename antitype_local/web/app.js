@@ -65,6 +65,7 @@
     $('retry-voice').disabled=busy||!retryRecording;$('discard-voice').disabled=busy||!retryRecording;
     mic.classList.toggle('recording',!!recording);
     $('mic-label').textContent=handsFree?'Stop listening':recording?.stopping?'Finishing recording':recording?'Stop recording':'Record voice';
+    if($('clone-setup-open'))$('clone-setup-open').disabled=!settingsReady||busy||!!playing||!!handsFree||!!startingMic||!!recording||!!retryRecording;
     window.phoneCall?.update?.();
   }
   function append(role,text){messages.querySelector('.intro')?.remove();const item=document.createElement('div');item.className='message '+role;item.textContent=text;messages.append(item);messages.scrollTop=messages.scrollHeight;return item;}
@@ -84,7 +85,7 @@
       try{playback.analyser.disconnect();}catch{}
     }
     window.localAvatar?.setMouth?.(0);window.localFace?.stop?.();$('stop').disabled=!busy;
-    if(!busy&&!recording)idle();
+    if(!busy&&!recording)idle();controls();
   }
   function startPlayback(context){
     const analyser=context.createAnalyser();
@@ -369,10 +370,10 @@
     await resetPreview(rec);
     if(recording===rec)recording=null;hideCaption();controls();if(!pageLeaving){warn(reason);idle();}
   }
-  async function openMicrophone(onSamples,onFailure){
+  async function openMicrophone(onSamples,onFailure,raw=false){
     if(!navigator.mediaDevices?.getUserMedia)throw new Error('Open the exact local URL in a modern browser to use the microphone.');
     const context=await ensureAudio();if(pageLeaving)return null;
-    const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true},video:false});
+    const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:!raw,noiseSuppression:!raw,...(raw?{autoGainControl:false}:{})},video:false});
     try{
       if(!pageLeaving)await context.audioWorklet.addModule('/pcm-worklet.js');
       if(pageLeaving){stream.getTracks().forEach(t=>t.stop());return null;}
@@ -461,6 +462,12 @@
     for(const chunk of chunks)addSamples(rec,chunk);
     warn(null);controls();
   }
+  // Enrollment reuses the recorder and WAV encoder, but never calls turn or preview.
+  if($('clone-setup-open'))window.cloneCapture={
+    open:(samples,failed)=>openMicrophone(samples,failed,true),
+    flush:flushRecorder,release:releaseRecorder,encode:encodeRecording,
+    available:()=>settingsReady&&!busy&&!playing&&!handsFree&&!startingMic&&!recording&&!retryRecording&&!pageLeaving
+  };
   mic.addEventListener('click',()=>handsFree?stopHandsFree():recording?stopRecording():startRecording());
   $('hands-free').addEventListener('change',()=>handsFree?stopHandsFree():startHandsFree());
   window.addEventListener('pagehide',()=>{

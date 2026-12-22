@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import tomllib
 
-from ..audio import find_voice_reference
+from ..audio import has_voice_reference
 from ..config import LocalConfig
 from ..face import private_folder
 from .state import LauncherError
@@ -63,7 +63,7 @@ class Component:
 
     def missing_user_files(self, cfg: LocalConfig) -> list[Path]:
         missing = [p for p in (self._path(cfg, f) for f in self.user_files) if not p.is_file()]
-        if self.voice_recording and find_voice_reference(cfg) is None:
+        if self.voice_recording and not has_voice_reference(cfg):
             # Ask for them in the private folder, which OneDrive does not copy.
             missing += [private_folder(cfg) / name for name in ("voice_ref.wav", "voice_ref.txt")]
         return missing

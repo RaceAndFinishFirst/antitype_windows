@@ -15,10 +15,13 @@ from antitype_local.audio import pcm_wav
 from antitype_local.brain import Cancellation, OllamaBrain, thinks_first
 from antitype_local.config import LocalConfig
 from antitype_local.runtime import BusyError, Conversation
-from antitype_local.segments import SpeechSegmenter, speakable
+from antitype_local.segments import HEARD_MS_PER_CHAR, PIECE_MS, PREPARE_MS_PER_CHAR, SHARED_GPU, SpeechSegmenter, speakable
 from antitype_local.server import LocalServer
 
 WAV = pcm_wav(b"\x00\x01" * 8000, 16000)
+# Long enough to be spoken as pieces of their own.
+ONE = "One is the first number that I would count."
+TWO = "Two is the second number that I would count."
 
 
 def cfg(**updates):
@@ -58,17 +61,36 @@ def segments(text, limit=140, size=3):
 
 
 class SegmentTests(unittest.TestCase):
-    def test_sentences_and_early_first_clause(self):
+    def test_short_sentences_are_spoken_together(self):
+        # A piece this short would be over before the voice had the next one ready.
         self.assertEqual(segments("Yes. It costs 3.50 dollars today, I think. Ask Dr. Smith!"),
-                         ["Yes.", "It costs 3.50 dollars today, I think.", "Ask Dr. Smith!"])
-        self.assertEqual(segments("The nearest star to the Sun, by far, is Proxima. It is dim, though, and small."),
-                         ["The nearest star to the Sun,", "by far, is Proxima.", "It is dim, though, and small."])
+                         ["Yes. It costs 3.50 dollars today, I think.", "Ask Dr. Smith!"])
+        self.assertEqual(segments("Sure."), ["Sure."])
 
-    def test_long_opening_sentence_is_split_before_a_joining_word(self):
-        self.assertEqual(segments("The sky looks blue because tiny air molecules scatter blue light from the Sun far more than red light. "
-                                  "Violet scatters even more because its waves are shorter but our eyes barely see it."),
-                         ["The sky looks blue because tiny air molecules scatter blue light", "from the Sun far more than red light.",
-                          "Violet scatters even more because its waves are shorter but our eyes barely see it."])
+    def test_long_opening_sentence_starts_early(self):
+        self.assertEqual(segments("The nearest star to the Sun, apart from the Sun, is called Proxima Centauri. It is dim."),
+                         ["The nearest star to the Sun, apart from the Sun,", "is called Proxima Centauri.", "It is dim."])
+        self.assertEqual(segments("The sky looks blue because tiny air molecules scatter blue light from the Sun far more than red light."),
+                         ["The sky looks blue because tiny air molecules scatter blue light", "from the Sun far more than red light."])
+
+    def test_no_piece_takes_longer_to_prepare_than_the_speech_before_it(self):
+        text = ("Yes, you can do that on your own at home. First take the old battery out of the car and clean both of the "
+                "metal contacts with a dry brush and then put the new one in the same way round. Check the clamps, tighten "
+                "them by hand, and start the engine to see whether the warning light on the dashboard has gone away.")
+        segmenter = SpeechSegmenter(140)
+        pieces = segmenter.feed(text) + segmenter.flush()
+        self.assertEqual(" ".join(pieces), text)
+        lead = HEARD_MS_PER_CHAR * len(pieces[0])
+        for piece in pieces[1:]:
+            lead -= PIECE_MS + PREPARE_MS_PER_CHAR * len(piece)
+            self.assertGreaterEqual(lead, 0, pieces)
+            lead += HEARD_MS_PER_CHAR * len(piece)
+        # With the face on the same GPU: a longer start, and no word left on its own.
+        segmenter = SpeechSegmenter(140, SHARED_GPU)
+        shared = segmenter.feed(text) + segmenter.flush()
+        self.assertEqual(" ".join(shared), text)
+        self.assertGreater(len(shared[0]), len(pieces[0]))
+        self.assertTrue(shared[-1].startswith("to see whether"), shared)
 
     def test_long_text_is_bounded_and_nothing_is_lost(self):
         text = "word " * 100 + "x" * 300
@@ -77,7 +99,9 @@ class SegmentTests(unittest.TestCase):
         self.assertEqual("".join(pieces).replace(" ", ""), text.replace(" ", ""))
 
     def test_list_numbers_stay_with_their_item_and_markdown_is_not_spoken(self):
-        self.assertEqual(segments("1. Boil water.\n2. Add tea."), ["1. Boil water.", "2. Add tea."])
+        self.assertEqual(segments("1. Boil water.\n2. Add tea."), ["1. Boil water.\n2. Add tea."])
+        self.assertEqual(speakable("1. Boil water.\n2. Add tea."), "Boil water. Add tea.")
+        self.assertEqual(speakable("You need:\n- eggs\n- **milk**\n"), "You need: eggs. milk")
         self.assertEqual(speakable("2. **Add** `tea`, see [this](https://x.test)."), "Add tea, see this.")
         self.assertEqual(speakable("---"), "")
         self.assertEqual(speakable("Good morning! ☀️ It is 20°C 👍🏽."), "Good morning! It is 20°C.")
@@ -182,25 +206,25 @@ class OllamaStreamTests(unittest.TestCase):
 class StreamedTurnTests(unittest.TestCase):
     def test_speech_starts_before_the_answer_is_finished(self):
         gate = threading.Event()
-        convo = conversation(FakeBrain("First one. ", "Second", gate, " one."))
+        convo = conversation(FakeBrain(ONE + " ", TWO[:20], gate, TWO[20:]))
         events = convo.stream_turn(turn_id="a", audio=b"wav")
         seen = [next(events)]
         while seen[-1]["type"] != "audio":
             seen.append(next(events))
         self.assertEqual(seen[0], {"type": "transcript", "text": "Spoken question"})
-        self.assertEqual((seen[-1]["index"], seen[-1]["text"], seen[-1]["audio"]), (0, "First one.", WAV))
+        self.assertEqual((seen[-1]["index"], seen[-1]["text"], seen[-1]["audio"]), (0, ONE, WAV))
         self.assertFalse(gate.is_set())
         gate.set()
         seen += list(events)
         self.assertEqual([e["index"] for e in seen if e["type"] == "audio"], [0, 1])
-        self.assertEqual(seen[-1]["reply"], "First one. Second one.")
+        self.assertEqual(seen[-1]["reply"], f"{ONE} {TWO}")
         self.assertFalse(seen[-1]["interrupted"])
         self.assertLessEqual(seen[-1]["timing"]["first_audio_ms"], seen[-1]["timing"]["total_ms"])
-        self.assertEqual([m["content"] for m in convo.history], ["Spoken question", "First one. Second one."])
+        self.assertEqual([m["content"] for m in convo.history], ["Spoken question", f"{ONE} {TWO}"])
         self.assertEqual(convo.progress()["phase"], "idle")
 
     def test_interrupting_keeps_only_what_was_heard(self):
-        convo = conversation(FakeBrain("One. Two. Three. ", threading.Event()))
+        convo = conversation(FakeBrain(f"{ONE} {TWO} Three. ", threading.Event()))
         events = convo.stream_turn(turn_id="a", text="Count")
         while next(events)["type"] != "audio":
             pass
@@ -215,17 +239,17 @@ class StreamedTurnTests(unittest.TestCase):
         self.assertTrue(list(events)[-1]["interrupted"])
         follow_up.join(3)
         self.assertEqual(replies[-1]["reply"], "Sure.")
-        self.assertEqual([m["content"] for m in convo.brain.prompts[1][1:]], ["Count", "One.", "Next"])
+        self.assertEqual([m["content"] for m in convo.brain.prompts[1][1:]], ["Count", ONE, "Next"])
 
     def test_interrupting_after_generation_trims_history(self):
-        convo = conversation(FakeBrain("One. Two."))
+        convo = conversation(FakeBrain(f"{ONE} {TWO}"))
         list(convo.stream_turn(turn_id="a", text="Count"))
         convo.interrupt("a", heard=1)
         convo.interrupt("a", heard=0)  # Only the first report counts.
-        self.assertEqual([m["content"] for m in convo.history], ["Count", "One."])
+        self.assertEqual([m["content"] for m in convo.history], ["Count", ONE])
         list(convo.stream_turn(turn_id="b", text="Again"))
         convo.interrupt("b", heard=0, discard=True)
-        self.assertEqual([m["content"] for m in convo.history], ["Count", "One."])
+        self.assertEqual([m["content"] for m in convo.history], ["Count", ONE])
 
     def test_interrupt_that_arrives_first_still_stops_the_turn(self):
         convo = conversation(FakeBrain("Never said."))
@@ -249,20 +273,20 @@ class StreamedTurnTests(unittest.TestCase):
             list(convo.stream_turn(turn_id="a", text="Hi"))
         self.assertEqual(convo.history, [])
         self.assertFalse(convo.lock.locked())
-        convo = conversation(FakeBrain("One. Two."))
+        convo = conversation(FakeBrain(f"{ONE} {TWO}"))
         convo.voice.synthesize.side_effect = RuntimeError("No voice")
         events = list(convo.stream_turn(turn_id="a", text="Hi"))
         self.assertEqual([e["type"] for e in events].count("warning"), 1)
         self.assertEqual(convo.voice.synthesize.call_count, 1)
-        self.assertEqual(events[-1]["reply"], "One. Two.")
+        self.assertEqual(events[-1]["reply"], f"{ONE} {TWO}")
         for bad in ({"turn_id": "bad id", "text": "x"}, {"turn_id": "a"}, {"turn_id": "a", "text": " "}):
             with self.assertRaises(ValueError):
                 next(convo.stream_turn(**bad))
         self.assertFalse(convo.lock.locked())
 
     def test_cloned_voice_waits_for_the_whole_answer_only_when_it_needs_the_gpu(self):
-        for alone, spoken in ((True, ["One. Two."]), (False, ["One.", "Two."])):
-            convo = conversation(FakeBrain("One. ", "Two."), voice_provider="qwen", release_after_turn=alone)
+        for alone, spoken in ((True, [f"{ONE} {TWO}"]), (False, [ONE, TWO])):
+            convo = conversation(FakeBrain(ONE + " ", TWO), voice_provider="qwen", release_after_turn=alone)
             list(convo.stream_turn(turn_id="a", text="Hi"))
             self.assertEqual([call.args[0] for call in convo.voice.synthesize.call_args_list], spoken)
 
@@ -300,7 +324,7 @@ class StreamHttpTests(unittest.TestCase):
 
     def test_events_arrive_as_they_happen(self):
         gate = threading.Event()
-        self.serve("Hello there. ", gate, "Bye.")
+        self.serve(ONE + " ", gate, "Bye.")
         response = self.post("/api/turn/stream", {"turn_id": "a", "message": "Hi"})
         self.assertEqual((response.status, response.headers["Content-Type"]), (200, "application/x-ndjson; charset=utf-8"))
         self.assertEqual(response.headers["Cache-Control"], "no-store")

@@ -26,7 +26,8 @@ SENTENCE_SECONDS = 1.5
 
 
 def reply_of(sentences: int) -> list[str]:
-    return [f"This is sentence number {n}. " for n in range(1, sentences + 1)]
+    # Long enough that each one is spoken on its own.
+    return [f"This is sentence number {n} of the stand-in reply. " for n in range(1, sentences + 1)]
 
 
 def sentence_pitch(number: int) -> int:

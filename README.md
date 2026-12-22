@@ -1,16 +1,5 @@
 # Antitype
 
-## Windows / local-only runtime
-
-See [LOCAL.md](LOCAL.md) for the independent RTX 3060 profile: Ollama intelligence, CPU Whisper, Windows or CUDA Qwen voice, and an animated local avatar. No cloud API keys are needed. The original Apple Silicon cloud-enabled runtime below is unchanged.
-
-## Windows + NVIDIA RTX 3060 (12 GB)
-
-For the Windows CUDA port, see [WINDOWS.md](WINDOWS.md). It uses local 0.6B Qwen
-voice synthesis on the GPU and small INT8 Whisper on the CPU. Desktop control
-is disabled on Windows until a native implementation is validated. The
-original macOS instructions below remain applicable on Apple Silicon.
-
 **A live AI clone with your face, voice, and computer.**
 
 Spawn a clone of yourself, give it a task to work on, hand over your computer, and call it from your phone.
@@ -26,7 +15,18 @@ https://github.com/user-attachments/assets/04f800ae-2382-404c-a758-7063b24bd3f9
 * **Brain and eyes:** Use Sonnet 5.5 via the Claude API to track tasks and inspect the computer screen
 * **Safety and privacy:** Antitype has a kill switch, configrable blocked apps, and token authentication
 
-> Currently available for macOS.
+> The full version, including computer use, is for macOS. There are also two Windows versions, described below.
+
+## Windows (NVIDIA RTX 3060, 12 GB)
+
+This fork adds two Windows versions. Neither can control the computer yet.
+
+| Version | What it does | Guide |
+|---|---|---|
+| **Local** | Runs entirely on your PC, with no accounts or API keys. Turn-based chat with an animated robot avatar. | [LOCAL.md](LOCAL.md) |
+| **Cloud** | The original app with your face and voice, using Claude, Anam and LiveKit. Not yet run end to end on Windows. | [WINDOWS.md](WINDOWS.md) |
+
+Start with the [project guide](docs/PROJECT_GUIDE.md) for setup, test results, what is still open, and how changes get checked and merged. The rest of this page covers the original macOS app.
 
 ## Prerequisites
 

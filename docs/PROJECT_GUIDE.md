@@ -1,0 +1,125 @@
+# Project guide
+
+Read this first if you are picking the project up. It covers the Windows work in this fork, as of December 22, 2026.
+
+## The three versions
+
+This repository is a public fork of [dominikbraun/antitype](https://github.com/dominikbraun/antitype), a macOS app. The Windows work is ours. All three versions live side by side on `main`.
+
+| | Local Windows | Cloud Windows | Original macOS |
+|---|---|---|---|
+| Code | `antitype_local/` | `antitype/` | `antitype/` |
+| Settings | `antitype-local.toml` | `antitype.toml`, `[windows.*]` sections, and `.env` | `antitype.toml` and `.env` |
+| Python environment | `.venv-local` | `.venv` | `.venv` |
+| Brain | Qwen3 4B through Ollama | Claude API | Claude API |
+| Speech to text | Whisper Small on the CPU, with optional Sherpa live captions | Whisper Small on the CPU | Whisper on Apple MLX |
+| Voice | Windows voice, Flite, Kokoro, or a Qwen3 clone of your voice | Qwen3 clone of your voice on the GPU | Qwen3 clone of your voice on Apple MLX |
+| Avatar | Animated robot in the browser | Your face, through Anam | Your face, through Anam |
+| Conversation | Turn by turn | Live call through LiveKit | Live call through LiveKit |
+| Computer control | No | No | Yes |
+| Accounts needed | None | LiveKit, Anam and Anthropic | LiveKit, Anam and Anthropic |
+| Status | Works on the test PC, with the open items below | Installer and code written, never run end to end | Maintained by the original author |
+
+The cloud Windows version shares its code with the macOS app. A change in `antitype/` can affect both, so check both before merging one.
+
+## Install and run the local version
+
+You need 64-bit Python 3.12, a current NVIDIA driver, [Ollama for Windows](https://ollama.com/download/windows) and a Chromium-based browser. The internet is only needed for the first install. Run these in PowerShell from the repository folder:
+
+```powershell
+# First install: Whisper Small and Qwen3 4B, several GB in total
+powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-local-windows.ps1
+
+# Optional: the Kokoro voice and Sherpa captions, about 420 MB
+powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-local-windows.ps1 -OptionalOnly -WithKokoro -WithSherpa
+
+# Run with everything on
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Voice kokoro -Preview sherpa -Preload
+```
+
+The app opens at `http://127.0.0.1:8790`. Press Ctrl+C to stop it. Without the optional step, use `-Voice system` or `-Voice flite` (Flite needs FFmpeg) and leave out `-Preview sherpa`.
+
+More detail: [LOCAL.md](../LOCAL.md), [KOKORO_LOCAL.md](../KOKORO_LOCAL.md) and [SHERPA_PREVIEW.md](../SHERPA_PREVIEW.md).
+
+## Install and run the cloud Windows version
+
+You need 64-bit Python 3.12, an NVIDIA driver that supports CUDA 12.8, and paid or trial accounts with LiveKit Cloud, Anam and Anthropic.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-windows.ps1
+```
+
+Then:
+
+1. Fill in `.env` with your keys and your own `ANAM_AVATAR_ID`.
+2. Add a recording of your own voice as `data/voice_ref.wav`, and its exact words as `data/voice_ref.txt`.
+3. Check the setup and start it:
+
+```powershell
+.\.venv\Scripts\python.exe -m antitype.cli onboard
+.\.venv\Scripts\python.exe -m antitype.cli test-voice
+.\.venv\Scripts\python.exe -m antitype.cli spawn --no-hands --task "Talk with me"
+```
+
+`--no-hands` is required, because computer control only exists on macOS. More detail: [WINDOWS.md](../WINDOWS.md).
+
+## What has been tested
+
+On a Windows PC with an RTX 3060 (12 GB), using recorded or synthetic speech in place of a microphone:
+
+- **Local version, full conversation:** passed. With Kokoro, Sherpa and Qwen3 running together, the spoken reply came 9.8 seconds after recording stopped on the first question, and 6.2 seconds once warmed up.
+- **Sherpa captions:** passed. The first caption appeared after 4.4 seconds, and 2.1 seconds once warmed up. Captions are in capitals without punctuation and can miss a word. Whisper still writes the final text.
+- **Kokoro voices:** the four American voices passed. The British voice, `bf_emma`, failed until its language code was corrected to `en-gb-x-rp`.
+
+[VALIDATION_WINDOWS.md](../VALIDATION_WINDOWS.md) has the measurements and how they were taken.
+
+The cloud Windows version has only passed automated tests with stand-ins for the GPU and cloud services. Its one install attempt stopped while downloading the CUDA packages, on a restricted connection.
+
+## What is still open
+
+Local version:
+
+- A real microphone. The test PC did not have one.
+- Sound through real speakers.
+- Running with the network disconnected.
+- Windows' built-in voices (`-Voice system`), which failed in an early restricted session and have not been retried.
+- Cloning your voice with Qwen3 on the GPU (`-Voice qwen`), including how much video memory it uses.
+
+Cloud Windows version:
+
+- Completing `setup-windows.ps1` on a normal connection.
+- Voice quality, speed and video memory use on the GPU.
+- A first call with real LiveKit, Anam and Anthropic accounts.
+- Webcam capture and computer control, which are not written for Windows.
+
+Shared code:
+
+- The original app's tests on a real Mac. See the next section.
+
+## Checks and merging
+
+[`.github/workflows/checks.yml`](../.github/workflows/checks.yml) runs on every pull request and on every push to `main`. It uses GitHub's own Windows machines to compile the Python code and run the Python and web tests. The tests use stand-ins, so they cannot prove that real voices, models or the GPU work. Test those on an RTX 3060 PC and record the results in `VALIDATION_WINDOWS.md`.
+
+The original app's tests, `tests/test_core.py`, need macOS and are not part of the Windows check. [Pull request #3](https://github.com/RaceAndFinishFirst/antitype_windows/pull/3) adds a Mac check for them.
+
+To make a change:
+
+1. Start a branch from `main` and open a pull request.
+2. Wait for the checks to pass.
+3. Merge it. Claude merges the pull requests it opens once their checks pass.
+
+GitHub does not enforce this: `main` has no branch protection, so it is a working agreement.
+
+To run the tests yourself on Windows, after the local install:
+
+```powershell
+$env:PYTHONPATH = 'tests'
+.\.venv-local\Scripts\python.exe -m unittest test_local_runtime test_live_transcription test_preload_runtime test_streaming_integration test_sherpa_preview test_kokoro test_kokoro_isolation test_optional_setup test_windows_profile
+node --test tests/test_live_captions_web.js tests/test_avatar_web.js
+```
+
+If you change `pyproject.toml`, run `uv lock` and commit `uv.lock` too, or installing on a Mac with `uv sync --locked` will fail.
+
+## Keep out of the repository
+
+The repository is public. Never commit `.env` files, API keys, voice recordings or their transcripts, photos, or model weights. `.gitignore` already covers `.env`, `data/` and audio files. Also, never run the checks on your own computer as a self-hosted runner, because anyone can open a pull request here.

@@ -82,7 +82,7 @@ This installs the pinned Windows sherpa-onnx package, downloads about 350 MB of 
 powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Voice kokoro -Preview sherpa -Preload
 ```
 
-Kokoro speaks using a built-in English preset, without a reference recording. Sherpa maintains one incremental local CPU recognizer per recording and decodes only verified appended PCM samples from each authenticated snapshot. The final Whisper transcription remains authoritative. The faster preview cadence and bounded session identifiers keep hypotheses separate across utterances. These providers are optional and their real native inference has not yet been validated in the managed environment. Without the optional dependencies, continue using `-Voice flite -Preview whisper -Preload`. See `KOKORO_LOCAL.md`, `SHERPA_PREVIEW.md`, and the earlier `LIVE_TRANSCRIPTION_PLAN.md` / `VOICE_PROVIDER_PLAN.md` for model and licensing notes.
+Kokoro speaks using a built-in English preset, without a reference recording. Sherpa maintains one incremental local CPU recognizer per recording and decodes only verified appended PCM samples from each authenticated snapshot. The final Whisper transcription remains authoritative. The faster preview cadence and bounded session identifiers keep hypotheses separate across utterances. These providers are optional. Both have run with their real models on the target PC, using recorded speech; see `VALIDATION_WINDOWS.md`. Without the optional dependencies, continue using `-Voice flite -Preview whisper -Preload`. See `KOKORO_LOCAL.md`, `SHERPA_PREVIEW.md`, and the earlier `LIVE_TRANSCRIPTION_PLAN.md` / `VOICE_PROVIDER_PLAN.md` for model and licensing notes.
 
 ## 2. Enable CUDA voice cloning
 

@@ -45,8 +45,7 @@ jobs:
       - name: Compile all Python files
         run: python -m compileall -q antitype spikes tests
 
-      # test_core.py is left out: it covers the original macOS app and imports
-      # macOS-only packages, so it can't run on Windows.
+      # test_core.py needs the original app's packages, so it has its own job below.
       # The default temp folder has a short 8.3 path (RUNNER~1), which resolves to
       # a different string and breaks tests that compare paths.
       - name: Python tests
@@ -74,3 +73,31 @@ jobs:
         if: hashFiles('tests/test_*.js') != ''
         shell: bash
         run: node --test tests/test_*.js
+
+  original-app:
+    name: Original app tests
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@c771a70e6277c0a99b617c7a806ffedaca235ff9 # v9.0.0
+      - run: uv sync --locked
+
+      # data/ is not in git. The app's preflight writes this same file on a
+      # new computer, and test_core.py expects it to be there.
+      - name: Create the default persona file
+        shell: bash
+        run: |
+          mkdir -p data
+          uv run python -c "from pathlib import Path; from antitype.brain.agent import DEFAULT_PERSONA; Path('data/persona.md').write_text(DEFAULT_PERSONA, encoding='utf-8')"
+
+      # Tests that need macOS itself skip themselves here.
+      - name: Core tests
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: uv run python -m unittest discover -s tests -p test_core.py -v

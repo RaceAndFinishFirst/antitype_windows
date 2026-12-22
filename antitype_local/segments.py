@@ -9,6 +9,11 @@ _SENTENCE_END = re.compile(r"[.!?]+[\"')\]”’]*(?=\s)|\n+")
 _CLAUSE_END = re.compile(r"[,;:](?=\s)|\s[–—-](?=\s)")
 # The first piece may stop at a comma, so that speech starts sooner.
 FIRST_CLAUSE_MIN_CHARS = 24
+# A long opening without one stops before a joining word, where a pause sounds
+# natural. The voice takes about 2.5 s for a 120-character sentence.
+FIRST_PIECE_CHARS = 60
+FIRST_PIECE_MAX_CHARS = 80
+_JOINING_WORD = re.compile(r"\s(?=(?:because|and|but|or|so|that|which|when|while|where|if|with|for|from|by|in|as|to)\s)", re.IGNORECASE)
 
 
 _EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D\u20E3]+")
@@ -57,6 +62,12 @@ class SpeechSegmenter:
             for match in _CLAUSE_END.finditer(self._buffer):
                 if FIRST_CLAUSE_MIN_CHARS <= match.end() <= self.max_chars:
                     return match.end()
+            if len(self._buffer) > FIRST_PIECE_MAX_CHARS:
+                joins = [m.start() for m in _JOINING_WORD.finditer(self._buffer)
+                         if FIRST_CLAUSE_MIN_CHARS <= m.start() <= min(FIRST_PIECE_MAX_CHARS, self.max_chars)]
+                if joins:
+                    # Longer pieces leave more time to prepare the next one.
+                    return max((cut for cut in joins if cut <= FIRST_PIECE_CHARS), default=joins[0])
         if len(self._buffer) <= self.max_chars:
             return None
         clauses = [m.end() for m in _CLAUSE_END.finditer(self._buffer) if m.end() <= self.max_chars]

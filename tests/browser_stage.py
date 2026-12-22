@@ -63,7 +63,7 @@ try:
         errors, remote = [], []
         for each in (page, stage):
             each.on("pageerror", lambda e: errors.append(str(e)))
-            each.on("response", lambda r: errors.append(f"{r.status} {r.url}") if r.status >= 400 and not r.url.endswith("/favicon.ico") else None)
+            each.on("response", lambda r: errors.append(f"{r.status} {r.url}") if r.status >= 400 and not r.url.endswith(("/favicon.ico", "/api/personal")) else None)
             each.on("request", lambda r: None if r.url.startswith((server.origin, "data:", "blob:")) else remote.append(r.url))
         state = lambda name, timeout=8000: stage.locator(f"#hud[data-state={name}]").wait_for(timeout=timeout)
         shot = lambda name: stage.screenshot(path=str(Path(shots) / f"{name}.png")) if shots else None

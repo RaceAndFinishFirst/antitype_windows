@@ -6,9 +6,10 @@ max_input_chars = 2000
 
 [brain]
 endpoint = "http://127.0.0.1:11435"
-model = "qwen3:4b"
+# The plain qwen3:4b tag is a reasoning model: slower, and it sometimes runs out of tokens before answering.
+model = "qwen3:4b-instruct"
 context_tokens = 2048
-# Qwen3 adds a bounded allowance for its separate reasoning field; only the final answer is spoken.
+# A reasoning Qwen3 model adds a bounded allowance for its separate reasoning field; only the final answer is spoken.
 max_reply_tokens = 128
 # Stay warm for follow-up text/system-voice turns (seconds, 0-300).
 # Qwen CUDA voice always unloads the LLM before synthesis, regardless of this value.

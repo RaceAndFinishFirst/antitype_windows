@@ -15,6 +15,7 @@ This repository is a public fork of [dominikbraun/antitype](https://github.com/d
 | Speech to text | Whisper Small on the CPU, with optional Sherpa live captions | Whisper Small on the CPU | Whisper on Apple MLX |
 | Voice | Windows voice, Flite, Kokoro, or a Qwen3 clone of your voice | Qwen3 clone of your voice on the GPU | Qwen3 clone of your voice on Apple MLX |
 | Avatar | Animated robot in the browser, or an optional [talking face](../FACE_LOCAL.md) made from a photo | Your face, through Anam | Your face, through Anam |
+| Personality and memory | Set on the page, saved in `%LOCALAPPDATA%\Antitype` | `data/persona.md`, no saved memory | `data/persona.md`, no saved memory |
 | Conversation | Spoken as it is written, interruptible, optional hands-free | Live call through LiveKit | Live call through LiveKit |
 | Computer control | No | No | Yes |
 | Accounts needed | None | LiveKit, Anam and Anthropic | LiveKit, Anam and Anthropic |
@@ -38,6 +39,8 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Voice kok
 ```
 
 The app opens at `http://127.0.0.1:8790`. Press Ctrl+C to stop it. Without the optional step, use `-Voice system` or `-Voice flite` (Flite needs FFmpeg) and leave out `-Preview sherpa`.
+
+To film the clone with OBS, open the watch-only stage at `/stage`. See [FILMING_WINDOWS.md](../FILMING_WINDOWS.md).
 
 To talk to it from your iPhone, which also gives a PC without a microphone one, see [PHONE.md](../PHONE.md).
 
@@ -92,6 +95,7 @@ Local version:
 - Sound through real speakers.
 - Running offline with the real Ollama, Kokoro, Sherpa, Qwen voice cloning or the lifelike face. Whisper, the Windows voice and the app itself have passed offline.
 - Windows' built-in voices (`-Voice system`) on the test PC, where they failed in an early restricted session. They work on GitHub's Windows machines.
+- The filming stage in OBS itself. It passes in Chromium with stand-ins (`tests/browser_stage.py`).
 - Calling from a real iPhone through Tailscale. It passes in Chromium with stand-ins.
 - The [lifelike face](../FACE_LOCAL.md): its speed and video memory use on the RTX 3060, and how it looks with a real photo.
 - Cloning your voice with Qwen3 on the GPU (`-Voice qwen`), including how much video memory it uses.
@@ -127,8 +131,8 @@ To run the tests yourself on Windows, after the local install:
 
 ```powershell
 $env:PYTHONPATH = 'tests'
-.\.venv-local\Scripts\python.exe -m unittest test_local_runtime test_live_transcription test_live_conversation test_preload_runtime test_streaming_integration test_sherpa_preview test_kokoro test_kokoro_isolation test_optional_setup test_download_and_port_safety test_face test_windows_profile test_phone
-node --test tests/test_live_captions_web.js tests/test_avatar_web.js tests/test_face_web.js
+.\.venv-local\Scripts\python.exe -m unittest test_local_runtime test_live_transcription test_live_conversation test_preload_runtime test_streaming_integration test_sherpa_preview test_kokoro test_kokoro_isolation test_optional_setup test_personal test_download_and_port_safety test_face test_windows_profile test_phone test_stage
+node --test tests/test_live_captions_web.js tests/test_avatar_web.js tests/test_face_web.js tests/test_stage_web.js
 ```
 
 To run the whole-app tests, with Google Chrome installed (they take about two minutes):
@@ -168,4 +172,4 @@ The code is under Apache 2.0, from the original project. The optional Kokoro set
 
 ## Keep out of the repository
 
-The repository is public. Never commit `.env` files, API keys, voice recordings or their transcripts, photos, or model weights. `.gitignore` covers `.env` files, `data/`, audio and video files, `.jpg` and `.heic` photos, and voice transcripts. It does not cover `.png`, so keep personal photos in `data/`. Also, never run the checks on your own computer as a self-hosted runner, because anyone can open a pull request here.
+The repository is public. Never commit `.env` files, API keys, voice recordings or their transcripts, photos, personality or saved memory files, or model weights. `.gitignore` covers `.env` files, `data/`, audio and video files, `.jpg` and `.heic` photos, and voice transcripts. It does not cover `.png`, so keep personal photos in `data/`. Also, never run the checks on your own computer as a self-hosted runner, because anyone can open a pull request here.

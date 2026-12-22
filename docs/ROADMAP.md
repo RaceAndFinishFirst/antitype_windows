@@ -11,11 +11,11 @@ Antitype Windows is a modular AI clone. The active, no-AI-API-fee local implemen
 | Premium cloud | Optional higher-capability hosted AI, voice or avatar providers; disclose cost, permissions and data flow | Existing cloud Windows prototype is experimental, not end-to-end validated |
 | Hybrid | Choose local/hosted per module, respecting compatible combinations | Planned |
 
-Use radio buttons for exclusive provider choices and switches for optional capabilities. A change in provider must not silently enable a network connection, paid service or desktop action. Show installation/readiness state, estimated resource use, and explicit cloud opt-in. Prefer a settings screen that saves a typed configuration and keeps the current tray controls as a convenient shortcut.
+Use radio buttons for exclusive provider choices and switches for optional capabilities. A change in provider must not silently enable a network connection, paid service or desktop action. Show installation/readiness state, estimated resource use, and explicit cloud opt-in. The Windows host now has a local **Modules & settings** selector, with typed next-start preferences, installed provider checks, real performance controls and a restore-defaults action. Tray controls remain available. Hosted profiles are visible but disabled until implemented.
 
 ### Personal enrollment
 
-The local and Global Connect browsers include a modular **Set up my clone** dialog for guided voice reference capture, review and consent, and webcam selfie or photo selection. The optional Qwen and face engines remain independently selectable. Next: validate actual microphones and webcams, add in-app provider readiness and optional engine switching, and improve sample-quality feedback. Global Connect enrollment requires a separate ten-minute, one-device grant from the host; it does not activate cloud providers.
+The local and Global Connect browsers include a modular **Set up my clone** dialog for guided voice reference capture, review and consent, and webcam selfie or photo selection. The optional Qwen and face engines remain independently selectable. Next: validate actual microphones and webcams, validate the new module selector on real GPUs and improve sample-quality feedback. Global Connect enrollment requires a separate ten-minute, one-device grant from the host; it does not activate cloud providers.
 
 ### Proposed module boundaries
 
@@ -33,7 +33,7 @@ The local and Global Connect browsers include a modular **Set up my clone** dial
 |---|---|---|
 | 1. Local foundation | Implemented | Installer, conversation, selectable voices, robot/face, local memory and hosted Windows CI in place |
 | 2. Real-world validation | In progress | Test with real microphone, authorized voice and photo, actual Global Connect devices, OBS and offline real models; document latency and limitations |
-| 3. Unified modular configuration | Planned | Typed provider interfaces, profile presets, readiness/load indicators, settings controls, no automatic cloud activation |
+| 3. Unified modular configuration | In progress (local selector implemented) | Typed provider interfaces, profile presets, readiness/load indicators, settings controls, no automatic cloud activation |
 | 4. Cloud provider adapters | Planned | Evaluate free-tier and paid providers, document data flows/costs, validate opt-in authentication, cancellation and graceful fallback |
 | 5. Global Connect expansion | Planned | Validate cross-device call reliability and echo/interruption; investigate installable browser and self-hosted real-time conferencing if needed |
 | 6. Supervised PC control | Experimental | Independent safety tests, robust confirmation and refusal behavior; keep computer control unavailable through Global Connect |

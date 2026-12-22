@@ -42,7 +42,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-local-windows.ps1 -O
 powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Voice kokoro -Preview sherpa -Preload
 ```
 
-The app opens at `http://127.0.0.1:8790`. Click **Set up my clone** to record an authorized reference voice and take or choose a portrait; see [Easy start](EASY_START.md#make-it-your-clone). The local enrollment routes require the page token, explicit consent and same-origin POSTs; Global Connect supports the same capture UI only after a paired device unlocks a temporary host-issued training grant; see [remote training](../PHONE.md#train-your-clone-from-another-device). Press Ctrl+C to stop it. Without the optional step, use `-Voice system` or `-Voice flite` (Flite needs FFmpeg) and leave out `-Preview sherpa`.
+The app opens at `http://127.0.0.1:8790`. Click **Modules & settings** to configure installed local providers and performance settings for the next start; see [the module selector](EASY_START.md#choose-your-modules). Click **Set up my clone** to record an authorized reference voice and take or choose a portrait; see [Easy start](EASY_START.md#make-it-your-clone). The local enrollment routes require the page token, explicit consent and same-origin POSTs; Global Connect supports the same capture UI only after a paired device unlocks a temporary host-issued training grant; see [remote training](../PHONE.md#train-your-clone-from-another-device). Press Ctrl+C to stop it. Without the optional step, use `-Voice system` or `-Voice flite` (Flite needs FFmpeg) and leave out `-Preview sherpa`.
 
 To film the clone with OBS, open the watch-only stage at `/stage`. See [FILMING_WINDOWS.md](../FILMING_WINDOWS.md).
 

@@ -206,6 +206,8 @@ class FaceSetupTests(unittest.TestCase):
                 self.assertNotIn("--photo", face_command(config))
                 self.assertNotIn("--half-rate", face_command(replace(config, voice_provider="kokoro")))
                 self.assertIn("--half-rate", face_command(replace(config, voice_provider="qwen")))
+                self.assertNotIn("--half-rate", face_command(replace(config, voice_provider="qwen", face_motion="full")))
+                self.assertIn("--half-rate", face_command(replace(config, voice_provider="kokoro", face_motion="half")))
                 photo = config.path(config.face_photo)
                 photo.touch()
                 self.assertIn(str(photo), face_command(config))

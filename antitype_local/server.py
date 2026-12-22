@@ -12,7 +12,7 @@ import socket
 import struct
 import sys
 from urllib.parse import parse_qs, urlsplit
-from . import clone_setup, remote_enrollment
+from . import clone_setup, remote_enrollment, web_settings
 from .runtime import Conversation, BusyError
 from .stage import MAX_FRAME_BYTES, StageFullError
 from .telemetry import Telemetry
@@ -26,6 +26,8 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js",
           "/stage": ("stage.html", "text/html; charset=utf-8"), "/stage.js": ("stage.js", "application/javascript; charset=utf-8"),
           "/stage.css": ("stage.css", "text/css; charset=utf-8"), "/stage-link.js": ("stage-link.js", "application/javascript; charset=utf-8"),
           "/personal.js": ("personal.js", "application/javascript; charset=utf-8"), "/personal.css": ("personal.css", "text/css; charset=utf-8"),
+          "/settings.js": ("settings.js", "application/javascript; charset=utf-8"),
+          "/settings.css": ("settings.css", "text/css; charset=utf-8"),
           "/clone-setup.js": ("clone-setup.js", "application/javascript; charset=utf-8"),
           "/clone-setup.css": ("clone-setup.css", "text/css; charset=utf-8"),
           "/pcm-worklet.js": ("pcm-worklet.js", "application/javascript; charset=utf-8")}
@@ -53,10 +55,11 @@ class LocalServer(ThreadingHTTPServer):
     # On Windows this option would let another program listen on the same port.
     allow_reuse_address = sys.platform != "win32"
 
-    def __init__(self, conversation: Conversation, port: int | None = None, face=None):
+    def __init__(self, conversation: Conversation, port: int | None = None, face=None, settings_defaults=None):
         self.conversation = conversation
         self.face = face
         self.enrollment = remote_enrollment.EnrollmentGate()
+        self.settings_defaults = settings_defaults or conversation.cfg
         self.telemetry = Telemetry(conversation.cfg)
         self.token = secrets.token_urlsafe(32)
         # The stage page gets its own token, which can only watch.
@@ -88,6 +91,12 @@ class Handler(BaseHTTPRequestHandler):
 
     def _camera_allowed(self):
         return type(self.server) is LocalServer and urlsplit(self.path).path == "/"
+
+    def _settings_context(self, data):
+        personal = self.server.conversation.personal
+        data["memory_enabled"] = personal.snapshot()["memory"]["enabled"] if personal is not None else None
+        data["connect_enabled"] = self.server.enrollment.connected
+        return data
 
     def _enrollment_info(self):
         return self.server.enrollment.host_status()
@@ -207,6 +216,21 @@ class Handler(BaseHTTPRequestHandler):
             except StageFullError as exc:
                 self._json(409, {"error":str(exc)})
             return
+        if self.path in ("/api/settings", "/api/settings/portrait"):
+            if self.headers.get_all("Origin", []) not in ([], [self.server.origin]) or not self._valid_token():
+                self._json(403, {"error":"Local request authorization failed."})
+                return
+            try:
+                if self.path == "/api/settings/portrait":
+                    body, kind = web_settings.portrait(self.server.conversation.cfg)
+                    self._send(200, body, kind)
+                else:
+                    self._json(200, self._settings_context(web_settings.snapshot(self.server.conversation.cfg, self.server.settings_defaults)))
+            except ValueError as exc:
+                self._json(400, {"error":str(exc)})
+            except (RuntimeError, OSError):
+                self._json(503, {"error":"Local settings could not be read."})
+            return
         if self.path in ("/api/clone/status", remote_enrollment.STATUS):
             if self.headers.get_all("Origin", []) not in ([], [self.server.origin]) or not self._valid_token():
                 self._json(403, {"error":"Local request authorization failed."})
@@ -314,7 +338,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/stage/frame":
             self._stage_frame()
             return
-        if self.path not in ("/api/stage/report", "/api/turn", "/api/turn/stream", "/api/interrupt", "/api/reset", "/api/partial", "/api/partial/reset", "/api/face/cancel", *PERSONAL_ROUTES, *clone_setup.ROUTES, *remote_enrollment.HOST_ROUTES, *remote_enrollment.DEVICE_ROUTES):
+        if self.path not in ("/api/stage/report", "/api/turn", "/api/turn/stream", "/api/interrupt", "/api/reset", "/api/partial", "/api/partial/reset", "/api/face/cancel", *PERSONAL_ROUTES, *clone_setup.ROUTES, *web_settings.ROUTES, *remote_enrollment.HOST_ROUTES, *remote_enrollment.DEVICE_ROUTES):
             self._json(404, {"error":"Not found."})
             return
         if (len(self.headers.get_all("Content-Type", [])) != 1 or
@@ -371,6 +395,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == "/api/stage/report":
                 self._json(200, self.server.conversation.stage.report(payload))
+                return
+            if self.path in web_settings.ROUTES:
+                self._json(200, self._settings_context(web_settings.change(self.server.conversation.cfg, self.path, payload, self.server.settings_defaults)))
                 return
             if self.path in clone_setup.ROUTES:
                 self._json(200, self._clone_save(payload))

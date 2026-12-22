@@ -32,6 +32,18 @@ The robot's eyes are green when Antitype is running, yellow while it starts, gre
 
 Changing a voice or an extra restarts Antitype, which clears the current conversation.
 
+## Choose your modules
+
+On the Windows host, open the dashboard and select **Modules & settings**. Finish any active conversation first.
+
+- **Free local** is the working profile. Free-tier cloud, premium cloud and hybrid are roadmap profiles, not available providers.
+- Choose an installed local Ollama model, voice, live transcription provider and avatar engine. Components marked unavailable need installation from the tray; Qwen also needs an authorized voice sample.
+- Tune model context and reply length, model retention and preload, speech chunk length, Whisper threads, hands-free pause and recording duration.
+- For the optional talking face, choose auto, full or half motion, output size and renderer. These settings tune rendering load, not the model's underlying ability to reproduce identity. View the original portrait to compare it with the rendered face.
+- Select **Save for next start**, then Stop and Start Antitype from the tray (or stop and relaunch PowerShell). The selector shows running and next-start settings. Selecting a voice or supported extra in the tray takes precedence for that choice.
+
+Browser preferences are saved locally in `data/web-settings.json`, separate from the TOML and private biometric files. To remove the browser overrides, select **Restore launch defaults** and confirm, then restart. For recovery or manual launches that should ignore browser preferences, run `start-local.ps1 -IgnoreWebSettings` or pass `--ignore-web-settings` to the local CLI. The Global Connect browser cannot change settings; configure the host's remote access via the tray. Computer control is separate and cannot be enabled from this screen.
+
 ## Make it your clone
 
 1. Open the local browser page, finish any conversation and turn Hands-free off. Click **Set up my clone** in the header.

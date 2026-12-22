@@ -8,6 +8,7 @@ import threading
 import time
 import webbrowser
 
+from ..web_settings import clear_overrides, overrides
 from .components import Component, load_components, serve_arguments, voice_choices
 from .install import read_config
 from .session import Session
@@ -102,9 +103,12 @@ class Controller:
             self.start(show=False)
 
     def choose_voice(self, voice: str) -> None:
+        clear_overrides(self.cfg, {"voice_provider"})
         self._apply(voice=voice)
 
     def switch_extra(self, component: Component, on: bool) -> None:
+        if component.name in ("face", "live-captions"):
+            clear_overrides(self.cfg, {"face_enabled" if component.name == "face" else "preview_provider"})
         self._apply(extras={**self.settings.read().get("extras", {}), component.name: on})
         if on and self.state == "problem":
             # start() has already shown the reason. Go back to what worked.
@@ -112,7 +116,15 @@ class Controller:
             self.start(show=False)
 
     def voice(self) -> str:
-        return self.settings.read().get("voice", "auto")
+        return overrides(self.cfg).get("voice_provider", self.settings.read().get("voice", "auto"))
+
+    def extra_enabled(self, component: Component) -> bool:
+        saved = overrides(self.cfg)
+        if component.name == "face" and "face_enabled" in saved:
+            return saved["face_enabled"]
+        if component.name == "live-captions" and "preview_provider" in saved:
+            return saved["preview_provider"] == "sherpa"
+        return component.enabled(self.settings.read())
 
     def voices(self) -> list[tuple[str, str]]:
         return [("auto", "Best available"), *((c.voice, c.title) for c in voice_choices(self.components, self.cfg)),
@@ -185,7 +197,7 @@ def run_tray(root: Path, show: bool = True) -> None:
             leave_for("setup", "--with", component.name)
             return
         missing = component.missing_user_files(control.cfg)
-        on = not component.enabled(control.settings.read())
+        on = not control.extra_enabled(component)
         if on and missing:
             shell.message(f"{component.title} still needs:\n\n" + "\n".join(map(str, missing)))
             return
@@ -225,7 +237,7 @@ def run_tray(root: Path, show: bool = True) -> None:
                 continue  # Nothing to switch: it is a voice, or it works by itself.
             title = component.title if installed else f"Install: {component.title}"
             yield Item(title, action(extra_clicked, component),
-                       checked=(lambda _, c=component: c.enabled(control.settings.read())) if installed else None)
+                       checked=(lambda _, c=component: control.extra_enabled(c)) if installed else None)
 
     def running(_):
         return control.state == "ready"

@@ -35,7 +35,7 @@ For manual setup, save a photo as `%LOCALAPPDATA%\Antitype\face.jpg` and restart
 
 Only animate a face you have permission to use. Until you add a photo, the app uses a CC0 sample portrait that ships with the package.
 
-Settings are in the `[face]` section of `antitype-local.toml`: `enabled`, `photo` (the project-folder fallback), `size` (pixels, 640 by default) and `renderer` (`auto`, or `torch` to skip TensorRT).
+Use **Modules & settings → Avatar** on the Windows host to select the engine, compare the original portrait, adjust the output size, choose rendering backend and tune motion quality. Changes apply after restarting. Settings are also in the `[face]` section of `antitype-local.toml`: `enabled`, `photo` (the project-folder fallback), `size` (pixels, 640 by default), `renderer` (`auto`, or `torch` to skip TensorRT), and `motion` (`auto`, `full` or `half`). Full motion can compete with Qwen for GPU time; higher output resolution does not improve the model’s native likeness.
 
 ## How it works
 

@@ -1,0 +1,35 @@
+#model-settings{width:min(1000px,96vw);max-height:94dvh;overflow:auto;padding:24px;border:1px solid #385267;border-radius:20px;background:#101925;color:#e5eaf0;box-shadow:0 22px 90px #000a}
+#model-settings::backdrop{background:#050a10be}
+.settings-head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+.settings-head h1{font-size:26px}
+.settings-head p,.settings-layout p,.settings-profile p{color:var(--muted);font-size:13px;line-height:1.5;margin:6px 0 12px}
+.settings-deployment{margin:16px 0 20px}.settings-section-head{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px}.settings-section-head h2{font-size:16px;margin:0}.settings-profiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.settings-profile{display:flex;align-items:center;gap:9px;border:1px solid var(--line);background:#0d1520;border-radius:12px;padding:12px;min-width:0}.settings-profile.active{border-color:#478a83;background:#132c31}.settings-profile.planned{color:#9baaba}.settings-profile input{accent-color:var(--accent);margin:0;flex:none}.settings-profile strong{font-size:14px;display:block;margin-bottom:3px}.settings-profile small{display:block}.settings-running{margin:0}.settings-running div{border-top:1px solid var(--line);padding:9px 0;display:flex;justify-content:space-between;gap:10px}.settings-running dt{font-size:12px;color:var(--muted)}.settings-running dd{font-size:12px;overflow-wrap:anywhere;max-width:60%;text-align:right;margin:0;color:#d5e6e9}
+.settings-profile p{margin:3px 0 0}
+.settings-profile>div{flex:1}
+.settings-dot{background:#78e7c1;width:9px;height:9px;border-radius:50%;flex:none}
+.settings-tag{color:#c2e6e6;font-size:11px;border-radius:12px;background:#233b47;padding:5px 8px;white-space:nowrap}
+.settings-layout{display:grid;grid-template-columns:minmax(0,1.6fr) minmax(0,1fr);gap:18px}
+#settings-form{min-width:0}
+#settings-form fieldset{border:1px solid var(--line);border-radius:14px;padding:13px 16px 16px;margin:0 0 16px;background:#0d1520;min-width:0}
+#settings-form legend{font-weight:650;font-size:16px;padding:0 6px}
+.setting-control{display:flex;flex-direction:column;gap:6px;margin:13px 0}
+.setting-control label{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;color:#d7e4ee}
+.setting-control output{font-size:12px;color:#99e2d9;font-variant-numeric:tabular-nums;white-space:nowrap}
+.setting-control select{width:100%;font:inherit;font-size:13px;color:inherit;border:1px solid #36465a;border-radius:9px;background:#142231;padding:9px}
+.setting-control input[type=range]{width:100%;accent-color:var(--accent);margin:0}
+#model-settings small{color:var(--muted);font-size:12px;line-height:1.4}
+.setting-check{display:flex;align-items:flex-start;gap:8px;font-size:13px;margin:10px 0;color:#cdd9e3}
+.setting-check input{accent-color:var(--accent)}
+.settings-preview{display:grid;gap:8px;justify-items:start;margin-top:14px}
+.settings-preview img{width:min(180px,100%);max-height:240px;object-fit:contain;border:1px solid var(--line);border-radius:10px}
+.settings-footer{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+#model-settings #settings-status{color:#a0e6dd;min-height:22px;overflow-wrap:anywhere}
+#model-settings #settings-status.error{color:#f3c98b}
+.settings-alternatives{padding:15px;background:#0d1520;border:1px solid var(--line);border-radius:14px;align-self:start}
+.settings-alternatives h2{font-size:16px;margin:0}
+.settings-alternatives h3{margin:8px 0 3px;font-size:15px}
+.settings-alternatives article{border-top:1px solid var(--line);padding:14px 0 0;margin-top:14px}
+.settings-alternatives .settings-privacy{border-top:1px solid var(--line);padding-top:12px;font-size:12px}
+@media(max-width:780px){.settings-layout{grid-template-columns:1fr}#model-settings{padding:16px}.top{height:auto;min-height:70px;flex-wrap:wrap;gap:8px;padding-top:10px;padding-bottom:10px}.top-actions{flex-wrap:wrap}.top-actions .quiet{font-size:12px;padding:8px}}
+
+@media(max-width:580px){.settings-profiles{grid-template-columns:1fr}.settings-profile small{font-size:12px}}

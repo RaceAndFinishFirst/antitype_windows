@@ -52,6 +52,7 @@ class LocalConfig:
     face_weights: str = "data/local-models/talkinghead"
     face_renderer: str = "auto"
     face_size: int = 640
+    face_motion: str = "auto"  # auto, full rendering, or every other frame
 
     @property
     def voice_needs_whole_gpu(self) -> bool:
@@ -96,6 +97,8 @@ class LocalConfig:
             raise ValueError("face enabled must be a boolean.")
         if self.face_renderer not in ("auto", "torch"):
             raise ValueError("Face renderer must be auto or torch.")
+        if self.face_motion not in ("auto", "full", "half"):
+            raise ValueError("Face motion must be auto, full, or half.")
         if type(self.preload_brain) is not bool:
             raise ValueError("preload_brain must be a boolean.")
         limits = {
@@ -130,7 +133,7 @@ def load_config(path: Path) -> LocalConfig:
               "speech": {"whisper_path", "whisper_repo", "whisper_threads", "max_recording_seconds", "end_silence_ms", "preview_provider", "sherpa_path", "sherpa_threads"},
               "voice": {"provider", "qwen_path", "qwen_repo", "reference_audio", "reference_transcript", "min_free_vram_gib", "max_chunk_chars", "max_new_tokens", "release_after_turn", "kokoro_path", "kokoro_speaker", "kokoro_threads"},
               "hands": {"enabled", "model", "max_steps", "blocked_apps"},
-              "face": {"enabled", "photo", "env", "weights", "renderer", "size"},
+              "face": {"enabled", "photo", "env", "weights", "renderer", "size", "motion"},
               "server": {"port"}}
     values = {}
     for section, content in raw.items():

@@ -1,0 +1,4 @@
+# Install the matched CUDA torch/torchaudio wheels FIRST using setup-local-windows.ps1.
+-r requirements-local.txt
+qwen-tts==0.1.1
+soundfile>=0.12,<1

@@ -1,0 +1,48 @@
+# Fully local profile for an RTX 3060 with 12 GiB of VRAM.
+[assistant]
+system_prompt = "You are Antitype, a helpful local conversational assistant. Respond in English. Speak naturally and concisely, usually one or two sentences. Do not claim to see or control the user's desktop."
+max_history_turns = 4
+max_input_chars = 2000
+
+[brain]
+endpoint = "http://127.0.0.1:11435"
+model = "qwen3:4b"
+context_tokens = 2048
+# Qwen3 adds a bounded allowance for its separate reasoning field; only the final answer is spoken.
+max_reply_tokens = 128
+# Stay warm for follow-up text/system-voice turns (seconds, 0-300).
+# Qwen CUDA voice always unloads the LLM before synthesis, regardless of this value.
+keep_alive = 120
+# Optional background warm-up for CPU-voice/text sessions; enable with -Preload.
+preload_brain = false
+
+[speech]
+# Fixed English transcription; the runtime disables automatic language detection.
+whisper_path = "data/local-models/whisper-small"
+whisper_repo = "Systran/faster-whisper-small"
+max_recording_seconds = 25
+# Whisper snapshots remain the default; install Sherpa and stage its model before enabling.
+preview_provider = "whisper"
+sherpa_path = "data/local-models/sherpa-zipformer-en"
+sherpa_threads = 2
+
+[voice]
+# 'qwen' clones an authorized recording. 'system' uses Windows SAPI locally.
+# 'flite' is a basic English CPU voice via an installed FFmpeg/libflite.
+# 'kokoro' is an optional CPU voice using pre-staged ONNX assets and a built-in English preset.
+# 'off' is a text-only option that requires no speech synthesis.
+provider = "system"
+qwen_path = "data/local-models/qwen-tts"
+qwen_repo = "Qwen/Qwen3-TTS-12Hz-0.6B-Base"
+kokoro_path = "data/local-models/kokoro-multi-lang-v1_0"
+kokoro_speaker = "af_heart"
+kokoro_threads = 2
+reference_audio = "data/voice_ref.wav"
+reference_transcript = "data/voice_ref.txt"
+min_free_vram_gib = 4.5
+max_chunk_chars = 140
+max_new_tokens = 384
+release_after_turn = true
+
+[server]
+port = 8790

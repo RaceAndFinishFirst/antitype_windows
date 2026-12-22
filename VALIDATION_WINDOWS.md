@@ -196,6 +196,23 @@ In the real page, with `start-local.ps1 -Voice kokoro -Preload -Face`, `qwen3:4b
 
 The rest of that video looked right: no black, repeated or flickering frames, and blinks and mouth shapes were intact. Mouth movement followed the loudness of the speech with no measurable delay, but the match was weak (correlation 0.28), so it does not prove good lip sync.
 
+### Every second frame, with the cloned voice
+
+Run on 2026-12-22 on the same PC with `tests/benchmark_conversation.py --voice qwen --model qwen3:4b-instruct --face`, a synthetic reference voice and the sample portrait. "Before" is main without this change (`3c68442` for the first set, `040ff39` for the second).
+
+| Questions | | Before | Every second frame |
+| --- | --- | ---: | ---: |
+| The benchmark's 4 | Silences | 3 in 2 runs, up to 0.18 s | none in 3 runs |
+| | Late frames per run | 266 and 354 | 19, 20 and 19 |
+| 5 others, mostly about racing | Replies with a silence | 3 of 5 (1 run), up to 0.49 s | 0 of 15 (3 runs) |
+| | Late frames per run | 812 | 38, 22 and 19 |
+
+- Only the second set counts the page's wait for the face as part of a silence.
+- **Speech did not start sooner.** In the first set, the warm median was 4.1 and 4.2 s before, and 4.3, 4.5 and 4.7 s after.
+- **Memory** peaked at 8.8 to 9.0 GB for the whole GPU, against 8.9 to 9.2 GB before.
+- **`face-check --half-rate`** delivered 94 and 104 frames per second, against 62 when every frame is rendered.
+- **Filling the gaps.** Every second frame of the full-rate video was removed and rebuilt. Moving the pixels halfway came closest to the real frames: an average difference of 0.9 out of 255, against 1.0 for averaging the neighbours and 1.6 for showing a frame twice. Averaging showed a double face during nods. The rebuilt frames looked intact in stills, including the six that differed most.
+
 Not tested: a real person's photo, lip sync judged by eye and ear, and a microphone.
 
 ## Silences inside spoken replies on the RTX 3060

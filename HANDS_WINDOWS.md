@@ -42,16 +42,30 @@ To turn it off again, set `enabled = false`.
 
 ## Can a local model drive it well enough?
 
-Not for real work yet. Models that fit a 12 GB RTX 3060 can handle small, single-window steps, but published tests of longer desktop tasks show a wide gap:
+Not on its own yet. Models that fit a 12 GB RTX 3060 can finish short, simple tasks, but they often don't notice whether a step worked, so someone has to watch.
 
-| Model | Runs on the RTX 3060 | Tasks finished in [OpenComputer](https://arxiv.org/html/2605.19769) |
+We let three models drive GitHub's throwaway Windows machine without approval, and checked the outcome rather than the model's word. This was one try per task on December 22, 2026:
+
+| Task | `qwen3-vl:4b-instruct` | `qwen3-vl:8b-instruct` | `qwen3.5:9b` |
+| --- | --- | --- | --- |
+| Click Save in a form | Passed | Passed | Passed |
+| Fill in one field and save | Passed | Failed | Passed |
+| Fill in the whole form and save | Failed | Passed | Failed |
+| Open Notepad and write a line | Passed | Passed | Failed |
+| **Total** | **3 of 4** | **3 of 4** | **2 of 4** |
+
+- An earlier version of the tool did worse with the two `qwen3-vl` models: each passed one of the three form tasks. With so few tries, expect results to vary.
+- Many steps clicked the right place, then repeated it because the model missed the change on screen. Asked only to click Save, the 4B model also typed a made-up name into the form. In the earlier run, two models said the whole form was done when it was not.
+- Each decision took 35 to 107 seconds without a graphics card. Speed on the RTX 3060 has not been measured.
+
+Published tests of longer desktop tasks show a much wider gap to cloud models:
+
+| Model | Size suits a 12 GB card | Tasks finished in [OpenComputer](https://arxiv.org/html/2605.19769) |
 | --- | --- | ---: |
 | GPT-5.4 | No, cloud | 68.3% |
 | Claude Sonnet 4.6 | No, cloud | 64.4% |
 | Qwen3.5 9B | Yes | 7.8% |
 | GUI-Owl 1.5 8B | Yes | 5.7% |
-
-The default here, `qwen3-vl:8b-instruct`, is a similar size and is not in that table. The smaller models do better on an older benchmark, OSWorld-Verified (41.8% and 52.3%), so results depend heavily on the task. Expect a local model to need supervision, and use it for short tasks. Speed on the RTX 3060 has not been measured.
 
 ## The cloud version
 

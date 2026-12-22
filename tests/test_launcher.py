@@ -81,6 +81,22 @@ class ComponentTests(TempCase):
         self.assertEqual(voice(voice="off"), "off")
         self.assertEqual(voice(voice="nonsense"), "kokoro")
 
+    def test_cloned_voice_finds_a_recording_in_the_private_folder(self):
+        clone = next(c for c in components.load_components(ROOT) if c.name == "voice-clone")
+        private = self.root / "local" / "Antitype"
+
+        def voice():
+            arguments = components.serve_arguments(self.cfg, [clone], {"voice": "qwen"})
+            return arguments[arguments.index("--voice") + 1]
+        with patch.dict("os.environ", {"LOCALAPPDATA": str(private.parent)}), \
+                patch.object(components.Component, "installed", return_value=True):
+            self.assertEqual(clone.missing_user_files(self.cfg), [private / "voice_ref.wav", private / "voice_ref.txt"])
+            self.assertEqual(voice(), "system")
+            self.write("local/Antitype/voice_ref.wav")
+            self.write("local/Antitype/voice_ref.txt")
+            self.assertEqual(clone.missing_user_files(self.cfg), [])
+            self.assertEqual(voice(), "qwen")
+
     def test_voice_set_by_hand_wins_over_automatic(self):
         cfg = LocalConfig(self.root, voice_provider="flite")
         self.assertIn("flite", components.serve_arguments(cfg, [], {}))
@@ -117,6 +133,15 @@ class SetupTests(TempCase):
         self.assertEqual(install.packages_key(self.root, ("-r", "r.txt")), first)
         self.write("base.txt", "a==2\n")
         self.assertNotEqual(install.packages_key(self.root, ("-r", "r.txt")), first)
+
+    def test_replaced_package_is_removed_before_the_new_one(self):
+        for present, first in (([object()], ["uninstall", "-y", "old"]), ([], ["install", "new==1"])):
+            step = install.packages_step(self.root, "x", 0, [("new==1",)], [], ("old",))
+            with patch.object(install, "run") as run, \
+                    patch.object(install.importlib.metadata, "distributions", return_value=iter(present)):
+                step.run()
+            self.assertEqual(run.call_args_list[0].args[0][3:], first)
+            self.assertEqual(run.call_args.args[0][3:], ["install", "new==1"])
 
     def _setup(self, steps, **options):
         with patch.object(install, "base_steps", return_value=steps), patch.object(install, "has_nvidia", return_value=True), \

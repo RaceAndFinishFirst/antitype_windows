@@ -45,7 +45,7 @@ class OllamaPreloadTests(unittest.TestCase):
         self.assertEqual(brain._request.call_count, 2)
 
     def test_unsupported_or_unconfirmed_load(self):
-        for options in ({"voice_provider":"qwen"}, {"keep_alive":0}):
+        for options in ({"voice_provider":"qwen", "release_after_turn":True}, {"keep_alive":0}):
             brain = OllamaBrain(cfg(**options))
             brain._request = Mock()
             with self.assertRaises(ValueError):
@@ -59,8 +59,8 @@ class OllamaPreloadTests(unittest.TestCase):
 
 
 class StartupPreloadTests(unittest.TestCase):
-    def test_opt_in_once_and_never_for_gpu_voice(self):
-        for options, expected in (({}, "disabled"), ({"preload_brain":True, "voice_provider":"qwen"}, "skipped"),
+    def test_opt_in_once_and_never_when_the_voice_needs_the_gpu(self):
+        for options, expected in (({}, "disabled"), ({"preload_brain":True, "voice_provider":"qwen", "release_after_turn":True}, "skipped"),
                 ({"preload_brain":True, "keep_alive":0}, "skipped")):
             convo = conversation(**options)
             self.assertFalse(convo.start_preload())

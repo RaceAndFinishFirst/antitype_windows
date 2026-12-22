@@ -78,6 +78,7 @@ On a Windows PC with an RTX 3060 (12 GB), using recorded or synthetic speech in 
 
 - **Local version, full conversation:** passed. With Kokoro, Sherpa and Qwen3 running together, the spoken reply came 9.8 seconds after recording stopped on the first question, and 6.2 seconds once warmed up. That was before replies were streamed.
 - **Streamed replies:** passed with Kokoro and `qwen3:4b-instruct`. Speech started about 2.2 seconds after the recording ended once warmed up, and after 5.5 to 7.1 seconds on the first question.
+- **Voice cloning:** passed with a synthetic voice as the reference. With `qwen3:4b-instruct`, speech started 3.2 to 4.9 seconds after the recording ended once warmed up. Both models fit in video memory together.
 - **Browser page:** passed in Chrome running without a visible window. The page loaded without errors, the avatar rendered, and it made no requests to outside sites.
 - **Sherpa captions:** passed. The first caption appeared after 4.4 seconds, and 2.1 seconds once warmed up. Captions are in capitals without punctuation and can miss a word. Whisper still writes the final text.
 - **Kokoro voices:** the four American voices passed. The British voice, `bf_emma`, failed until its language code was corrected to `en-gb-x-rp`.
@@ -104,7 +105,8 @@ Local version:
 - The filming stage in OBS itself. It passes in Chromium with stand-ins (`tests/browser_stage.py`).
 - Calling from a real iPhone through Tailscale. It passes in Chromium with stand-ins.
 - The [lifelike face](../FACE_LOCAL.md): its speed and video memory use on the RTX 3060, and how it looks with a real photo.
-- Cloning your voice with Qwen3 on the GPU (`-Voice qwen`), including how much video memory it uses.
+- Cloning a real person's recording (`-Voice qwen`). Only a synthetic voice has been cloned so far, and nobody has judged the sound by ear.
+- The cloned voice together with the lifelike face or computer control on one 12 GB card.
 
 Cloud Windows version:
 
@@ -165,7 +167,7 @@ The local installer only accepts the exact files that were chosen for it:
 - **Python packages:** `requirements-local*.lock.txt` list exact versions with SHA-256 hashes, for 64-bit Windows and Python 3.12. The CUDA builds of PyTorch are the exception: they are a fixed version from PyTorch's own site, without a hash.
 - **Models:** the Whisper and Qwen voice pins are in `antitype_local/pinned_models.py`, Kokoro's in `optional_models.py` and Sherpa's in `streaming_stt.py`. Ollama checks its own downloads. When `Antitype.cmd` installs Python or Ollama itself, Windows' `winget` checks the installer's published SHA-256 first. The lifelike face pins its package and model revision, but does not check hashes.
 
-After changing a `requirements-local*.txt` file, rebuild the lock files with [uv](https://docs.astral.sh/uv/), Qwen first so that all three agree. Keep the comment lines at the top of each file.
+After changing a `requirements-local*.txt` file, rebuild the lock files with [uv](https://docs.astral.sh/uv/), Qwen first so that all three agree. `transformers` is held at 5.15.1, because newer versions break the Qwen voice, so run `tests/hardware_qwen_voice.py` on a GPU after changing it. Keep the comment lines at the top of each file.
 
 ```bash
 OPTS="--python-platform windows --python-version 3.12 --generate-hashes --no-header --no-annotate"

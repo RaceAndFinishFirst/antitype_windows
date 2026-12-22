@@ -7,7 +7,9 @@ from pathlib import Path
 import re
 import tomllib
 
+from ..audio import find_voice_reference
 from ..config import LocalConfig
+from ..face import private_folder
 from .state import LauncherError
 
 
@@ -25,6 +27,7 @@ class Component:
     warning: str = ""
     needs_nvidia: bool = False
     # Setup, in this order.
+    remove_packages: tuple[str, ...] = ()
     packages: tuple[tuple[str, ...], ...] = ()
     commands: tuple[tuple[str, ...], ...] = ()
     scripts: tuple[tuple[str, ...], ...] = ()
@@ -32,8 +35,10 @@ class Component:
     # It counts as installed when all of these exist.
     ready_files: tuple[str, ...] = ()
     ready_modules: tuple[str, ...] = ()
-    # Things only the person can supply, such as a recording.
+    # Things only the person can supply, such as a photo.
     user_files: tuple[str, ...] = ()
+    # Needs the recording to clone and its transcript, wherever the voice itself looks for them.
+    voice_recording: bool = False
     # Use: a voice in the Voice menu, or extra `serve` arguments when switched on.
     voice: str = ""
     serve_args: tuple[str, ...] = ()
@@ -55,7 +60,11 @@ class Component:
         return self.files_present(cfg) and all(importlib.util.find_spec(m) is not None for m in self.ready_modules)
 
     def missing_user_files(self, cfg: LocalConfig) -> list[Path]:
-        return [p for p in (self._path(cfg, f) for f in self.user_files) if not p.is_file()]
+        missing = [p for p in (self._path(cfg, f) for f in self.user_files) if not p.is_file()]
+        if self.voice_recording and find_voice_reference(cfg) is None:
+            # Ask for them in the private folder, which OneDrive does not copy.
+            missing += [private_folder(cfg) / name for name in ("voice_ref.wav", "voice_ref.txt")]
+        return missing
 
     def enabled(self, settings: dict) -> bool:
         choice = settings.get("extras", {}).get(self.name)

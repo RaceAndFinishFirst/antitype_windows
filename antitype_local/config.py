@@ -40,7 +40,7 @@ class LocalConfig:
     min_free_vram_gib: float = 4.5
     max_chunk_chars: int = 140
     max_new_tokens: int = 384
-    release_after_turn: bool = True
+    release_after_turn: bool = False
     hands_enabled: bool = False
     hands_model: str = "qwen3-vl:8b-instruct"
     hands_max_steps: int = 15
@@ -51,6 +51,11 @@ class LocalConfig:
     face_weights: str = "data/local-models/talkinghead"
     face_renderer: str = "auto"
     face_size: int = 640
+
+    @property
+    def voice_needs_whole_gpu(self) -> bool:
+        """Cloning on a small GPU: the language model and the voice take turns in memory."""
+        return self.voice_provider == "qwen" and self.release_after_turn
 
     def path(self, value: str) -> Path:
         return (self.root / value).resolve()

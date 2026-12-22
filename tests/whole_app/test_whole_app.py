@@ -44,6 +44,16 @@ class WholeApp(WholeAppTest):
         self.assertEqual([(m["role"], m["content"]) for m in self.ollama.prompts[1][1:]], [
             ("user", "Hello there"), ("assistant", "".join(reply_of(3)).strip()), ("user", "And again")])
 
+    def test_cloned_voice_speaks_while_the_reply_is_still_being_written(self):
+        self.voice = "qwen"
+        self.open_app()
+        self.ollama.reply, self.ollama.pause = reply_of(6), 0.5
+        self.ask("Hello there")
+        wait_until(lambda: self.sentences_heard()[:1] == [1], "the first sentence")
+        self.assertEqual(self.ollama.finished, 0)
+        self.expect_state("Ready")
+        self.assertEqual(self.sentences_heard(), [1, 2, 3, 4, 5, 6])
+
     def test_reply_stays_silent_when_speaking_is_off(self):
         self.open_app()
         self.page.locator("#speak").uncheck()

@@ -14,7 +14,7 @@ from unittest.mock import MagicMock, Mock, patch
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
-from antitype_local.audio import pcm_wav, read_wav, split_text, cuda_check, WhisperSTT, QwenVoice, FliteVoice, GIB
+from antitype_local.audio import pcm_wav, read_wav, split_text, cuda_check, find_voice_reference, WhisperSTT, QwenVoice, FliteVoice, GIB
 from antitype_local.brain import OllamaBrain
 from antitype_local.config import LocalConfig, load_config
 from antitype_local.runtime import Conversation, BusyError
@@ -122,8 +122,21 @@ class AudioTests(unittest.TestCase):
     def test_missing_qwen_reference_fails_before_gpu(self):
         with tempfile.TemporaryDirectory() as d:
             c=replace(cfg(),root=Path(d)); path=c.path(c.qwen_path);path.mkdir(parents=True);(path/"config.json").touch()
-            with self.assertRaisesRegex(RuntimeError,"authorized"):
+            with patch.dict("os.environ",{"LOCALAPPDATA":d}), self.assertRaisesRegex(RuntimeError,"authorized"):
                 QwenVoice(c)._load()
+
+    def test_private_voice_recording_comes_before_the_project_folder(self):
+        with tempfile.TemporaryDirectory() as d:
+            c=replace(cfg(),root=Path(d)/"project"); private=Path(d)/"local"/"Antitype"; data=c.path("data")
+            with patch.dict("os.environ",{"LOCALAPPDATA":str(private.parent)}):
+                self.assertIsNone(find_voice_reference(c))
+                for folder in (data, private):
+                    folder.mkdir(parents=True); (folder/"voice_ref.wav").touch()
+                (data/"voice_ref.txt").touch()
+                # A recording without its transcript is not mixed with another folder's.
+                self.assertEqual(find_voice_reference(c),(data/"voice_ref.wav",data/"voice_ref.txt"))
+                (private/"voice_ref.txt").touch()
+                self.assertEqual(find_voice_reference(c),(private/"voice_ref.wav",private/"voice_ref.txt"))
 
 
 class BrainTests(unittest.TestCase):
@@ -138,7 +151,7 @@ class BrainTests(unittest.TestCase):
         self.assertEqual(opener.open.call_args.kwargs['timeout'],10)
 
     def test_payload_and_unload(self):
-        brain=OllamaBrain(cfg(voice_provider="qwen",model="qwen3:4b")); brain._request=Mock(side_effect=[{"models":[{"name":"qwen3:4b","size":2500000000}]},{"model_info":{}},{"message":{"content":"Hello"}}])
+        brain=OllamaBrain(cfg(voice_provider="qwen",release_after_turn=True,model="qwen3:4b")); brain._request=Mock(side_effect=[{"models":[{"name":"qwen3:4b","size":2500000000}]},{"model_info":{}},{"message":{"content":"Hello"}}])
         self.assertEqual(brain.reply([{"role":"user","content":"Hey"}]),"Hello")
         args=brain._request.call_args.args
         self.assertEqual(args[0],"/api/chat"); self.assertEqual(args[1]["keep_alive"],0); self.assertTrue(args[1]["think"])
@@ -146,7 +159,7 @@ class BrainTests(unittest.TestCase):
         self.assertEqual(args[1]["options"]["num_predict"],768)
 
     def test_text_and_system_voice_keep_model_warm(self):
-        for provider in ("system","off","flite"):
+        for provider in ("system","off","flite","qwen"):
             with self.subTest(provider=provider):
                 brain=OllamaBrain(cfg(voice_provider=provider,keep_alive=120))
                 brain.ensure_local_model=Mock()

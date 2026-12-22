@@ -2,6 +2,8 @@ title = "Your cloned voice (Qwen)"
 description = "Speaks in a voice copied from a short recording. Needs an NVIDIA card."
 download_mb = 6000
 needs_nvidia = true
+# The old package shares its folder with the one that replaced it.
+remove_packages = ["qwen-tts"]
 packages = [
     ["torch==2.8.0", "torchaudio==2.8.0", "--index-url", "https://download.pytorch.org/whl/cu128"],
     ["--require-hashes", "-r", "requirements-local-qwen.lock.txt"],
@@ -12,6 +14,6 @@ ready_files = [
     "{qwen_path}/model.safetensors",
     "{qwen_path}/speech_tokenizer/model.safetensors",
 ]
-ready_modules = ["torch", "qwen_tts"]
-user_files = ["{reference_audio}", "{reference_transcript}"]
+ready_modules = ["torch", "faster_qwen3_tts"]
+voice_recording = true
 voice = "qwen"

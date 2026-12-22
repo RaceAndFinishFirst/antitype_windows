@@ -134,7 +134,7 @@ def main():
     page = request("GET", "/")[1].decode()
     token = re.search(r'name="[\w-]*token[\w-]*"\s+content="([^"]+)"', page)
     assert token, page[:1500]
-    code, reply = request("POST", "/api/turn", json.dumps({"text": "Say hello in three words."}),
+    code, reply = request("POST", "/api/turn", json.dumps({"message": "Say hello in three words."}),
                           {"Content-Type": "application/json", "Origin": "http://127.0.0.1:8790", "X-Local-Token": token[1]})
     answer = json.loads(reply)
     print(code, {k: (f"{len(v)} characters" if k == "audio_b64" and v else v) for k, v in answer.items()})

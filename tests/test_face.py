@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import replace
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import struct
 import sys
@@ -11,13 +12,14 @@ import tempfile
 import threading
 import time
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from antitype_local.audio import pcm_wav
 from antitype_local.config import LocalConfig, load_config
 from antitype_local.face import Face, face_command
+from antitype_local.__main__ import main as cli_main
 from antitype_local.face_worker import portrait_box, read_message, serve, write_message
 from antitype_local.runtime import Conversation
 from antitype_local.server import LocalServer
@@ -177,10 +179,23 @@ class FaceSetupTests(unittest.TestCase):
             for path in (face_python(config), config.path(config.face_weights) / "MANIFEST.json"):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.touch()
-            self.assertNotIn("--photo", face_command(config))
-            photo = config.path(config.face_photo)
-            photo.touch()
-            self.assertIn(str(photo), face_command(config))
+            with patch.dict(os.environ, {"LOCALAPPDATA": str(Path(root) / "local")}):
+                self.assertNotIn("--photo", face_command(config))
+                photo = config.path(config.face_photo)
+                photo.touch()
+                self.assertIn(str(photo), face_command(config))
+                private = Path(root) / "local" / "Antitype" / "face.jpg"
+                private.parent.mkdir(parents=True)
+                private.touch()
+                command = face_command(config)
+                self.assertIn(str(private), command)
+                self.assertNotIn(str(photo), command)
+
+    def test_check_video_is_saved_outside_the_project(self):
+        with tempfile.TemporaryDirectory() as local, patch.dict(os.environ, {"LOCALAPPDATA": local}), \
+                patch("antitype_local.face.run_check", return_value=0) as run:
+            self.assertEqual(cli_main(["face-check"]), 0)
+            self.assertEqual(run.call_args.args[1].parent, Path(local) / "Antitype")
 
     def test_config_section(self):
         self.assertFalse(load_config(Path("antitype-local.toml")).face_enabled)

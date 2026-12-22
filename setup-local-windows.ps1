@@ -47,7 +47,7 @@ if (-not $SkipPrefetch -and ($WithKokoro -or $WithSherpa)) {
 }
 if (-not ($SkipOllamaPull -or $OptionalOnly)) {
     if (-not (Get-Command ollama -ErrorAction SilentlyContinue)) {
-        Write-Warning 'Install Ollama from https://ollama.com/download/windows and restart PowerShell, then run ollama pull qwen3:4b.'
+        Write-Warning 'Install Ollama from https://ollama.com/download/windows and restart PowerShell, then run ollama pull qwen3:4b-instruct.'
     } else {
         . (Join-Path $PSScriptRoot 'ollama-local.ps1')
         $endpoint = & $py -c "from pathlib import Path; from antitype_local.config import load_config; print(load_config(Path('antitype-local.toml')).endpoint)"

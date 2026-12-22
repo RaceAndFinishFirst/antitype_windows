@@ -30,7 +30,7 @@ def cfg(**updates):
 class ConfigTests(unittest.TestCase):
     def test_shipped_profile(self):
         c = load_config(Path("antitype-local.toml"))
-        self.assertEqual(c.model, "qwen3:4b")
+        self.assertEqual(c.model, "qwen3:4b-instruct")
         self.assertEqual(c.keep_alive, 120)
         self.assertEqual(c.voice_provider, "system")
         self.assertIn("Respond in English",c.system_prompt)
@@ -138,7 +138,7 @@ class BrainTests(unittest.TestCase):
         self.assertEqual(opener.open.call_args.kwargs['timeout'],10)
 
     def test_payload_and_unload(self):
-        brain=OllamaBrain(cfg(voice_provider="qwen")); brain._request=Mock(side_effect=[{"models":[{"name":"qwen3:4b","size":2500000000}]},{"model_info":{}},{"message":{"content":"Hello"}}])
+        brain=OllamaBrain(cfg(voice_provider="qwen",model="qwen3:4b")); brain._request=Mock(side_effect=[{"models":[{"name":"qwen3:4b","size":2500000000}]},{"model_info":{}},{"message":{"content":"Hello"}}])
         self.assertEqual(brain.reply([{"role":"user","content":"Hey"}]),"Hello")
         args=brain._request.call_args.args
         self.assertEqual(args[0],"/api/chat"); self.assertEqual(args[1]["keep_alive"],0); self.assertTrue(args[1]["think"])
@@ -164,7 +164,7 @@ class BrainTests(unittest.TestCase):
             self.assertEqual(original[-1]["content"],"Hello")
 
     def test_qwen3_returns_final_answer_not_thinking_and_rejects_exhaustion(self):
-        brain=OllamaBrain(cfg()); brain.ensure_local_model=Mock()
+        brain=OllamaBrain(cfg(model="qwen3:4b")); brain.ensure_local_model=Mock()
         brain._request=Mock(return_value={"message":{"thinking":"Internal reasoning", "content":"LOCAL OK."},"done_reason":"stop"})
         self.assertEqual(brain.reply([{"role":"user","content":"Local test"}]),"LOCAL OK.")
         brain._request.return_value={"message":{"thinking":"unfinished", "content":"partial"},"done_reason":"length"}
@@ -172,12 +172,12 @@ class BrainTests(unittest.TestCase):
             brain.reply([{"role":"user","content":"Local test"}])
 
     def test_cloud_model_rejected(self):
-        brain=OllamaBrain(cfg()); brain._request=Mock(return_value={"models":[{"name":"qwen3:4b","size":1,"remote_host":"ollama.com"}]})
+        brain=OllamaBrain(cfg()); brain._request=Mock(return_value={"models":[{"name":"qwen3:4b-instruct","size":1,"remote_host":"ollama.com"}]})
         with self.assertRaises(RuntimeError): brain.ensure_local_model()
         self.assertEqual(brain._request.call_count,1)
 
     def test_remote_metadata_rejected(self):
-        brain=OllamaBrain(cfg());brain._request=Mock(side_effect=[{"models":[{"name":"qwen3:4b","size":42}]},{"remote_model":"remote"}])
+        brain=OllamaBrain(cfg());brain._request=Mock(side_effect=[{"models":[{"name":"qwen3:4b-instruct","size":42}]},{"remote_model":"remote"}])
         with self.assertRaisesRegex(RuntimeError,"cloud"):brain.ensure_local_model()
 
 
@@ -296,7 +296,7 @@ class TelemetryTests(unittest.TestCase):
                 self.assertIsNone(sample_gpu())
 
     def test_model_residency_loaded_unloaded_unavailable(self):
-        b=OllamaBrain(cfg());b._request=Mock(return_value={"models":[{"name":"qwen3:4b","size_vram":2876160081}]})
+        b=OllamaBrain(cfg());b._request=Mock(return_value={"models":[{"name":"qwen3:4b-instruct","size_vram":2876160081}]})
         self.assertEqual(sample_model(b),{"state":"loaded","vram_bytes":2876160081})
         b._request.assert_called_once_with('/api/ps',timeout=2)
         b._request.return_value={"models":[]};self.assertEqual(sample_model(b),{"state":"not_loaded"})

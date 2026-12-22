@@ -1,6 +1,6 @@
 # Optional lifelike face
 
-`-Face` replaces the animated robot with a talking face made from one photo. It runs on the NVIDIA GPU of the same PC. No photo, audio or video leaves the computer. The robot stays the fallback: it is shown while the face loads, if the face is not installed, and if rendering fails.
+`-Face` replaces the animated robot with a talking face made from one photo. It runs on the NVIDIA GPU of the same PC. Antitype sends no photo, audio or video off the computer. The robot stays the fallback: it is shown while the face loads, if the face is not installed, and if rendering fails.
 
 **Status:** tested with stand-in frames, and the real model has rendered a sample on a CPU, far slower than real time. It has **not** run on an NVIDIA GPU or on Windows yet, so its speed on the RTX 3060 is still unknown.
 
@@ -13,7 +13,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-face-windows.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Voice kokoro -Preload -Face
 ```
 
-Setup creates a separate `.venv-face`, so nothing changes in `.venv-local`. It downloads PyTorch with CUDA 12.1, TensorRT, and about 230 MB of models. It ends with `face-check`, which renders a sample to `data\face-check-*.mp4` and prints the speed and video memory. The first run can take several minutes, because TensorRT compiles the models for the GPU. Run the check again at any time, and close other GPU programs first:
+Setup creates a separate `.venv-face`, so nothing changes in `.venv-local`. It downloads PyTorch with CUDA 12.1, TensorRT, and about 230 MB of models. It ends with `face-check`, which renders a sample to `%LOCALAPPDATA%\Antitype\face-check-*.mp4` and prints the speed and video memory. The first run can take several minutes, because TensorRT compiles the models for the GPU. Run the check again at any time, and close other GPU programs first:
 
 ```powershell
 .\.venv-local\Scripts\python.exe -m antitype_local face-check
@@ -23,9 +23,13 @@ Setup creates a separate `.venv-face`, so nothing changes in `.venv-local`. It d
 
 ## Use your own face
 
-Save a photo as `data\face.jpg` and restart. Use a sharp, front-facing photo with the mouth closed and even light. The `data` folder is ignored by Git, so the photo stays on the PC. Only animate a face you have permission to use. Until you add a photo, the app uses a CC0 sample portrait that ships with the package.
+Save a photo as `%LOCALAPPDATA%\Antitype\face.jpg` and restart. Paste `%LOCALAPPDATA%\Antitype` into the File Explorer address bar to open the folder, which setup creates. Use a sharp, front-facing photo with the mouth closed and even light.
 
-Settings are in the `[face]` section of `antitype-local.toml`: `enabled`, `photo`, `size` (pixels, 640 by default) and `renderer` (`auto`, or `torch` to skip TensorRT).
+`data\face.jpg` in the project folder also works, and is used only when the first file does not exist. Git ignores it, but if the project folder is inside OneDrive, the photo is copied to the cloud.
+
+Only animate a face you have permission to use. Until you add a photo, the app uses a CC0 sample portrait that ships with the package.
+
+Settings are in the `[face]` section of `antitype-local.toml`: `enabled`, `photo` (the project-folder fallback), `size` (pixels, 640 by default) and `renderer` (`auto`, or `torch` to skip TensorRT).
 
 ## How it works
 

@@ -71,15 +71,17 @@ class MemoryTests(PersonalCase):
         return [note["text"] for note in self.personal.snapshot()["memory"]["notes"]]
 
     def test_spoken_request_is_saved_and_confirmed_in_the_same_turn(self):
-        prompt = self.system("Please remember that my sister visits in May.")
+        text = "Please remember that my sister visits in May."
+        self.assertIn("being saved", self.system(text))
+        self.assertEqual(self.notes(), [])
+        self.personal.record(text, "Noted.")
         self.assertEqual(self.notes(), ["my sister visits in May."])
-        self.assertIn("just saved", prompt)
         self.personal = Personal(self.cfg)
         self.assertIn("my sister visits in May.", self.system("Hi"))
 
     def test_questions_and_other_uses_of_remember_are_not_saved(self):
         for text in ("Do you remember my sister?", "Remember that time we met?", "I remember my school", "Remember when it snowed", "Remembering my keys is hard"):
-            self.system(text)
+            self.personal.record(text, "Hm.")
         self.assertEqual(self.notes(), [])
 
     def test_relevant_exchange_is_recalled_after_a_restart(self):
@@ -125,7 +127,9 @@ class MemoryTests(PersonalCase):
             self.personal.add_note(f"Note {i}")
         with self.assertRaisesRegex(ValueError, "50 notes"):
             self.personal.add_note("One more")
-        self.assertIn("could not be saved", self.system("Remember that I am late"))
+        self.assertIn("cannot be saved", self.system("Remember that I am late"))
+        self.personal.record("Remember that I am late", "Full.")
+        self.assertEqual(len(self.notes()), 50)
 
     def test_disk_failure_does_not_lose_the_reply(self):
         brain = Mock()
@@ -157,9 +161,63 @@ class ContextTests(PersonalCase):
         self.assertEqual(messages[-1]["content"], "question " * 100)
         self.assertEqual([m["role"] for m in messages[1:-1]], ["user", "assistant"] * ((len(messages) - 2) // 2))
 
+    def test_history_with_an_unanswered_question_stays_in_order(self):
+        history = [{"role": "user", "content": "Interrupted"}, {"role": "user", "content": "x" * 3000}, {"role": "assistant", "content": "y" * 1000}]
+        self.assertEqual(self.personal.messages(history, "z" * 800)[1:-1], [])
+        self.assertEqual(self.personal.messages(history, "Hi")[1:-1], history)
+
     def test_short_history_is_kept_whole(self):
         history = [{"role": role, "content": f"{role} {i}"} for i in range(4) for role in ("user", "assistant")]
         self.assertEqual(self.personal.messages(history, "Hi")[1:-1], history)
+
+
+class StreamedTurnTests(PersonalCase):
+    def setUp(self):
+        super().setUp()
+        self.brain = Mock()
+        self.brain.stream.side_effect = lambda messages, cancel: iter(["First part. ", "Second part."])
+        self.voice = Mock()
+        self.voice.synthesize.return_value = b"wave"
+        self.conversation = Conversation(self.cfg, brain=self.brain, stt=Mock(), voice=self.voice, personal=self.personal)
+
+    def run_turn(self, text="Remember that my sister visits in May", turn_id="one"):
+        return list(self.conversation.stream_turn(turn_id=turn_id, text=text))
+
+    def saved(self):
+        memory = self.personal.snapshot()["memory"]
+        return [n["text"] for n in memory["notes"]], [(e["user"], e["reply"]) for e in memory["exchanges"]]
+
+    def test_finished_turn_is_saved_with_persona_in_the_prompt(self):
+        self.personal.save_persona(ROBIN)
+        self.run_turn()
+        self.assertIn("Robin Vale", self.brain.stream.call_args.args[0][0]["content"])
+        self.assertEqual(self.saved(), (["my sister visits in May"], [("Remember that my sister visits in May", "First part. Second part.")]))
+
+    def test_late_interruption_keeps_only_what_was_heard(self):
+        self.run_turn()
+        self.conversation.interrupt("one", heard=0)
+        self.assertEqual(self.saved(), (["my sister visits in May"], [("Remember that my sister visits in May", "")]))
+        self.assertIn("they said", self.system("When does my sister visit?"))
+
+    def test_unfinished_question_leaves_nothing(self):
+        self.run_turn("Remember that my sister")
+        self.conversation.interrupt("one", discard=True)
+        self.assertEqual(self.saved(), ([], []))
+        self.conversation.interrupt("two", discard=True)
+        self.run_turn(turn_id="two")
+        self.assertEqual(self.saved(), ([], []))
+
+    def test_late_interruption_does_not_bring_back_erased_memory(self):
+        self.run_turn()
+        self.personal.clear_memory()
+        self.conversation.interrupt("one", heard=0)
+        self.assertEqual(self.saved(), ([], []))
+
+    def test_failed_turn_is_not_saved(self):
+        self.brain.stream.side_effect = RuntimeError("Ollama stopped")
+        with self.assertRaises(RuntimeError):
+            self.run_turn()
+        self.assertEqual(self.saved(), ([], []))
 
 
 class HttpTests(PersonalCase):

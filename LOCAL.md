@@ -1,12 +1,12 @@
 # Antitype Local — phases 1–4
 
-An independent, offline-first Windows runtime for a PC with an RTX 3060 12 GiB. The original Apple/LiveKit/Anthropic/Anam runtime remains unchanged. Local mode is **turn-based**, not yet full-duplex, and intentionally has no desktop-control tools or webcam access.
+An independent, offline-first Windows runtime for a PC with an RTX 3060 12 GiB. The original Apple/LiveKit/Anthropic/Anam runtime remains unchanged. Replies are spoken while they are being written and can be interrupted, and hands-free mode takes turns by itself. Local mode intentionally has no desktop-control tools or webcam access.
 
 ## What is included
 
 - Phase 1: isolated Windows installer, optional CUDA PyTorch/Qwen voice cloning, CUDA kernel/VRAM diagnostic, and no MLX/Quartz dependency.
 - Phase 2: loopback Ollama with Qwen3 4B, capped context and reply lengths, no API keys, one model at a time. The PowerShell launcher starts a dedicated Ollama process with `OLLAMA_NO_CLOUD=1` on port 11435.
-- Phase 3: browser microphone capture to mono PCM16 WAV, faster-whisper Small on CPU INT8, optional incremental English Sherpa-ONNX previews, the last few turns in RAM, optional personality and saved memory (see section 3), Windows SAPI/Flite or optional Kokoro CPU and Qwen3-TTS CUDA voices. Text mode works if speech synthesis fails. Record/stop and audio playback stop are available; a running model generation is not immediately cancellable.
+- Phase 3: browser microphone capture to mono PCM16 WAV, faster-whisper Small on CPU INT8, optional incremental English Sherpa-ONNX previews, the last few turns in RAM, optional personality and saved memory (see section 3), Windows SAPI/Flite or optional Kokoro CPU and Qwen3-TTS CUDA voices. Text mode works if speech synthesis fails. A reply can be interrupted at any point; see [Live conversation](#live-conversation).
 - Phase 4: original procedural 3D WebGL robot avatar with listening/thinking/speaking expressions, smoothed amplitude-and-spectrum-driven mouth motion, reduced-motion support, CSS fallback, and no external assets. This is lightweight animation, not photorealistic face cloning or phoneme-level lip sync.
 
 ## 1. Install on Windows
@@ -61,6 +61,17 @@ Typed chat, spoken replies, and the procedural avatar do not require a microphon
 
 Antitype's local profile is English-only: Faster-Whisper is given `language="en"` and `task="transcribe"` explicitly, avoiding automatic language detection. The assistant is instructed to answer in English, Windows SAPI selects an enabled English voice, Flite uses its English voice, and optional Qwen voice cloning requests English synthesis. This uses the existing multilingual Whisper weights without requiring an additional download.
 
+### Live conversation
+
+- **Faster replies.** The answer is spoken piece by piece while the model is still writing it. The first piece can be a single clause; later pieces are whole sentences of at most `max_chunk_chars`. With `-Voice qwen` the voice needs the GPU to itself, so speech still waits for the whole answer.
+- **Interrupting.** Press **Interrupt**, send a new message, press **Record voice**, or just start talking in hands-free mode. Sound stops at once and Ollama stops generating. The voice finishes the one piece it is working on in the background. The conversation history keeps only the part of the answer you heard.
+- **Hands-free.** Tick **Hands-free** to keep the microphone open. Speech starts a recording and a pause of `end_silence_ms` (700 by default, in `[speech]`) sends it. If you carry on before the reply starts, both parts are sent as one question. Speech is found by loudness alone, so a loud sudden noise can count as speech. Interrupting a spoken reply needs louder, longer speech, to keep the speakers from interrupting it; headphones work best.
+- **Warm start.** `-Preload` now also loads Whisper and Kokoro.
+
+**Model choice.** Ollama's `qwen3:4b` is the Thinking-2507 build, which always writes hidden reasoning before its answer, and nothing can be spoken until that is done. `qwen3:4b-instruct` is the same size and answers directly. To try it, run `ollama pull qwen3:4b-instruct` (2.5 GB) and add `-Model qwen3:4b-instruct` to `start-local.ps1`. `tests/benchmark_conversation.py` compares models on your PC.
+
+The page uses `POST /api/turn/stream`, which returns one JSON event per line, and `POST /api/interrupt`. `/api/turn` still returns a whole reply at once, for scripts.
+
 ### Live transcription while recording
 
 Click **Record voice** to start capture explicitly. A provisional caption appears while you speak: after the initial audio buffer, the browser sends bounded, growing PCM16 snapshots to the local Whisper recognizer and schedules another preview about three seconds after the previous one completes. Captions may revise earlier words. Stopping releases the microphone, waits for any outstanding preview, and submits the complete recording for the authoritative transcript and assistant reply. Preview requests never send text to Ollama, generate speech, or alter the conversation. Automatic language detection remains disabled.
@@ -111,7 +122,7 @@ Open **Personality and memory** under the conversation. Everything here stays on
 **Saved memory** is on by default and lives in `data/local-memory.json`:
 
 - **Notes** are things you ask it to keep. Say or type "Remember that my sister visits in May", or add one on the page. It holds up to 50 notes of 200 characters.
-- **Past conversations** are the last 200 exchanges, each side shortened to 240 characters. A later question brings back up to two exchanges that share words with it. It matches words, not meaning, so a question phrased very differently may find nothing.
+- **Past conversations** are the last 200 exchanges, each side shortened to 240 characters. For an interrupted reply, only the part you heard is saved. A later question brings back up to two exchanges that share words with it. It matches words, not meaning, so a question phrased very differently may find nothing.
 
 You can remove single items or erase everything on the page. Untick **Remember between conversations** to stop both saving and using memory; what was saved stays until you erase it. **Clear** at the top of the conversation only starts a new chat and does not erase saved memory.
 
@@ -136,11 +147,12 @@ python -m unittest discover -s tests -p test_sherpa_preview.py -v
 python -m unittest discover -s tests -p test_kokoro.py -v
 python -m unittest discover -s tests -p test_optional_setup.py -v
 python -m unittest discover -s tests -p test_personal.py -v
+python -m unittest discover -s tests -p test_live_conversation.py -v
 python -m compileall -q antitype_local
 node --test tests/test_live_captions_web.js tests/test_avatar_web.js
 ```
 
-Automated checks use mocked model backends to exercise text/voice pipeline behavior, offline model paths, loopback safeguards, request validation, serialized inference and history. JavaScript syntax is checked separately. These tests do **not** prove live NVIDIA inference, an installed Windows speech engine, microphone permission handling or WebGL rendering. A browser smoke test is included in `tests/browser_local_smoke.py` (optional Playwright + installed Chromium) and uses synthetic microphone audio. The target Windows PC has passed real CUDA-backed tests for Qwen2.5 3B and Qwen3 4B, and an actual Whisper-to-Qwen3-to-Flite synthetic speech turn. The full dashboard has also passed in headless Chrome with a recorded question, Kokoro and Sherpa. Qwen TTS, Windows SAPI, physical microphone, speaker and network-disconnected gates remain open. See `VALIDATION_WINDOWS.md` for the hardware evidence, performance measurements and blockers.
+Automated checks use mocked model backends to exercise text/voice pipeline behavior, offline model paths, loopback safeguards, request validation, serialized inference and history. JavaScript syntax is checked separately. These tests do **not** prove live NVIDIA inference, an installed Windows speech engine, microphone permission handling or WebGL rendering. A browser smoke test is included in `tests/browser_local_smoke.py` (optional Playwright + installed Chromium) and uses synthetic microphone audio. `tests/browser_hands_free.py` does the same for hands-free mode and interruption. The target Windows PC has passed real CUDA-backed tests for Qwen2.5 3B and Qwen3 4B, and an actual Whisper-to-Qwen3-to-Flite synthetic speech turn. The full dashboard has also passed in headless Chrome with a recorded question, Kokoro and Sherpa. Qwen TTS, Windows SAPI, physical microphone, speaker and network-disconnected gates remain open. See `VALIDATION_WINDOWS.md` for the hardware evidence, performance measurements and blockers.
 
 On the target Windows PC:
 

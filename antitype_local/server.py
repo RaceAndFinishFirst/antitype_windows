@@ -14,6 +14,7 @@ from .telemetry import Telemetry
 WEB = Path(__file__).with_name("web")
 LOG = logging.getLogger(__name__)
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "application/javascript; charset=utf-8"),
+          "/vad.js": ("vad.js", "application/javascript; charset=utf-8"),
           "/avatar.js": ("avatar.js", "application/javascript; charset=utf-8"), "/styles.css": ("styles.css", "text/css; charset=utf-8"),
           "/personal.js": ("personal.js", "application/javascript; charset=utf-8"), "/personal.css": ("personal.css", "text/css; charset=utf-8"),
           "/pcm-worklet.js": ("pcm-worklet.js", "application/javascript; charset=utf-8")}
@@ -57,10 +58,11 @@ class Handler(BaseHTTPRequestHandler):
         # Deliberately omit paths/user-supplied text from logs.
         pass
 
-    def _send(self, code: int, body: bytes, content_type: str) -> None:
+    def _send_headers(self, code: int, content_type: str, length: int | None) -> None:
         self.send_response(code)
         self.send_header("Content-Type", content_type)
-        self.send_header("Content-Length", str(len(body)))
+        if length is not None:
+            self.send_header("Content-Length", str(length))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
@@ -68,6 +70,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Permissions-Policy", "microphone=(self), camera=(), geolocation=()")
         self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
         self.end_headers()
+
+    def _send(self, code: int, body: bytes, content_type: str) -> None:
+        self._send_headers(code, content_type, len(body))
         try:
             self.wfile.write(body)
         except (BrokenPipeError, ConnectionResetError):
@@ -75,6 +80,36 @@ class Handler(BaseHTTPRequestHandler):
 
     def _json(self, code: int, body: dict):
         self._send(code, json.dumps(body, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+
+    def _stream_events(self, events) -> None:
+        """Send turn events as one JSON object per line, as they happen.
+
+        Errors before the first event propagate and become normal HTTP errors.
+        """
+        try:
+            event = next(events)
+            # HTTP/1.0: the response ends when the connection closes.
+            self._send_headers(200, "application/x-ndjson; charset=utf-8", None)
+            while event is not None:
+                if event["type"] == "audio":
+                    event = {**event, "audio_b64": base64.b64encode(event["audio"]).decode("ascii")}
+                    del event["audio"]
+                self._write_event(event)
+                try:
+                    event = next(events, None)
+                except (ValueError, RuntimeError, ImportError, OSError) as exc:
+                    event = {"type": "error", "error": str(exc) or "Local inference failed."}
+                except Exception:
+                    LOG.exception("Unexpected local streaming error")
+                    event = {"type": "error", "error": "Local inference failed. See the local terminal for details."}
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
+            pass  # The page went away or interrupted; closing the generator stops the turn.
+        finally:
+            events.close()
+
+    def _write_event(self, event: dict) -> None:
+        self.wfile.write(json.dumps(event, ensure_ascii=False).encode("utf-8") + b"\n")
+        self.wfile.flush()
 
     def _valid_host(self) -> bool:
         if self.headers.get_all("Host") != [self.server.host_value]:
@@ -99,7 +134,7 @@ class Handler(BaseHTTPRequestHandler):
             cfg = self.server.conversation.cfg
             self._json(200, {"mode":"local", "model":cfg.model, "voice":cfg.voice_provider,
                              "max_recording_seconds":cfg.max_recording_seconds, "max_input_chars":cfg.max_input_chars,
-                             "preview_provider":cfg.preview_provider,
+                             "preview_provider":cfg.preview_provider, "end_silence_ms":cfg.end_silence_ms,
                              "desktop":False})
             return
         if self.path == "/api/progress":
@@ -160,7 +195,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get_all("Origin") != [self.server.origin] or not self._valid_token():
             self._json(403, {"error":"Local request authorization failed."})
             return
-        if self.path not in ("/api/turn", "/api/reset", "/api/partial", "/api/partial/reset", *PERSONAL_ROUTES):
+        if self.path not in ("/api/turn", "/api/turn/stream", "/api/interrupt", "/api/reset", "/api/partial", "/api/partial/reset", *PERSONAL_ROUTES):
             self._json(404, {"error":"Not found."})
             return
         if (len(self.headers.get_all("Content-Type", [])) != 1 or
@@ -211,6 +246,14 @@ class Handler(BaseHTTPRequestHandler):
             if self.path in PERSONAL_ROUTES:
                 self._json(200, self._personal(payload))
                 return
+            if self.path == "/api/interrupt":
+                if not {"turn_id"} <= set(payload) <= {"turn_id", "heard", "discard"}:
+                    raise ValueError("Expected turn_id, with optional heard and discard.")
+                self.server.conversation.interrupt(payload["turn_id"], heard=payload.get("heard"), discard=payload.get("discard", False))
+                self._json(200, {"ok":True})
+                return
+            streaming = self.path == "/api/turn/stream"
+            turn_id = payload.pop("turn_id", None) if streaming else None
             if set(payload) - {"message", "recording", "speak"}:
                 raise ValueError("Unexpected request fields.")
             text = payload.get("message")
@@ -223,6 +266,9 @@ class Handler(BaseHTTPRequestHandler):
             if recording is not None and not isinstance(recording, str):
                 raise ValueError("recording must be a base64 WAV string.")
             wav = base64.b64decode(recording, validate=True) if recording is not None else None
+            if streaming:
+                self._stream_events(self.server.conversation.stream_turn(turn_id=turn_id, text=text, audio=wav, speak=speak))
+                return
             result = self.server.conversation.turn(text=text, audio=wav, speak=speak)
             audio = result.pop("audio")
             result["audio_b64"] = base64.b64encode(audio).decode("ascii") if audio else None

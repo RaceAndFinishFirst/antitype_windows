@@ -58,6 +58,12 @@ def _shorten(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[:limit - 3].rstrip() + "..."
 
 
+def _requested_note(text: str) -> str:
+    """What "remember that ..." asks to keep, or an empty string."""
+    match = _REMEMBER.match(text.strip())
+    return " ".join(match.group(1).split()) if match and not match.group(1).rstrip().endswith("?") else ""
+
+
 def _words(text: str) -> set[str]:
     found = re.findall(r"[a-z0-9]+(?:'[a-z]+)?", text.lower().replace("\u2019", "'"))
     found = [word.removesuffix("'s") for word in found if word not in _STOPWORDS]
@@ -177,18 +183,23 @@ class Personal:
         with self._lock:
             self._commit(enabled=enabled)
 
-    def add_note(self, text: str) -> None:
+    def _full(self) -> str | None:
+        return f"Memory holds {MAX_NOTES} notes. Remove one first." if len(self._memory["notes"]) >= MAX_NOTES else None
+
+    def add_note(self, text: str) -> int | None:
+        """Save a note and return its id, or None if it is already there."""
         text = _clean(text, NOTE_CHARS, "A note")
         if not text:
             raise ValueError("Enter something to remember.")
         with self._lock:
             notes = self._memory["notes"]
             if any(note["text"].lower() == text.lower() for note in notes):
-                return
-            if len(notes) >= MAX_NOTES:
-                raise ValueError(f"Memory holds {MAX_NOTES} notes. Remove one first.")
+                return None
+            if full := self._full():
+                raise ValueError(full)
             number = self._memory["next_id"]
             self._commit(notes=[*notes, {"id": number, "date": date.today().isoformat(), "text": text}], next_id=number + 1)
+            return number
 
     def forget(self, item_id: int) -> None:
         if type(item_id) is not int:
@@ -200,18 +211,44 @@ class Personal:
         with self._lock:
             self._commit(notes=[], exchanges=[])
 
-    def record(self, text: str, reply: str) -> None:
-        """Save a finished exchange. A full disk must not cost the user their answer."""
+    def record(self, text: str, reply: str) -> tuple[int, ...]:
+        """Save a finished exchange, and the note it asked for. Returns the new ids.
+
+        A full disk must not cost the user their answer, so failures are logged.
+        """
         with self._lock:
             if not self._memory["enabled"]:
-                return
-            number = self._memory["next_id"]
-            exchange = {"id": number, "date": date.today().isoformat(),
-                        "user": _shorten(text, EXCHANGE_CHARS), "reply": _shorten(reply, EXCHANGE_CHARS)}
+                return ()
+            saved = []
             try:
+                wanted = _requested_note(text)
+                if wanted and len(wanted) <= NOTE_CHARS and not self._full():
+                    saved.append(self.add_note(wanted))
+                number = self._memory["next_id"]
+                exchange = {"id": number, "date": date.today().isoformat(),
+                            "user": _shorten(text, EXCHANGE_CHARS), "reply": _shorten(reply, EXCHANGE_CHARS)}
                 self._commit(exchanges=[*self._memory["exchanges"], exchange][-MAX_EXCHANGES:], next_id=number + 1)
+                saved.append(number)
             except OSError as exc:
                 LOG.warning("Could not save this exchange to memory: %s", type(exc).__name__)
+            return tuple(number for number in saved if number is not None)
+
+    def revise(self, ids: tuple[int, ...], reply: str) -> None:
+        """Keep only the part of a saved reply that was heard."""
+        with self._lock:
+            self._update([{**e, "reply": _shorten(reply, EXCHANGE_CHARS)} if e["id"] in ids else e for e in self._memory["exchanges"]],
+                         self._memory["notes"])
+
+    def withdraw(self, ids: tuple[int, ...]) -> None:
+        """Remove a turn whose question turned out to be unfinished."""
+        with self._lock:
+            self._update(*([item for item in self._memory[key] if item["id"] not in ids] for key in ("exchanges", "notes")))
+
+    def _update(self, exchanges: list[dict], notes: list[dict]) -> None:
+        try:
+            self._commit(exchanges=exchanges, notes=notes)
+        except OSError as exc:
+            LOG.warning("Could not update saved memory: %s", type(exc).__name__)
 
     def _memory_prompt(self, text: str, history: list[dict[str, str]], limit: int) -> str:
         notes, room = self._memory["notes"], limit
@@ -233,7 +270,9 @@ class Personal:
             found = list(range(len(past)))[-2:]
         lines = []
         for i in sorted(found):
-            line = f"- {past[i]['date']}: they said \"{past[i]['user']}\" and you said \"{past[i]['reply']}\""
+            line = f"- {past[i]['date']}: they said \"{past[i]['user']}\""
+            if past[i]["reply"]:
+                line += f" and you said \"{past[i]['reply']}\""
             if len(line) + 1 <= room:
                 lines.append(line)
                 room -= len(line) + 1
@@ -247,8 +286,7 @@ class Personal:
         reserve = cfg.max_reply_tokens + min(640, cfg.context_tokens // 3)  # Same bound as OllamaBrain.reply.
         with self._lock:
             parts = [cfg.system_prompt, self._persona_prompt()]
-            match = _REMEMBER.match(text.strip())
-            outcome = self._save_request(match.group(1)) if match else ""
+            outcome = self._note_outcome(text)
             room = int((cfg.context_tokens - reserve) * CHARS_PER_TOKEN) - len(text) - sum(map(len, parts)) - len(outcome)
             if self._memory["enabled"]:
                 memory = self._memory_prompt(text, history, min(MEMORY_PROMPT_CHARS, max(0, room)))
@@ -256,24 +294,26 @@ class Personal:
                 room -= len(memory)
             parts.append(outcome)  # Last, because text that changes stops Ollama reusing what follows.
         kept: list[dict[str, str]] = []
-        for i in range(len(history) - 2, -1, -2):
-            room -= sum(len(m["content"]) for m in history[i:i + 2])
+        for message in reversed(history):
+            room -= len(message["content"])
             if room < 0:
                 break
-            kept = history[i:i + 2] + kept
+            kept.insert(0, message)
+        while kept and kept[0]["role"] == "assistant":  # Never start on an answer without its question.
+            kept.pop(0)
         return [{"role": "system", "content": "\n\n".join(filter(None, parts))}, *kept, {"role": "user", "content": text}]
 
-    def _save_request(self, wanted: str) -> str:
-        """Handle "remember that ..." and tell the model what really happened."""
-        if wanted.rstrip().endswith("?"):
+    def _note_outcome(self, text: str) -> str:
+        """Tell the model whether record() will keep a note, so it does not promise falsely."""
+        wanted = _requested_note(text)
+        if not wanted:
             return ""
         if not self._memory["enabled"]:
             return "Saved memory is switched off, so say you cannot keep this for later."
-        try:
-            self.add_note(wanted)
-        except (ValueError, OSError) as exc:
-            return f"The note could not be saved, so say so. Reason: {exc}"
-        return "The user's request was just saved to your notes. Confirm it briefly."
+        problem = f"Notes are limited to {NOTE_CHARS} characters." if len(wanted) > NOTE_CHARS else self._full()
+        if problem:
+            return f"The note cannot be saved, so say so. Reason: {problem}"
+        return "This request is being saved to your notes. Confirm it briefly."
 
 
 def style_prompt(samples: str) -> list[dict[str, str]]:

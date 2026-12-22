@@ -2,10 +2,12 @@
   const $ = id => document.getElementById(id), token = document.querySelector('meta[name="local-token"]').content;
   const state = $('state'), messages = $('messages'), mic = $('mic'), send = $('send'), clear = $('clear'), input = $('message'), warning = $('warning');
   let busy=false, startingMic=false, recording=null, maxSeconds=25, voiceType='off', audioContext=null, playing=null, mouthFrame=0;
+  let active=null, pendingInterrupt=Promise.resolve(), handsFree=null, endSilenceMs=700;
   let busySince=0, progressTimer=0, elapsedTimer=0, trackingStopped=false;
   const PREVIEW_INTERVAL_MS=3000, PREVIEW_START_MS=1800, PREVIEW_TIMEOUT_MS=30000;
   let pageLeaving=false, partialSupported=true, previewProvider='whisper', settingsReady=false, retryRecording=null, retryTimer=0;
-  function status(text){state.textContent=text;window.localAvatar?.setState?.(text==='Ready'?'idle':text==='Recording'?'listening':text==='Speaking'?'speaking':'thinking');}
+  function status(text){state.textContent=text;window.localAvatar?.setState?.(text==='Ready'?'idle':text==='Recording'||text==='Listening'?'listening':text==='Speaking'?'speaking':'thinking');}
+  function idle(){status(handsFree?'Listening':'Ready');}
   function showActivity(phase){const panel=$('activity');if(!panel)return;panel.hidden=false;busySince=performance.now();$('activity-phase').textContent=phase;$('activity-elapsed').textContent='0 s';}
   function hideActivity(){if($('activity'))$('activity').hidden=true;busySince=0;}
   function showElapsed(){if(busySince&&$('activity-elapsed'))$('activity-elapsed').textContent=`${Math.floor((performance.now()-busySince)/1000)} s`;}
@@ -33,11 +35,11 @@
     }
     if(!busy&&!recording&&!startingMic&&!playing&&!retryRecording){
       if(preload?.state==='loading')status('Preparing local model');
-      else if(state.textContent==='Preparing local model')status('Ready');
+      else if(state.textContent==='Preparing local model')idle();
     }
     if(busy&&busySince&&data.phase&&data.phase!=='idle'){
       const phase=data.phase==='loading_model'?'Waiting for model preload':data.phase==='transcribing'?'Transcribing speech':data.phase==='synthesizing'?'Generating voice':data.phase==='thinking'?(model.state==='not_loaded'?'Model loading / preparing':model.state==='loaded'?'Generating answer':'Loading / generating answer'):'Processing';
-      $('activity-phase').textContent=phase;if(!playing)status(phase);
+      $('activity-phase').textContent=phase;if(!playing&&!recording)status(phase);
     }
   }
   async function pollTelemetry(){
@@ -49,14 +51,19 @@
   }
   function warn(text){warning.hidden=!text;warning.textContent=text||'';}
   function controls(){
-    send.disabled=busy||startingMic||!!recording||!!retryRecording;
+    // Until the server has accepted a turn, its recording could still be lost.
+    const locked=busy&&!active?.accepted;
+    send.disabled=locked||startingMic||!!recording||!!retryRecording;
     clear.disabled=send.disabled;input.disabled=send.disabled;
-    mic.disabled=!settingsReady||busy||startingMic||!!recording?.stopping||!!retryRecording;
+    mic.disabled=!handsFree&&(!settingsReady||locked||startingMic||!!recording?.stopping||!!retryRecording);
+    $('hands-free').disabled=!settingsReady||startingMic||(!handsFree&&(!!recording||!!retryRecording));
+    $('hands-free').checked=!!handsFree||startingMic==='hands-free';
+    $('stop').disabled=!busy&&!playing;
     $('retry-voice').disabled=busy||!retryRecording;$('discard-voice').disabled=busy||!retryRecording;
     mic.classList.toggle('recording',!!recording);
-    $('mic-label').textContent=recording?.stopping?'Finishing recording':recording?'Stop recording':'Record voice';
+    $('mic-label').textContent=handsFree?'Stop listening':recording?.stopping?'Finishing recording':recording?'Stop recording':'Record voice';
   }
-  function append(role,text){messages.querySelector('.intro')?.remove();const item=document.createElement('div');item.className='message '+role;item.textContent=text;messages.append(item);messages.scrollTop=messages.scrollHeight;}
+  function append(role,text){messages.querySelector('.intro')?.remove();const item=document.createElement('div');item.className='message '+role;item.textContent=text;messages.append(item);messages.scrollTop=messages.scrollHeight;return item;}
   async function api(route,body,signal){
     const response=await fetch(route,{method:'POST',headers:{'Content-Type':'application/json','X-Local-Token':token},body:JSON.stringify(body),signal});
     let data;try{data=await response.json();}catch(err){if(response.ok)throw err;data={};}
@@ -64,19 +71,20 @@
     return data;
   }
   async function ensureAudio(){if(!audioContext||audioContext.state==='closed')audioContext=new AudioContext();if(audioContext.state==='suspended')await audioContext.resume();return audioContext;}
+  // The one place that silences a reply, whether it ended or was interrupted.
   function stopSpeech(){
     const playback=playing;playing=null;cancelAnimationFrame(mouthFrame);mouthFrame=0;
-    if(playback){playback.source.onended=null;try{playback.source.stop();}catch{}try{playback.source.disconnect();}catch{}try{playback.analyser.disconnect();}catch{}}
-    window.localAvatar?.setMouth?.(0);$('stop').disabled=true;
-    if(!busy&&!recording)status('Ready');
+    if(playback){
+      for(const source of playback.sources){source.onended=null;try{source.stop();}catch{}try{source.disconnect();}catch{}}
+      try{playback.analyser.disconnect();}catch{}
+    }
+    window.localAvatar?.setMouth?.(0);$('stop').disabled=!busy;
+    if(!busy&&!recording)idle();
   }
-  async function playWave(b64){
-    stopSpeech();const context=await ensureAudio();const bytes=Uint8Array.from(atob(b64),c=>c.charCodeAt(0));
-    const decoded=await context.decodeAudioData(bytes.buffer);if(pageLeaving)return;
-    const source=context.createBufferSource(),analyser=context.createAnalyser();
-    analyser.fftSize=1024;analyser.smoothingTimeConstant=.22;source.buffer=decoded;
-    source.connect(analyser);analyser.connect(context.destination);
-    const playback={source,analyser};playing=playback;
+  function startPlayback(context){
+    const analyser=context.createAnalyser();
+    analyser.fftSize=1024;analyser.smoothingTimeConstant=.22;analyser.connect(context.destination);
+    const playback={analyser,sources:new Set(),until:0};playing=playback;
     const samples=new Float32Array(analyser.fftSize),spectrum=new Uint8Array(analyser.frequencyBinCount);let last=0;
     function animate(now){
       if(playing!==playback||pageLeaving)return;
@@ -86,9 +94,44 @@
       }
       mouthFrame=requestAnimationFrame(animate);
     }
-    source.onended=()=>{if(playing===playback)stopSpeech();};
-    try{source.start();}catch(err){stopSpeech();throw err;}
-    $('stop').disabled=false;status('Speaking');mouthFrame=requestAnimationFrame(animate);
+    mouthFrame=requestAnimationFrame(animate);
+    return playback;
+  }
+  // Queue one spoken piece of a reply directly after the previous one.
+  async function playChunk(turn,event){
+    const context=await ensureAudio(),bytes=Uint8Array.from(atob(event.audio_b64),c=>c.charCodeAt(0));
+    const decoded=await context.decodeAudioData(bytes.buffer);
+    if(pageLeaving||turn.interrupted||active!==turn)return;
+    const playback=playing||startPlayback(context),source=context.createBufferSource();
+    source.buffer=decoded;source.connect(playback.analyser);
+    source.onended=()=>{playback.sources.delete(source);try{source.disconnect();}catch{}finishSpeech(turn);};
+    const at=Math.max(context.currentTime+.02,playback.until);
+    playback.sources.add(source);source.start(at);playback.until=at+decoded.duration;
+    turn.spoken.push({index:event.index,at});
+    turn.soundMs??=performance.now()-turn.startedAt;
+    $('stop').disabled=false;status('Speaking');
+  }
+  function finishSpeech(turn){
+    if(active===turn&&turn.done&&!turn.decoding&&playing&&!playing.sources.size)stopSpeech();
+  }
+  // How many pieces of the reply had started playing. The server keeps only those in history.
+  function heardPieces(turn){
+    const now=audioContext?audioContext.currentTime:0;
+    return turn.spoken.reduce((count,piece)=>piece.at<=now?Math.max(count,piece.index+1):count,0);
+  }
+  // Stop the current reply at once, here and on the server. discard also drops
+  // the question, for when the user was still talking.
+  function interrupt({discard=false}={}){
+    const turn=active;active=null;
+    if(!turn||(turn.done&&!playing&&!turn.decoding))return;
+    const body={turn_id:turn.id,discard};if(turn.speak)body.heard=heardPieces(turn);
+    turn.interrupted=true;
+    if(busy){busy=false;hideActivity();}
+    stopSpeech();
+    if(discard){turn.question?.remove();turn.answer?.remove();}else turn.answer?.classList.add('interrupted');
+    // The next turn waits for this, so that the server never sees them out of order.
+    pendingInterrupt=api('/api/interrupt',body).catch(()=>{}).then(()=>turn.controller.abort());
+    controls();
   }
   function clearRetry(){
     clearTimeout(retryTimer);retryRecording=null;$('voice-retry').hidden=true;controls();
@@ -102,24 +145,87 @@
   }
   $('retry-voice').addEventListener('click',()=>{if(busy||!retryRecording)return;const wav=retryRecording;clearRetry();return turn({recording:wav});});
   $('discard-voice').addEventListener('click',()=>{if(busy||!retryRecording)return;clearRetry();warn(null);});
-  async function requestTurn(body){
+  async function requestTurn(turn,body){
     // A failed preview connection may leave inference running locally. Retry only
     // explicit 409: the server guarantees that the turn was not accepted.
     for(let attempt=0;;attempt++){
-      try{return await api('/api/turn',body);}
-      catch(err){
-        if(!body.recording||err.status!==409||attempt>=15||pageLeaving)throw err;
-        status('Waiting for speech recognizer');setCaptionStatus('Speech recognizer busy; waiting to submit final audio...');
-        await new Promise(resolve=>setTimeout(resolve,1000));
-        if(pageLeaving)throw err;
-      }
+      await pendingInterrupt;
+      const response=await fetch('/api/turn/stream',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Token':token},body:JSON.stringify({...body,turn_id:turn.id,speak:turn.speak}),signal:turn.controller.signal});
+      if(response.ok)return response;
+      const data=await response.json().catch(()=>({})),err=new Error(data.error||'Local request failed.');err.status=response.status;
+      if(!body.recording||err.status!==409||attempt>=15||pageLeaving||turn.interrupted)throw err;
+      status('Waiting for speech recognizer');setCaptionStatus('Speech recognizer busy; waiting to submit final audio...');
+      await new Promise(resolve=>setTimeout(resolve,1000));
+      if(pageLeaving||turn.interrupted)throw err;
     }
   }
-  async function turn(body){if(busy)return;stopSpeech();busy=true;controls();warn(null);showActivity(body.recording?'Transcribing speech':'Preparing request');status(body.recording?'Transcribing / thinking':'Thinking');$('timing').textContent='';if(body.message)append('user',body.message);try{const result=await requestTurn({...body,speak:$('speak').checked});if(body.recording)append('user',result.transcript);append('assistant',result.reply);const t=result.timing;$('timing').textContent=`Speech recognition ${(t.stt_ms/1000).toFixed(1)} s · AI ${(t.brain_ms/1000).toFixed(1)} s · Voice ${(t.voice_ms/1000).toFixed(1)} s`;warn(result.warning);if(result.audio_b64){try{await playWave(result.audio_b64);}catch(err){warn('Reply ready; audio playback failed: '+err.message);}}}catch(err){if(body.recording&&err.status===409&&!pageLeaving)retainRejectedRecording(body);else if(!pageLeaving)warn(err.message);if(body.message)input.value=body.message;}finally{busy=false;hideActivity();controls();if(!playing)status('Ready');}}
-  $('composer').addEventListener('submit',async event=>{event.preventDefault();if(busy||startingMic||recording||retryRecording)return;const text=input.value.trim();if(!text)return;try{await ensureAudio();}catch{}input.value='';await turn({message:text});});
+  async function readEvents(response,handle){
+    const reader=response.body.getReader(),decoder=new TextDecoder();let text='';
+    for(;;){
+      const {done,value}=await reader.read();
+      text+=done?decoder.decode():decoder.decode(value,{stream:true});
+      const lines=text.split('\n');text=lines.pop();
+      for(const line of lines)if(line)handle(JSON.parse(line));
+      if(done)return;
+    }
+  }
+  function handleEvent(turn,body,event){
+    if(turn.interrupted||pageLeaving)return;
+    if(event.type==='transcript'){
+      turn.accepted=true;controls();if(!recording)hideCaption();
+      if(body.recording)turn.question=append('user',event.text);
+    }else if(event.type==='text'){
+      turn.answer??=append('assistant','');turn.answer.textContent+=event.delta;messages.scrollTop=messages.scrollHeight;
+    }else if(event.type==='audio'){
+      turn.decoding++;
+      turn.queue=turn.queue.then(()=>playChunk(turn,event))
+        .catch(err=>{if(!turn.interrupted)warn('Reply ready; audio playback failed: '+err.message);})
+        .then(()=>{turn.decoding--;finishSpeech(turn);});
+    }else if(event.type==='warning'){
+      warn(event.text);if(!turn.spoken.length&&!turn.decoding)turn.speak=false;
+    }else if(event.type==='error')throw new Error(event.error);
+    else if(event.type==='done'){turn.done=true;turn.timing=event.timing;}
+  }
+  function showTiming(turn){
+    const t=turn.timing;if(!t)return;
+    const seconds=ms=>(ms/1000).toFixed(1)+' s',first=turn.soundMs??t.first_text_ms;
+    $('timing').textContent=[first==null?null:`${turn.soundMs==null?'Reply':'Voice'} started after ${seconds(first)}`,
+      `Speech recognition ${seconds(t.stt_ms)}`,`AI ${seconds(t.brain_ms)}`,`Voice ${seconds(t.voice_ms)}`].filter(Boolean).join(' · ');
+  }
+  // utterance is the hands-free audio behind this turn, kept until the reply
+  // starts in case the user had only paused.
+  async function turn(body,utterance=null){
+    if(busy)return;
+    interrupt();stopSpeech();
+    const mine={id:createRecordingId()||'turn-'+Date.now(),controller:new AbortController(),speak:$('speak').checked,utterance,
+      startedAt:performance.now(),queue:Promise.resolve(),decoding:0,spoken:[],accepted:false,done:false,interrupted:false};
+    active=mine;busy=true;controls();warn(null);
+    showActivity(body.recording?'Transcribing speech':'Preparing request');status(body.recording?'Transcribing / thinking':'Thinking');$('timing').textContent='';
+    if(body.message)mine.question=append('user',body.message);
+    try{
+      await readEvents(await requestTurn(mine,body),event=>handleEvent(mine,body,event));
+      if(!mine.interrupted&&!pageLeaving){
+        if(!mine.done)throw new Error('The local server stopped before finishing the reply.');
+        await mine.queue;
+        if(!mine.interrupted)showTiming(mine);
+      }
+    }catch(err){
+      if(!mine.interrupted&&!pageLeaving){
+        // Let any speech that already arrived finish, and treat the turn as over.
+        mine.done=true;
+        if(body.recording&&err.status===409)retainRejectedRecording(body);
+        // Hands-free mode sometimes hears a cough or a door; that needs no warning.
+        else if(!(utterance&&err.status===400))warn(err.message);
+        if(body.message&&!input.value)input.value=body.message;
+      }
+    }finally{
+      if(!mine.interrupted){busy=false;hideActivity();controls();finishSpeech(mine);if(!playing&&!recording)idle();}
+    }
+  }
+  $('composer').addEventListener('submit',async event=>{event.preventDefault();if(send.disabled)return;const text=input.value.trim();if(!text)return;interrupt();try{await ensureAudio();}catch{}input.value='';await turn({message:text});});
   input.addEventListener('keydown',event=>{if(event.key==='Enter'&&!event.shiftKey){event.preventDefault();$('composer').requestSubmit();}});
-  $('stop').addEventListener('click',stopSpeech);
-  clear.addEventListener('click',async()=>{if(busy||startingMic||recording||retryRecording)return;stopSpeech();try{await api('/api/reset',{});messages.replaceChildren();const intro=document.createElement('p');intro.className='intro';intro.textContent='Talk or type to start.';messages.append(intro);warn(null);$('timing').textContent='';}catch(err){warn(err.message);}});
+  $('stop').addEventListener('click',()=>{interrupt();stopSpeech();});
+  clear.addEventListener('click',async()=>{if(clear.disabled)return;interrupt();try{await pendingInterrupt;await api('/api/reset',{});messages.replaceChildren();const intro=document.createElement('p');intro.className='intro';intro.textContent='Talk or type to start.';messages.append(intro);warn(null);$('timing').textContent='';}catch(err){warn(err.message);}});
   function encodeWav(samples,rate){const output=new ArrayBuffer(44+samples.length*2),v=new DataView(output);function str(offset,s){for(let i=0;i<s.length;i++)v.setUint8(offset+i,s.charCodeAt(i));}str(0,'RIFF');v.setUint32(4,output.byteLength-8,true);str(8,'WAVE');str(12,'fmt ');v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,1,true);v.setUint32(24,rate,true);v.setUint32(28,rate*2,true);v.setUint16(32,2,true);v.setUint16(34,16,true);str(36,'data');v.setUint32(40,samples.length*2,true);for(let i=0;i<samples.length;i++){const x=Math.max(-1,Math.min(1,samples[i]));v.setInt16(44+i*2,x<0?x*32768:x*32767,true);}const bytes=new Uint8Array(output);let binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));return btoa(binary);}
   function setCaptionStatus(text){$('live-caption-status').textContent=text;}
   function showCaption(rec){
@@ -200,11 +306,13 @@
     }finally{clearTimeout(deadline);rec.previewController=null;}
   }
   function releaseRecorder(rec){
+    if(rec.live)return; // Hands-free mode keeps the microphone open between turns.
     rec.stream.getTracks().forEach(t=>t.stop());
     try{rec.node.disconnect();}catch{}try{rec.source.disconnect();}catch{}
     rec.node.port.onmessage=null;rec.done=null;
   }
   async function flushRecorder(rec){
+    if(rec.live)return;
     await new Promise(resolve=>{
       const timeout=setTimeout(finish,500);
       function finish(){clearTimeout(timeout);rec.done=null;resolve();}
@@ -225,9 +333,9 @@
       if(rec.cancelled||pageLeaving)return;
       if(rec.frames<rec.rate*.2)throw new Error('Record at least a short sentence.');
       setCaptionStatus('Running final transcription...');
-      const wav=await encodeRecording(rec,copySamples(rec));rec.chunks.length=0;rec.frames=0;
+      const samples=copySamples(rec),wav=await encodeRecording(rec,samples);rec.chunks.length=0;rec.frames=0;
       if(rec.cancelled||pageLeaving)return;
-      recording=null;submitted=true;await turn({recording:wav});
+      recording=null;submitted=true;await turn({recording:wav},rec.live?samples:null);
     }catch(err){if(!pageLeaving)warn(err.message);}
     finally{
       // Keep the recording slot occupied even after an early error, until a preview
@@ -235,7 +343,10 @@
       if(rec.previewPending&&!pageLeaving)await rec.previewPending;
       if(!submitted)await resetPreview(rec);
       releaseRecorder(rec);rec.chunks.length=0;rec.frames=0;
-      if(recording===rec)recording=null;hideCaption();controls();if(!busy&&!playing)status('Ready');
+      if(recording===rec)recording=null;
+      // The user may already be recording again, if they interrupted the reply.
+      if(!recording){hideCaption();if(!busy&&!playing)idle();}
+      controls();
     }
   }
   async function cancelRecording(rec,reason){
@@ -245,49 +356,111 @@
     releaseRecorder(rec);rec.chunks.length=0;rec.frames=0;
     if(rec.previewPending){status('Finishing recording');await rec.previewPending;}
     await resetPreview(rec);
-    if(recording===rec)recording=null;hideCaption();controls();if(!pageLeaving){warn(reason);status('Ready');}
+    if(recording===rec)recording=null;hideCaption();controls();if(!pageLeaving){warn(reason);idle();}
+  }
+  async function openMicrophone(onSamples,onFailure){
+    if(!navigator.mediaDevices?.getUserMedia)throw new Error('Open the exact local URL in a modern browser to use the microphone.');
+    const context=await ensureAudio();if(pageLeaving)return null;
+    const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true},video:false});
+    try{
+      if(!pageLeaving)await context.audioWorklet.addModule('/pcm-worklet.js');
+      if(pageLeaving){stream.getTracks().forEach(t=>t.stop());return null;}
+      const node=new AudioWorkletNode(context,'local-recorder',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]});
+      const source=context.createMediaStreamSource(stream),input={stream,node,source,rate:context.sampleRate,done:null};
+      node.port.onmessage=event=>{
+        if(event.data==='done')input.done?.();
+        else if(event.data instanceof Float32Array)onSamples(event.data);
+      };
+      node.addEventListener('processorerror',()=>onFailure('Microphone recording failed. Please try again.'));
+      stream.getTracks().forEach(track=>track.addEventListener('ended',()=>onFailure('Microphone disconnected. Please try again.')));
+      source.connect(node);node.connect(context.destination);
+      return input;
+    }catch(err){stream.getTracks().forEach(t=>t.stop());throw err;}
+  }
+  function beginRecording(rec){
+    Object.assign(rec,{chunks:[],frames:0,maxSeconds,limit:Math.floor(rec.rate*maxSeconds),lastPreviewFrames:0,previewPending:null,previewController:null});
+    rec.previewId=previewProvider==='sherpa'?createRecordingId():null;rec.sequence=0;rec.previewDisabled=previewProvider==='sherpa'&&!rec.previewId;recording=rec;
+    showCaption(rec);schedulePreview(rec,rec.previewId?900:PREVIEW_START_MS);status('Recording');
+  }
+  function addSamples(rec,samples){
+    if(rec.cancelled)return;
+    if(!rec.stopping)window.localAvatar?.setListeningSamples?.(samples);
+    // Enforce the configured duration even if the browser timer fires late.
+    const remaining=rec.limit-rec.frames;
+    if(remaining>0){const chunk=samples.subarray(0,remaining);rec.chunks.push(chunk);rec.frames+=chunk.length;}
+    if(rec.frames>=rec.limit&&!rec.stopping){if(rec.live)handsFree?.endUtterance(true);void stopRecording();}
   }
   async function startRecording(){
-    if(!settingsReady||busy||startingMic||recording||retryRecording||pageLeaving)return;
-    startingMic=true;stopSpeech();warn(null);controls();let stream,rec;
+    if(!settingsReady||mic.disabled||startingMic||recording||retryRecording||pageLeaving||handsFree)return;
+    startingMic=true;interrupt();stopSpeech();warn(null);controls();let rec=null;
     try{
-      if(!navigator.mediaDevices?.getUserMedia)throw new Error('Open the exact local URL in a modern browser to use the microphone.');
-      const context=await ensureAudio();if(pageLeaving)return;
-      stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:true,noiseSuppression:true},video:false});
-      if(pageLeaving){stream.getTracks().forEach(t=>t.stop());return;}
-      await context.audioWorklet.addModule('/pcm-worklet.js');
-      if(pageLeaving){stream.getTracks().forEach(t=>t.stop());return;}
-      const node=new AudioWorkletNode(context,'local-recorder',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]});
-      const source=context.createMediaStreamSource(stream);
-      rec={stream,node,source,rate:context.sampleRate,chunks:[],frames:0,done:null,maxSeconds,limit:Math.floor(context.sampleRate*maxSeconds),lastPreviewFrames:0,previewPending:null,previewController:null};
-      rec.previewId=previewProvider==='sherpa'?createRecordingId():null;rec.sequence=0;rec.previewDisabled=previewProvider==='sherpa'&&!rec.previewId;recording=rec;
-      node.port.onmessage=event=>{
-        if(event.data==='done'){rec.done?.();return;}
-        if(rec.cancelled||!(event.data instanceof Float32Array))return;
-        if(!rec.stopping)window.localAvatar?.setListeningSamples?.(event.data);
-        // Enforce the configured duration even if the browser timer fires late.
-        const remaining=rec.limit-rec.frames;
-        if(remaining>0){const chunk=event.data.subarray(0,remaining);rec.chunks.push(chunk);rec.frames+=chunk.length;}
-        if(rec.frames>=rec.limit&&!rec.stopping)void stopRecording();
-      };
-      node.addEventListener('processorerror',()=>void cancelRecording(rec,'Microphone recording failed. Please try again.'));
-      stream.getTracks().forEach(track=>track.addEventListener('ended',()=>void cancelRecording(rec,'Microphone disconnected. Please try again.')));
-      source.connect(node);node.connect(context.destination);
-      showCaption(rec);schedulePreview(rec,rec.previewId?900:PREVIEW_START_MS);rec.timer=setTimeout(stopRecording,maxSeconds*1000);status('Recording');
+      rec=await openMicrophone(samples=>{if(rec)addSamples(rec,samples);},reason=>{if(rec)void cancelRecording(rec,reason);});
+      if(!rec)return;
+      beginRecording(rec);rec.timer=setTimeout(stopRecording,maxSeconds*1000);
     }catch(err){
-      if(rec){rec.cancelled=true;clearTimeout(rec.timer);clearTimeout(rec.previewTimer);releaseRecorder(rec);rec.chunks.length=0;}
-      else stream?.getTracks().forEach(t=>t.stop());
-      recording=null;hideCaption();if(!pageLeaving){warn('Microphone: '+err.message);status('Ready');}
+      if(rec){rec.cancelled=true;clearTimeout(rec.timer);clearTimeout(rec.previewTimer);releaseRecorder(rec);}
+      recording=null;hideCaption();if(!pageLeaving){warn('Microphone: '+err.message);idle();}
     }finally{startingMic=false;controls();}
   }
-  mic.addEventListener('click',()=>recording?stopRecording():startRecording());
+  // Hands-free mode: the microphone stays open, speech starts a recording, and
+  // a pause sends it. Talking over a reply interrupts it.
+  const PRE_ROLL_SECONDS=.5;
+  async function startHandsFree(){
+    if(!settingsReady||startingMic||recording||retryRecording||pageLeaving||handsFree)return;
+    startingMic='hands-free';warn(null);controls();
+    const live={recent:[],recentFrames:0,wanted:false,ended:false,endUtterance(gaveUp){this.wanted=this.ended=false;if(gaveUp)this.detector.giveUp();}};
+    try{
+      live.input=await openMicrophone(samples=>{if(handsFree===live)hear(live,samples);},reason=>{if(handsFree===live)stopHandsFree(reason);});
+      if(!live.input)return;
+      live.detector=new window.SpeechDetector(live.input.rate,{endSilenceMs});
+      handsFree=live;if(!busy&&!playing)idle();
+    }catch(err){if(!pageLeaving)warn('Microphone: '+err.message);}
+    finally{startingMic=false;controls();}
+  }
+  function stopHandsFree(reason=null){
+    const live=handsFree;if(!live)return;
+    handsFree=null;releaseRecorder(live.input);
+    const rec=recording;
+    if(rec?.live&&!rec.stopping)void cancelRecording(rec,reason);else{if(reason)warn(reason);if(!busy&&!playing&&!recording)idle();}
+    controls();
+  }
+  function hear(live,samples){
+    const event=live.detector.push(samples,!!playing);
+    if(event==='start'){live.wanted=true;live.ended=false;}
+    if(event==='end'&&live.wanted)live.ended=true;
+    if(recording?.live&&!recording.stopping)addSamples(recording,samples);
+    else{
+      // Between recordings, keep only the moment before speech was noticed.
+      live.recent.push(samples);live.recentFrames+=samples.length;
+      const keep=live.input.rate*(live.wanted?maxSeconds:PRE_ROLL_SECONDS);
+      while(live.recentFrames-live.recent[0].length>=keep)live.recentFrames-=live.recent.shift().length;
+      if(live.wanted&&!recording&&!startingMic&&!retryRecording)beginUtterance(live);
+    }
+    if(live.ended&&recording?.live&&!recording.stopping){live.endUtterance();void stopRecording();}
+  }
+  function beginUtterance(live){
+    const rate=live.input.rate,previous=active,earlier=previous?.utterance;
+    // Nothing was said back yet, so the user had only paused: send both parts as one.
+    const unheard=previous&&!previous.done&&(previous.speak?!heardPieces(previous):!previous.answer);
+    const resume=unheard&&earlier&&earlier.length+live.recentFrames<rate*maxSeconds*.7;
+    interrupt({discard:!!resume});
+    const rec={live:true,rate};beginRecording(rec);
+    const chunks=resume?[earlier,...live.recent]:live.recent;
+    live.recent=[];live.recentFrames=0;
+    for(const chunk of chunks)addSamples(rec,chunk);
+    warn(null);controls();
+  }
+  mic.addEventListener('click',()=>handsFree?stopHandsFree():recording?stopRecording():startRecording());
+  $('hands-free').addEventListener('change',()=>handsFree?stopHandsFree():startHandsFree());
   window.addEventListener('pagehide',()=>{
     pageLeaving=true;trackingStopped=true;clearTimeout(progressTimer);clearInterval(elapsedTimer);clearRetry();
     const rec=recording;if(rec){rec.cancelled=true;rec.stopping=true;clearTimeout(rec.timer);clearTimeout(rec.previewTimer);if(rec.previewId&&rec.sequence&&!rec.previewPending){fetch('/api/partial/reset',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Token':token},body:JSON.stringify({recording_id:rec.previewId}),keepalive:true}).catch(()=>{});}rec.previewController?.abort();releaseRecorder(rec);rec.chunks.length=0;rec.frames=0;}
+    if(handsFree){const live=handsFree;handsFree=null;releaseRecorder(live.input);}
+    if(busy&&active)fetch('/api/interrupt',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Token':token},body:JSON.stringify({turn_id:active.id}),keepalive:true}).catch(()=>{});
     hideCaption();stopSpeech();
   });
   const settingsController=new AbortController(),settingsTimeout=setTimeout(()=>settingsController.abort(),5000);
-  fetch('/api/status',{signal:settingsController.signal}).then(r=>r.json()).then(config=>{maxSeconds=config.max_recording_seconds||25;voiceType=config.voice;previewProvider=config.preview_provider==='sherpa'?'sherpa':'whisper';input.maxLength=config.max_input_chars;$('model').textContent=config.model;$('voice-info').textContent=voiceType==='qwen'?'Qwen cloned voice':voiceType==='kokoro'?'Kokoro local voice':voiceType==='system'?'Windows local voice':voiceType==='flite'?'Flite local voice':'Text only';if(voiceType==='off'){$('speak').checked=false;$('speak').disabled=true;}}).catch(err=>warn('Could not load local settings: '+err.message)).finally(()=>{clearTimeout(settingsTimeout);settingsReady=true;controls();});
+  fetch('/api/status',{signal:settingsController.signal}).then(r=>r.json()).then(config=>{maxSeconds=config.max_recording_seconds||25;voiceType=config.voice;endSilenceMs=config.end_silence_ms||700;previewProvider=config.preview_provider==='sherpa'?'sherpa':'whisper';input.maxLength=config.max_input_chars;$('model').textContent=config.model;$('voice-info').textContent=voiceType==='qwen'?'Qwen cloned voice':voiceType==='kokoro'?'Kokoro local voice':voiceType==='system'?'Windows local voice':voiceType==='flite'?'Flite local voice':'Text only';if(voiceType==='off'){$('speak').checked=false;$('speak').disabled=true;}}).catch(err=>warn('Could not load local settings: '+err.message)).finally(()=>{clearTimeout(settingsTimeout);settingsReady=true;controls();});
   controls();
   pollTelemetry();elapsedTimer=setInterval(showElapsed,250);
 })();

@@ -16,7 +16,7 @@ This repository is a public fork of [dominikbraun/antitype](https://github.com/d
 | Voice | Windows voice, Flite, Kokoro, or a Qwen3 clone of your voice | Qwen3 clone of your voice on the GPU | Qwen3 clone of your voice on Apple MLX |
 | Avatar | Animated robot in the browser | Your face, through Anam | Your face, through Anam |
 | Personality and memory | Set on the page, saved in `data/` | `data/persona.md`, no saved memory | `data/persona.md`, no saved memory |
-| Conversation | Turn by turn | Live call through LiveKit | Live call through LiveKit |
+| Conversation | Spoken as it is written, interruptible, optional hands-free | Live call through LiveKit | Live call through LiveKit |
 | Computer control | No | No | Yes |
 | Accounts needed | None | LiveKit, Anam and Anthropic | LiveKit, Anam and Anthropic |
 | Status | Works on the test PC, with the open items below | Installer and code written, never run end to end | Maintained by the original author |
@@ -81,7 +81,8 @@ The cloud Windows version has only passed automated tests with stand-ins for the
 
 Local version:
 
-- A real microphone. The test PC did not have one.
+- Streaming speech, interruption and hands-free mode with the real models. They pass in a real browser with stand-in models; `tests/benchmark_conversation.py` takes the timings. The timings above are from before this change.
+- A real microphone. The test PC did not have one, and hands-free mode needs tuning with one.
 - Sound through real speakers.
 - Running with the network disconnected.
 - Windows' built-in voices (`-Voice system`), which failed in an early restricted session and have not been retried.
@@ -116,7 +117,7 @@ To run the tests yourself on Windows, after the local install:
 
 ```powershell
 $env:PYTHONPATH = 'tests'
-.\.venv-local\Scripts\python.exe -m unittest test_local_runtime test_live_transcription test_preload_runtime test_streaming_integration test_sherpa_preview test_kokoro test_kokoro_isolation test_optional_setup test_personal test_windows_profile
+.\.venv-local\Scripts\python.exe -m unittest test_local_runtime test_live_transcription test_live_conversation test_preload_runtime test_streaming_integration test_sherpa_preview test_kokoro test_kokoro_isolation test_optional_setup test_personal test_windows_profile
 node --test tests/test_live_captions_web.js tests/test_avatar_web.js
 ```
 

@@ -102,6 +102,11 @@
   });
 
   panel.addEventListener('toggle', () => { if (panel.open) refresh(); });
-  new MutationObserver(() => { if (panel.open) refresh(); }).observe($('messages'), {childList: true});
+  // The timing line changes when a turn ends; its memory is saved just after that.
+  let refreshTimer = 0;
+  new MutationObserver(() => {
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(() => { if (panel.open) refresh(); }, 500);
+  }).observe($('timing'), {childList: true});
   refresh();
 })();

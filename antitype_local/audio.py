@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import wave
 from .config import LocalConfig
@@ -89,17 +90,27 @@ def cuda_check(minimum: float = 4.5, *, kernel: bool = False):
 class WhisperSTT:
     def __init__(self, cfg: LocalConfig):
         self.cfg, self.model = cfg, None
+        self._load_lock = threading.Lock()
 
-    def transcribe(self, wav: bytes) -> str:
-        pcm, _ = read_wav(wav, self.cfg.max_recording_seconds)
+    def warm(self) -> None:
+        """Load the weights before the first recording needs them."""
+        with self._load_lock:
+            self._load()
+
+    def _load(self) -> None:
+        if self.model is not None:
+            return
         path = self.cfg.path(self.cfg.whisper_path)
         if not (path / "model.bin").is_file():
             raise RuntimeError("Local Whisper weights missing. Run python -m antitype_local prefetch.")
+        offline_environment()
+        from faster_whisper import WhisperModel
+        self.model = WhisperModel(str(path), device="cpu", compute_type="int8", local_files_only=True)
+
+    def transcribe(self, wav: bytes) -> str:
+        pcm, _ = read_wav(wav, self.cfg.max_recording_seconds)
+        self.warm()
         import numpy as np
-        if self.model is None:
-            offline_environment()
-            from faster_whisper import WhisperModel
-            self.model = WhisperModel(str(path), device="cpu", compute_type="int8", local_files_only=True)
         audio = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
         if float(np.sqrt(np.mean(audio ** 2))) < 0.003:
             raise ValueError("No audible speech detected.")

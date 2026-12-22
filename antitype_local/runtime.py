@@ -1,24 +1,50 @@
 """Serialized, bounded conversation pipeline. Audio stays in RAM; only Personal saves text."""
 from __future__ import annotations
 
+from collections import deque
 import logging
+from queue import Queue
 import re
 import threading
 import time
 from .config import LocalConfig
 from .audio import WhisperSTT, QwenVoice, SystemVoice, FliteVoice, offline_environment, read_wav
-from .brain import OllamaBrain
+from .brain import Cancellation, OllamaBrain
 from .kokoro import KokoroVoice
 from .personal import Personal, style_prompt, style_text
+from .segments import SpeechSegmenter, speakable
 
 LOG = logging.getLogger(__name__)
 PARTIAL_MIN_INTERVAL_SECONDS = 0.5
 PRELOAD_WAIT_SECONDS = 145
+# An interrupted turn still finishes the sentence it is synthesizing.
+INTERRUPTED_WAIT_SECONDS = 20
 _NO_SPEECH_ERRORS = {"No audible speech detected.", "No speech detected. Try again."}
 
 
 def _valid_recording_id(recording_id) -> bool:
     return isinstance(recording_id, str) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", recording_id) is not None
+
+
+class _StreamedTurn:
+    """One streaming turn: what was asked, what was written, and how it was cut short."""
+
+    def __init__(self, turn_id: str):
+        self.id = turn_id
+        self.cancel = Cancellation()
+        self.question = None
+        self.written = ""
+        self.pieces: list[str] = []  # raw text of each spoken piece, by index
+        self.heard: int | None = None  # pieces the user heard; None means the text was read, not heard
+        self.discard = False
+        self.answer_message: dict | None = None
+        self.question_message: dict | None = None
+        self.saved: tuple[int, ...] | None = None  # ids in saved memory, once stored
+
+    def remembered_answer(self) -> str:
+        """The part of the answer that belongs in history."""
+        text = self.written if self.heard is None else " ".join(self.pieces[:self.heard])
+        return text.strip()
 
 
 class BusyError(RuntimeError):
@@ -46,6 +72,12 @@ class Conversation:
         self._phase = "idle"
         self._turn_started = None
         self._partial_not_before = 0.0
+        # Guards history and the streamed-turn records below, never held during inference.
+        self._history_lock = threading.Lock()
+        self._active: _StreamedTurn | None = None
+        self._finished: _StreamedTurn | None = None
+        self._cancelled_early: deque[tuple[str, int | None, bool]] = deque(maxlen=8)
+        self._memory_lock = threading.Lock()  # Serializes saving a turn with a late interruption of it.
         self._preload_lock = threading.Lock()
         self._preload_finished = threading.Event()
         self._preload_finished.set()
@@ -99,9 +131,25 @@ class Conversation:
                     self._preload_info.update(state="failed", reason="Could not start the local preload worker.")
                     self._preload_finished.set()
                     return False
+                try:
+                    threading.Thread(target=self._warm_speech, name="antitype-speech-preload", daemon=True).start()
+                except RuntimeError:
+                    pass  # Speech models still load on first use.
                 return True
         finally:
             self.lock.release()
+
+    def _warm_speech(self) -> None:
+        """Load the CPU speech models too, so the first spoken turn is not a cold one."""
+        for provider in (self.stt, self.voice):
+            warm = getattr(provider, "warm", None)
+            if warm is None:
+                continue
+            try:
+                warm()
+            except Exception as exc:
+                # The first turn tries again and reports the problem properly.
+                LOG.warning("Speech model warm-up failed: %s", type(exc).__name__)
 
     def _run_preload(self) -> None:
         state, load_ms, reason = "failed", None, None
@@ -260,11 +308,229 @@ class Conversation:
             self._set_phase("idle")
             self.lock.release()
 
+    def _acquire_for_turn(self, message: str) -> None:
+        """Take the inference lock; wait only for a turn that is already being stopped."""
+        if self.lock.acquire(blocking=False):
+            return
+        with self._history_lock:
+            stopping = self._active is not None and self._active.cancel.is_set()
+        if not stopping or not self.lock.acquire(timeout=INTERRUPTED_WAIT_SECONDS):
+            raise BusyError(message)
+
+    def interrupt(self, turn_id: str, *, heard: int | None = None, discard: bool = False) -> None:
+        """Stop a streamed turn now, and remember only the part the user heard.
+
+        heard counts spoken pieces that started playing; None keeps all text
+        written so far. discard forgets the question too, for when the user
+        was still talking and the recording will be sent again as one.
+        Works before, during and after the turn, because playback lags behind.
+        """
+        if not _valid_recording_id(turn_id):
+            raise ValueError("Invalid turn_id.")
+        if heard is not None and (type(heard) is not int or not 0 <= heard <= 1000):
+            raise ValueError("heard must be an integer from 0 through 1000.")
+        if type(discard) is not bool:
+            raise ValueError("discard must be a boolean.")
+        with self._history_lock:
+            turn, over = self._active, False
+            if turn is not None and turn.id == turn_id:
+                turn.heard, turn.discard = heard, discard
+            elif self._finished is not None and self._finished.id == turn_id:
+                turn, self._finished, over = self._finished, None, True
+                turn.heard, turn.discard = heard, discard
+                self._forget(turn)
+            else:
+                self._cancelled_early.append((turn_id, heard, discard))
+                return
+        if over:
+            self._save_memory(turn)  # Trim what was already saved.
+        else:
+            turn.cancel.set()
+
+    def _save_memory(self, turn: _StreamedTurn) -> None:
+        """Make saved memory match what the user said and heard; safe to call again."""
+        if self.personal is None or not turn.question:
+            return
+        with self._memory_lock:
+            if turn.saved is None:
+                turn.saved = () if turn.discard else self.personal.record(turn.question, turn.remembered_answer())
+            elif turn.discard:
+                self.personal.withdraw(turn.saved)
+            else:
+                self.personal.revise(turn.saved, turn.remembered_answer())
+
+    def _forget(self, turn: _StreamedTurn) -> None:
+        """Trim a finished turn in history. Call with _history_lock held."""
+        answer = turn.remembered_answer()
+        kept = []
+        for message in self.history:
+            if message is turn.answer_message:
+                if answer and not turn.discard:
+                    kept.append({**message, "content": answer})
+            elif message is not turn.question_message or not turn.discard:
+                kept.append(message)
+        self.history = kept
+
+    def _remember(self, turn: _StreamedTurn) -> None:
+        """Add a turn that just ended to history. Call with _history_lock held."""
+        if turn.discard or not turn.question:
+            return
+        turn.question_message = {"role": "user", "content": turn.question}
+        history = [*self.history, turn.question_message]
+        if answer := turn.remembered_answer():
+            turn.answer_message = {"role": "assistant", "content": answer}
+            history.append(turn.answer_message)
+        n = self.cfg.max_history_turns * 2
+        history = history[-n:] if n else []
+        # An interrupted turn can have no answer; never start on a stray one.
+        while history and history[0]["role"] == "assistant":
+            history.pop(0)
+        self.history = history
+
+    def stream_turn(self, *, turn_id: str, text: str | None = None, audio: bytes | None = None, speak: bool = True):
+        """Run one turn as a generator of events, speaking while the answer is written.
+
+        Events: transcript, then any mix of text (a delta), audio (one spoken
+        piece as WAV) and warning, then done. Input errors are raised before
+        the first event. Closing the generator stops the turn.
+        """
+        if not _valid_recording_id(turn_id):
+            raise ValueError("Invalid turn_id.")
+        if (text is None) == (audio is None):
+            raise ValueError("Provide exactly one of message or recording.")
+        self._acquire_for_turn("A local turn is already running. Wait for it to finish.")
+        turn = _StreamedTurn(turn_id)
+        workers: list[threading.Thread] = []
+        completed = False
+        try:
+            with self._history_lock:
+                self._active, self._finished = turn, None
+                for early_id, heard, discard in self._cancelled_early:
+                    if early_id == turn_id:
+                        turn.heard, turn.discard = heard, discard
+                        turn.cancel.set()
+            tick = time.perf_counter()
+            elapsed = lambda since=tick: round((time.perf_counter() - since)*1000)
+            timing = {"stt_ms": 0, "preload_wait_ms": 0, "first_text_ms": None, "first_audio_ms": None, "brain_ms": 0, "voice_ms": 0}
+            self._clear_preview()
+            if audio is not None and not turn.cancel.is_set():
+                self._set_phase("transcribing")
+                text = self.stt.transcribe(audio)
+                timing["stt_ms"] = elapsed()
+            if turn.cancel.is_set():
+                # Keep the words if we have them, so a quick follow-up still has context.
+                turn.question = text.strip()[:self.cfg.max_input_chars] if isinstance(text, str) else None
+                yield {"type": "done", "interrupted": True, "reply": "", "timing": {**timing, "total_ms": elapsed()}}
+                return
+            if not isinstance(text, str) or not text.strip() or len(text) > self.cfg.max_input_chars:
+                raise ValueError(f"Enter 1–{self.cfg.max_input_chars} characters.")
+            turn.question = text.strip()
+            yield {"type": "transcript", "text": turn.question}
+
+            messages = self._messages(turn.question)
+            started = time.perf_counter()
+            if not self._preload_finished.is_set():
+                self._set_phase("loading_model")
+                deadline = started + PRELOAD_WAIT_SECONDS
+                while not self._preload_finished.wait(0.1) and not turn.cancel.is_set():
+                    if time.perf_counter() > deadline:
+                        raise BusyError("Local model preload is still running. Please wait and try again.")
+                timing["preload_wait_ms"] = elapsed(started)
+            self._set_phase("thinking")
+
+            events: Queue = Queue()
+            speech: Queue = Queue()
+            speaking = speak and self.voice is not None
+            # Cloning needs the GPU to itself, so it waits for the whole answer.
+            piecewise = self.cfg.voice_provider != "qwen"
+
+            def add_piece(piece: str) -> None:
+                turn.pieces.append(piece)
+                speech.put((len(turn.pieces) - 1, piece))
+
+            def write() -> None:
+                try:
+                    segmenter = SpeechSegmenter(self.cfg.max_chunk_chars)
+                    for delta in self.brain.stream(messages, turn.cancel):
+                        if turn.cancel.is_set():
+                            break
+                        turn.written += delta
+                        events.put({"type": "text", "delta": delta})
+                        if speaking and piecewise:
+                            for piece in segmenter.feed(delta):
+                                add_piece(piece)
+                    if speaking and not turn.cancel.is_set():
+                        for piece in segmenter.flush() if piecewise else [turn.written]:
+                            add_piece(piece)
+                except Exception as exc:
+                    events.put(exc)
+                finally:
+                    timing["brain_ms"] = elapsed(started)
+                    speech.put(None)
+                    events.put(None)
+
+            def say() -> None:
+                working = True
+                while (item := speech.get()) is not None:
+                    index, piece = item
+                    spoken = speakable(piece)
+                    if not working or not spoken or turn.cancel.is_set():
+                        continue
+                    if index == 0:
+                        self._set_phase("synthesizing")
+                    begun = time.perf_counter()
+                    try:
+                        wave = self.voice.synthesize(spoken)
+                        events.put({"type": "audio", "index": index, "text": spoken, "audio": wave})
+                    except Exception as exc:
+                        working = False
+                        LOG.warning("Voice synthesis failed: %s", type(exc).__name__)
+                        events.put({"type": "warning", "text": f"Text response is ready, but speech failed: {exc}"})
+                    timing["voice_ms"] += elapsed(begun)
+                events.put(None)
+
+            for target in (write, say):
+                worker = threading.Thread(target=target, name=f"antitype-{target.__name__}", daemon=True)
+                worker.start()
+                workers.append(worker)
+            running = len(workers)
+            while running:
+                event = events.get()
+                if event is None:
+                    running -= 1
+                    continue
+                if isinstance(event, Exception):
+                    raise event
+                if turn.cancel.is_set():
+                    continue
+                if event["type"] in ("text", "audio") and timing[f"first_{event['type']}_ms"] is None:
+                    timing[f"first_{event['type']}_ms"] = elapsed()
+                yield event
+            completed = True
+            yield {"type": "done", "interrupted": turn.cancel.is_set(), "reply": turn.written.strip(),
+                   "timing": {**timing, "total_ms": elapsed()}}
+        finally:
+            failed = not completed and not turn.cancel.is_set()
+            turn.cancel.set()
+            for worker in workers:
+                worker.join()
+            with self._history_lock:
+                # A turn that failed is not remembered, so it can simply be asked again.
+                if not failed:
+                    self._remember(turn)
+                    self._finished = turn
+                self._active = None
+            if not failed:
+                self._save_memory(turn)
+            self._set_phase("idle")
+            self.lock.release()
+
     def reset(self) -> None:
-        if not self.lock.acquire(blocking=False):
-            raise BusyError("Wait for the current turn before resetting.")
+        self._acquire_for_turn("Wait for the current turn before resetting.")
         try:
             self._clear_preview()
-            self.history.clear()
+            with self._history_lock:
+                self.history = []
+                self._finished = None
         finally:
             self.lock.release()

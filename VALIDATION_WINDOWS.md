@@ -196,4 +196,20 @@ In the real page, with `start-local.ps1 -Voice kokoro -Preload -Face`, `qwen3:4b
 
 The rest of that video looked right: no black, repeated or flickering frames, and blinks and mouth shapes were intact. Mouth movement followed the loudness of the speech with no measurable delay, but the match was weak (correlation 0.28), so it does not prove good lip sync.
 
-Not tested: a real person's photo, lip sync judged by eye and ear, a microphone, and the face together with the cloned voice.
+Not tested: a real person's photo, lip sync judged by eye and ear, and a microphone.
+
+## Silences inside spoken replies on the RTX 3060
+
+Run on 2026-12-22 on the same PC with `tests/benchmark_conversation.py --model qwen3:4b-instruct`, a synthetic reference voice and the sample portrait. Each run asks the same 4 questions. A silence is time between the end of one spoken piece and the arrival of the next.
+
+| Setup | Silences before, per run | Silences now, per run | Longest, before and now | Median start of speech, before and now |
+| --- | --- | --- | --- | --- |
+| Cloned voice | 2.3 and 1.9 s | none in 2 runs | 2.3 s, none | 3.0 s, 3.4 s |
+| Cloned voice and face | 6.4 and 6.1 s | 0, 0.6 and 0.04 s | 2.7 s, 0.5 s | 3.2 s, 4.3 s |
+| Kokoro | 1.2 s (1 run) | none (1 run) | 1.2 s, none | 3.0 s, 3.3 s |
+
+- **Why there were silences.** The second piece was often much longer than the first. With the face on, the cloned voice also takes about as long to prepare a piece as the piece takes to hear, against about half that without it.
+- **What changed.** Pieces are now sized by how much speech is still to be heard. The first piece is longer when the face shares the GPU with the cloned voice.
+- **Still open:** with the face on, long replies can still catch up with the voice. A lighter face renderer would fix that. Making the renderer wait for the speech was tried: it did not close the silences and made more frames late.
+- **Memory:** the whole GPU peaked at about 9.3 GB with the cloned voice, the face and the language model together, including about 1.5 GB for the desktop.
+- "Now" was measured at `a8c9783`. A later change avoids breaking a phrase between two words, and has not been timed.

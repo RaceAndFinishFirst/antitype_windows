@@ -15,7 +15,7 @@ from antitype_local.audio import pcm_wav
 from antitype_local.brain import Cancellation, OllamaBrain, thinks_first
 from antitype_local.config import LocalConfig
 from antitype_local.runtime import BusyError, Conversation
-from antitype_local.segments import HEARD_MS_PER_CHAR, NORMAL, PIECE_MS, PREPARE_MS_PER_CHAR, SHARED_GPU, SpeechSegmenter, speakable
+from antitype_local.segments import HEARD_MS_PER_CHAR, PIECE_MS, PREPARE_MS_PER_CHAR, SHARED_GPU, SpeechSegmenter, speakable
 from antitype_local.server import LocalServer
 
 WAV = pcm_wav(b"\x00\x01" * 8000, 16000)
@@ -77,15 +77,20 @@ class SegmentTests(unittest.TestCase):
         text = ("Yes, you can do that on your own at home. First take the old battery out of the car and clean both of the "
                 "metal contacts with a dry brush and then put the new one in the same way round. Check the clamps, tighten "
                 "them by hand, and start the engine to see whether the warning light on the dashboard has gone away.")
-        for pace in (NORMAL, SHARED_GPU):
-            segmenter = SpeechSegmenter(140, pace)
-            pieces = segmenter.feed(text) + segmenter.flush()
-            self.assertEqual(" ".join(pieces), text)
-            lead = HEARD_MS_PER_CHAR * pace.free * len(pieces[0])
-            for piece in pieces[1:]:
-                lead -= PIECE_MS + PREPARE_MS_PER_CHAR * len(piece)
-                self.assertGreaterEqual(lead, 0, pieces)
-                lead += HEARD_MS_PER_CHAR * pace.free * len(piece)
+        segmenter = SpeechSegmenter(140)
+        pieces = segmenter.feed(text) + segmenter.flush()
+        self.assertEqual(" ".join(pieces), text)
+        lead = HEARD_MS_PER_CHAR * len(pieces[0])
+        for piece in pieces[1:]:
+            lead -= PIECE_MS + PREPARE_MS_PER_CHAR * len(piece)
+            self.assertGreaterEqual(lead, 0, pieces)
+            lead += HEARD_MS_PER_CHAR * len(piece)
+        # With the face on the same GPU: a longer start, and no word left on its own.
+        segmenter = SpeechSegmenter(140, SHARED_GPU)
+        shared = segmenter.feed(text) + segmenter.flush()
+        self.assertEqual(" ".join(shared), text)
+        self.assertGreater(len(shared[0]), len(pieces[0]))
+        self.assertTrue(shared[-1].startswith("to see whether"), shared)
 
     def test_long_text_is_bounded_and_nothing_is_lost(self):
         text = "word " * 100 + "x" * 300

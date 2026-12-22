@@ -85,11 +85,11 @@ class SpeechSegmenter:
         limit = self.max_chars
         if not first:
             limit = min(limit, max(self._min + 15, (self._lead_ms - PIECE_MS) // PREPARE_MS_PER_CHAR))
-        sentences = [m.end() for m in _SENTENCE_END.finditer(text) if m.end() <= limit and self._ends_sentence(m)]
-        clauses = [m.end() for m in _CLAUSE_END.finditer(text) if self._min <= m.end() <= limit]
-        joins = [m.start() for m in _JOINING_WORD.finditer(text) if self._min <= m.start() <= limit]
-        if long_enough := [cut for cut in sentences if cut >= self._min]:
-            return long_enough[0]
+        sentences = [m.end() for m in _SENTENCE_END.finditer(text) if m.end() <= self.max_chars and self._ends_sentence(m)]
+        clauses = [m.end() for m in _CLAUSE_END.finditer(text) if self._min <= m.end() <= self.max_chars]
+        joins = [m.start() for m in _JOINING_WORD.finditer(text) if self._min <= m.start() <= self.max_chars]
+        if ready := [cut for cut in sentences if self._min <= cut <= limit]:
+            return ready[0]
         if first:
             if early := [cut for cut in clauses if cut >= self.pace.first_min]:
                 return early[0]
@@ -100,10 +100,15 @@ class SpeechSegmenter:
             return None
         # Too long for one piece: stop where a pause sounds most natural.
         for cuts in (clauses, joins, sentences):
-            if cuts:
-                return cuts[-1]
-        space = text.rfind(" ", 0, limit + 1)
-        return space if space > 0 else limit
+            if within := [cut for cut in cuts if cut <= limit]:
+                return within[-1]
+        # A short silence is better than a break in the middle of a phrase.
+        if later := clauses + joins + sentences:
+            return min(later)
+        if len(text) <= self.max_chars:
+            return None
+        space = text.rfind(" ", 0, self.max_chars + 1)
+        return space if space > 0 else self.max_chars
 
     def _ends_sentence(self, match: re.Match) -> bool:
         if not match.group().startswith(".") or match.group().startswith(".."):

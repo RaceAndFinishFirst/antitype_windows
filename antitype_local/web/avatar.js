@@ -56,10 +56,10 @@
     thinking:{accent:[.93,.68,.29],eye:.68,light:.25},
     speaking:{accent:[.20,.93,.91],eye:1.06,light:.45}
   };
-  let glRenderer=null,raf=0,last=0,disposed=false,needsDraw=true;
+  let glRenderer=null,raf=0,last=0,disposed=false,needsDraw=true,covered=false;
   function reduced(){return !!reduce?.matches;}
   function schedule(){
-    if(!disposed&&!document.hidden&&!raf&&(!reduced()||needsDraw))raf=requestAnimationFrame(frame);
+    if(!disposed&&!covered&&!document.hidden&&!raf&&(!reduced()||needsDraw))raf=requestAnimationFrame(frame);
   }
   function invalidate(){needsDraw=true;schedule();}
   const api={
@@ -67,6 +67,8 @@
     setMouth(value){if(value===0)motion.resetSpeech();else motion.setSpeech({open:value,round:.5});invalidate();},
     setSpeechSamples(samples,spectrum,sampleRate){if(!reduced())motion.setSpeech(speechPose(samples,spectrum,sampleRate));},
     setListeningSamples(samples){if(!reduced())motion.setListening(samples);},
+    // Stop drawing while the optional lifelike face is shown instead.
+    setCovered(value){covered=!!value;canvas.style.visibility=fallback.style.visibility=covered?'hidden':'';if(!covered){last=0;invalidate();}},
     prefersReducedMotion:reduced
   };
   window.localAvatar=api;
@@ -168,7 +170,7 @@
     }catch(err){dispose();throw err;}
   }
   function frame(now){
-    raf=0;if(disposed||document.hidden)return;
+    raf=0;if(disposed||covered||document.hidden)return;
     const interval=motion.state==='idle'?66:33;
     if(!needsDraw&&!reduced()&&now-last<interval){schedule();return;}
     const dt=last?now-last:interval;last=now;needsDraw=false;

@@ -110,7 +110,8 @@ class Ollama(ThreadingHTTPServer):
     def __init__(self, model: str, port: int = 0):
         self.model = model
         self.reply = reply_of(2)
-        self.delay = 0.0
+        self.delay = 0.0  # seconds of thinking before the reply
+        self.pause = 0.1  # seconds between its sentences
         self.prompts: list[list[dict]] = []
         self.finished = 0
         self.cut_off = threading.Event()
@@ -158,7 +159,7 @@ class _OllamaHandler(BaseHTTPRequestHandler):
         messages = payload["messages"]
         messages[-1]["content"] = messages[-1]["content"].removesuffix("\n/no_think")
         self.server.prompts.append(messages)
-        reply, delay = self.server.reply, self.server.delay
+        reply, delay, pause = self.server.reply, self.server.delay, self.server.pause
         try:
             self.send_response(200)
             self.end_headers()
@@ -166,7 +167,7 @@ class _OllamaHandler(BaseHTTPRequestHandler):
             time.sleep(delay)
             for text in reply:
                 self._line({"message": {"content": text}})
-                time.sleep(0.1)
+                time.sleep(pause)
             self._line({"message": {"content": ""}, "done": True, "done_reason": "stop"})
             self.server.finished += 1
         except OSError:

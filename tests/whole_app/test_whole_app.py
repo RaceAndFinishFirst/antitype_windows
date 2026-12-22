@@ -67,7 +67,7 @@ class WholeApp(WholeAppTest):
 
     def test_interrupt_button_silences_the_reply_and_stops_the_model(self):
         self.open_app()
-        self.ollama.reply = reply_of(25)
+        self.ollama.reply, self.ollama.pause = reply_of(25), 0.5  # still writing when interrupted
         self.ask("Hello there")
         wait_until(lambda: 2 in self.sentences_heard(), "the second sentence")
         self.page.locator("#stop").click()
@@ -75,6 +75,7 @@ class WholeApp(WholeAppTest):
         expect(self.page.locator(".message.assistant.interrupted")).to_be_visible()
         self.expect_state("Ready")
         self.assertTrue(self.ollama.cut_off.wait(5), "The model kept writing after the interruption")
+        self.assertEqual(self.ollama.finished, 0)
         self.page.wait_for_timeout(1500)
         self.assertEqual([s for s in self.sounds() if s["at"] > clicked + 300], [])
 
@@ -84,7 +85,6 @@ class WholeApp(WholeAppTest):
         wait_until(lambda: len(self.ollama.prompts) == 2, "the next question")
         remembered = self.ollama.prompts[1][2]
         self.assertEqual((remembered["role"], remembered["content"]), ("assistant", "".join(reply_of(2)).strip()))
-        self.assertEqual(self.ollama.finished, 0)
 
     def test_hands_free_conversation_with_talking_over_the_reply(self):
         # The first reply lasts over 30 seconds, so the second question is spoken during it.

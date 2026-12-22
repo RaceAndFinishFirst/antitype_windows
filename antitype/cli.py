@@ -443,7 +443,7 @@ def _cmd_serve(host: str, port: int, config_path: Path | None = None) -> int:
         print(f"OBS /stage URL:   http://{host}:{actual_port}/stage?k={auth_token}")
         print(f"Local /phone URL: http://{host}:{actual_port}/phone?k={auth_token}")
         print(
-            f"iPhone HTTPS tip: tailscale serve https / http://{host}:{actual_port}  (private, recommended)\n"
+            f"Remote caller HTTPS tip: tailscale serve https / http://{host}:{actual_port}  (private, recommended)\n"
             f"                  or: cloudflared tunnel --url http://{host}:{actual_port}  (public URL; requires ?k= token)"
         )
         try:
@@ -1098,7 +1098,7 @@ def _cmd_spawn(
                 print(f"Interactive PC:   http://127.0.0.1:{actual_port}/stage?k={auth_token}&mic=1")
                 print(f"Local /phone URL: http://127.0.0.1:{actual_port}/phone?k={auth_token}")
                 print(
-                    f"iPhone HTTPS tip: tailscale serve https / http://127.0.0.1:{actual_port}  (private, recommended)\n"
+                    f"Remote caller HTTPS tip: tailscale serve https / http://127.0.0.1:{actual_port}  (private, recommended)\n"
                     f"                  or: cloudflared tunnel --url http://127.0.0.1:{actual_port}  (public URL; requires ?k= token)\n"
                 )
 
@@ -1227,7 +1227,7 @@ def _build_parser() -> argparse.ArgumentParser:
     serve_p = sub.add_parser(
         "serve",
         parents=[config_parent],
-        help="Serve /stage (OBS), /phone (iPhone), and /api/token.",
+        help="Serve /stage (OBS), /phone (remote caller), and /api/token.",
     )
     serve_p.add_argument("--host", default="127.0.0.1", help="Bind host (default: 127.0.0.1).")
     serve_p.add_argument("--port", type=int, default=8787, help="Bind port (default: 8787).")

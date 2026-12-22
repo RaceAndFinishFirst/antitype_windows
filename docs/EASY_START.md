@@ -28,7 +28,7 @@ The robot's eyes are green when Antitype is running, yellow while it starts, gre
 - **Open log folder**, for when something goes wrong
 - **Quit**, which also closes the language model and frees the graphics card
 
-Phone access is off until you switch it on under **Extras**, and needs the steps in [PHONE.md](../PHONE.md) first. The cloned voice and the lifelike face need an NVIDIA card and several GB more.
+**Global Connect** is off until you enable it under **Extras**. Follow the [remote calling setup](../PHONE.md) first. The cloned voice and the lifelike face need an NVIDIA card and several GB more.
 
 Changing a voice or an extra restarts Antitype, which clears the current conversation.
 

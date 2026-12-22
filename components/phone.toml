@@ -1,6 +1,6 @@
-title = "Phone access"
-description = "Talk to Antitype from your own iPhone through Tailscale. See PHONE.md."
+title = "Global Connect"
+description = "Talk to Antitype from your own phone, tablet or computer through Tailscale. See PHONE.md."
 sensitive = true
-warning = "This lets your own phone reach Antitype through your private Tailscale network. A phone must be signed in to your Tailscale account and paired with a code from this PC. Set up Tailscale first: see PHONE.md in the Antitype folder."
-serve_args = ["--phone"]
-announce = "Phone:"
+warning = "This lets your own devices reach Antitype through your private Tailscale network. Each device must be signed in to your Tailscale account and paired with a code from this PC. Set up Tailscale first: see PHONE.md in the Antitype folder."
+serve_args = ["--connect"]
+announce = "Connect:"

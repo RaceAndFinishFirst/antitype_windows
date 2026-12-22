@@ -1,80 +1,121 @@
-# Antitype
+<p align="center">
+  <img src="docs/media/antitype-windows.svg" alt="Antitype Windows — Your AI. Your hardware. Your choices." width="100%">
+</p>
 
-**A live AI clone with your face, voice, and computer.**
+# Antitype Windows
 
-Spawn a clone of yourself, give it a task to work on, hand over your computer, and call it from your phone.
+**A modular, Windows-first implementation of Antitype: an interactive AI clone with a voice, a face, a memory and an optional connection to your computer.**
 
-https://github.com/user-attachments/assets/04f800ae-2382-404c-a758-7063b24bd3f9
+Choose how and where each part runs. Start with a free local conversation, add an authorized cloned voice and animated face, or connect to your assistant remotely using **Global Connect**. Hosted providers and hybrid configurations are part of the roadmap.
 
-# Features
+> **Development status:** the local Windows version is active and usable on the reference NVIDIA RTX 3060 (12 GB). The hosted Windows prototype has not completed an end-to-end run. The unified provider profile screen is a design goal, not an available feature yet.
 
-* **Live avatar:** Antitype uploads a single photo of you to Anam for the live clone video stream
-* **Local voice:** Qwen3-TTS runs as a local model on Apple Silicon MLX with your voice
-* **Computer use:** The clone uses your mouse and keyboard asynchronously and autonomously
-* **Video calls:** Start a video call with the clone from your phone or computer via LiveKit
-* **Brain and eyes:** Use Sonnet 5.5 via the Claude API to track tasks and inspect the computer screen
-* **Safety and privacy:** Antitype has a kill switch, configrable blocked apps, and token authentication
+[Quick start](#quick-start) · [Capabilities](#capabilities) · [Architecture](#modular-architecture) · [Roadmap](docs/ROADMAP.md) · [Developer guide](docs/PROJECT_GUIDE.md)
 
-> The full version, including computer use, is for macOS. There are also two Windows versions, described below.
+## Choose your deployment profile
 
-## Windows (NVIDIA RTX 3060, 12 GB)
+| | Free local | Free-tier cloud | Premium cloud |
+|---|---|---|---|
+| **Where inference runs** | Your Windows PC | Configurable hosted free-tier provider(s) | Configurable paid hosted provider(s) |
+| **Recurring AI API cost** | None for local inference | Subject to availability, limits and provider terms | Usage or subscription fees may apply |
+| **Internet** | Initial downloads; optional remote connectivity | Required for hosted modules | Required for hosted modules |
+| **Privacy** | Models and conversation operate on the PC | Only explicitly selected modules send data | Only explicitly selected modules send data |
+| **Status** | **Available** | **Planned** | **Experimental cloud port; unified profile planned** |
 
-This fork adds two Windows versions. Computer control is written for both, but it is experimental and off by default: see [HANDS_WINDOWS.md](HANDS_WINDOWS.md).
+The local profile is the default. A future hybrid configuration can keep sensitive modules on-device while opting into specific hosted capabilities. Free-tier services are never assumed to be unlimited or guaranteed.
 
-| Version | What it does | Guide |
+## Capabilities
+
+| Module | Available today | Next |
 |---|---|---|
-| **Local** | Runs entirely on your PC, with no accounts or API keys. Spoken conversation you can interrupt, with an animated robot or a talking face made from a photo. | [LOCAL.md](LOCAL.md) |
-| **Cloud** | The original app with your face and voice, using Claude, Anam and LiveKit. Not yet run end to end on Windows. | [WINDOWS.md](WINDOWS.md) |
+| Conversation | Local Ollama/Qwen3, streaming text and interruptible speech | Provider interface, faster opening replies and more model choices |
+| Speech recognition | Whisper Small; optional Sherpa live captions | Tune live conversation and echo handling with real microphones |
+| Voice | Windows SAPI, Flite, Kokoro, Qwen voice cloning or text only | Real authorized voice validation and quality/latency controls |
+| Avatar | Animated robot or optional local talking face | Validate real photos, lip sync and voice/face performance |
+| Personality and memory | Private local persona and saved memory | Reduce invented details; improve memory controls and visibility |
+| Global Connect | Paired HTTPS browser calling over private Tailscale | Real-device tests, installable browser experience and optional transport adapters |
+| Computer control | Experimental, command line, disabled by default; confirmation required | Reliability and safety testing before any broader interaction |
+| Filming | Watch-only stage for OBS | End-to-end OBS and lip-sync validation |
+| Installation | Double-click installer, tray extras and updater | Finish manual tray checks and improve onboarding |
 
-**To install the local version, download the ZIP, extract it and double-click `Antitype.cmd`.** See [Easy start](docs/EASY_START.md).
+Modules are optional where indicated. Do not enable computer control for an unattended or remote caller.
 
-Start with the [project guide](docs/PROJECT_GUIDE.md) for setup, test results, what is still open, and how changes get checked and merged. The rest of this page covers the original macOS app.
+## Quick start
 
-## Prerequisites
+1. Download the repository ZIP from **Code → Download ZIP**, extract it on your Windows PC, then double-click `Antitype.cmd`.
+2. Follow the setup prompts. The installer stages Python 3.12, Ollama and missing models; a first install requires internet access and several GB of space.
+3. Open Antitype from the system tray. Select a voice and optional extras, then start talking or typing in the browser.
 
-- macOS on Apple Silicon + [`uv`](https://docs.astral.sh/uv/) (Python 3.12 auto-managed by `uv`)
-- API keys for **LiveKit Cloud**, **Anam**, and **Anthropic**
-- Optional, for the `snap-avatar` command: `ffmpeg` (`brew install ffmpeg`)
-- For desktop control & kill-switch: enable your Terminal in **System Settings → Privacy & Security** under **Screen & System Audio Recording**, **Accessibility**, and **Input Monitoring**
+You can also install and start from PowerShell:
 
-## Quickstart
-
-```bash
-# 1. Install all dependencies (Python 3.12 + voice + LiveKit/Anam/Anthropic + macOS Quartz)
-uv sync
-
-# 2. Configure credentials
-# 
-# Fill in LIVEKIT_URL, LIVEKIT_API_KEY, LIVEKIT_API_SECRET, ANTHROPIC_API_KEY, ANAM_API_KEY
-# Optionally set [avatar].avatar_id in antitype.toml (or ANAM_AVATAR_ID in .env)
-cp .env.example .env
-
-# 3. Add an 8-12s mono 24 kHz declarative voice sample + exact literal transcript:
-#    data/voice_ref.wav  and  data/voice_ref.txt
-
-# 4. Pre-download local MLX voice/STT models + Silero VAD
-uv run antitype prefetch
-
-# 5. Verify setup, audio format, model cache & macOS permissions
-uv run antitype onboard
-
-# 6. Optional: Snap a live webcam photo to create a custom Anam avatar on the fly
-uv run antitype snap-avatar --list-cameras
-uv run antitype snap-avatar --camera 0
-
-# 7. Benchmark local voice cloning
-uv run antitype test-voice
-
-# 8. Spawn the full clone
-uv run antitype spawn --task "Open TextEdit and draft a short coffee-break summary"
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\setup-local-windows.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Preload
 ```
 
-## Interactive Mac & iPhone Setup
-- **Interactive Mac Browser (`/stage?mic=1`):** Open `http://127.0.0.1:8787/stage?k=<token>&mic=1` on your Mac to watch the avatar/HUD and talk in one tab using the **Talk (M)** pill (or press `M`), with no HTTPS tunnel required.
-- **iPhone Safari (`/phone`):** iOS Safari requires HTTPS for `getUserMedia()`. Expose port `8787` privately to your own devices with `tailscale serve https / http://127.0.0.1:8787` (recommended), or use `cloudflared tunnel --url http://127.0.0.1:8787` (keep the `?k=<token>` URL private and stop the tunnel after your session). Open `<https-url>/phone?k=<token>` and tap **Call Clone**.
-- **Other LiveKit Clients:** Any non-agent participant that publishes microphone audio to the active LiveKit room (such as LiveKit Agents Playground or LiveKit SIP) is automatically linked as the active voice caller.
+The local page is at `http://127.0.0.1:8790`.
 
-## Safety
-- `/api/token` requires the per-session bearer/query token (`?k=<token>` or `ANTITYPE_WEB_TOKEN`) and is locked to the active LiveKit room. Never share tunnel URLs with `?k=` publicly while desktop control is enabled.
-- Press **`Cmd+Shift+Esc`** anywhere on macOS to immediately halt all desktop input (runs on an independent Quartz OS thread outside `asyncio`).
-- Apps listed in `[safety].blocked_apps` in `antitype.toml` (e.g. `1Password`, `Keychain Access`) are refused automatically for both desktop input and screen capture.
+- **[Easy start](docs/EASY_START.md)** — installation, tray, updates.
+- **[Local setup](LOCAL.md)** — profiles, settings and troubleshooting.
+- **[Personal voice and face](FACE_LOCAL.md)** — animated face; see [local voice settings](LOCAL.md) for an authorized voice recording.
+- **[Global Connect](PHONE.md)** — use your other devices as a microphone, speaker and avatar display.
+
+## Modular architecture
+
+The goal is to separate the conversation loop from its interchangeable providers. Every local component that can run on the PC should be able to do so without a hosted AI service.
+
+```mermaid
+flowchart LR
+    UI["Local browser / Global Connect"] --> STT["Speech input / captions"]
+    STT --> CORE["Conversation engine"]
+    CORE <--> MEM["Local personality & memory"]
+    CORE --> BRAIN["Language model provider"]
+    BRAIN --> CORE
+    CORE --> VOICE["Voice provider"]
+    VOICE --> FACE["Avatar / audio output"]
+    FACE --> UI
+    CORE -. "Future gated integration" .-> HANDS["Optional confirmed PC control"]
+```
+
+Local components are implemented in `antitype_local/`; the existing hosted prototype is in `antitype/`. Cross-profile provider interfaces, unified configuration and plug-in lifecycle are roadmap items.
+
+<p align="center">
+  <img src="docs/media/module-selector.svg" alt="Proposed modular controls: deployment profile, speech, model, voice, avatar, Global Connect, and computer control" width="100%">
+</p>
+
+*Illustrative concept for the future module selector, not a screenshot of the current release. Current options are available through tray menus, configuration and launch flags.*
+
+## Performance and validation
+
+Reference hardware: Windows, NVIDIA RTX 3060 (12 GB VRAM), Intel Core i7-12700.
+
+| Measured capability | Results reported on the reference PC |
+|---|---|
+| Warm streamed response (Kokoro) | ~3.1–3.8 s after end of speech in later runs; earlier run ~2.2 s |
+| Warm cloned voice response | ~3.2–4.9 s after end of speech using a synthetic reference recording |
+| Local talking face with Kokoro | 62 frames/s in a measured test, above 25 frames/s playback target |
+| Automated Windows checks | PR checks, browser integration, installer/recovery and network-blocked local smoke tests |
+
+See [validation and methods](VALIDATION_WINDOWS.md) for test details. Actual performance depends on models, hardware and workload. Real microphones, a person's authorized voice and photo, real remote calls, OBS, and fully offline runs of every optional model remain to be validated. Not all tests use real models.
+
+## Privacy and safety
+
+- The primary profile runs locally, with conversation memory stored outside GitHub.
+- Global Connect is disabled by default. It requires the owner's private Tailscale connection and a device pairing code; it does not expose computer control.
+- Experimental desktop control must be explicitly enabled and supervised. Read [HANDS_WINDOWS.md](HANDS_WINDOWS.md).
+- Only use voices and images you own or have permission to use. Never commit photos, recordings, transcripts, memories, private machine names, model files, credentials or keys.
+- The local page is not a hardened multi-user server; other local programs may access it. The hosted prototype requires separate security and validation before use.
+
+## Development
+
+- [Roadmap and profiles](docs/ROADMAP.md)
+- [Maintainer project guide](docs/PROJECT_GUIDE.md)
+- [Cloud Windows prototype](WINDOWS.md)
+- [Windows validation](VALIDATION_WINDOWS.md)
+- [Optional module manifests](components/README.md)
+
+Changes should be made on a branch, tested on GitHub's hosted Windows runners and reviewed before merging. Never use a personal computer as a runner for this public repository.
+
+## Credits and license
+
+Antitype Windows builds on the original open-source [antitype project by Dominik Braun](https://github.com/dominikbraun/antitype). This fork focuses on an independent Windows-first modular user experience while preserving the upstream history and license. The project is licensed under [Apache 2.0](LICENSE). Optional models and libraries have their own licensing requirements; review the relevant guides before redistribution.

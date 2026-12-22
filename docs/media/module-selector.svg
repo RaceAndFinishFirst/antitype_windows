@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="500" viewBox="0 0 1200 500" role="img" aria-labelledby="t d">
+<title id="t">Modular configuration concept</title><desc id="d">Conceptual settings screen with deployment radio buttons, local module selections and optional connectivity and computer control switches.</desc>
+<defs><linearGradient id="b" x2="1" y2="1"><stop stop-color="#101d2e"/><stop offset="1" stop-color="#111822"/></linearGradient></defs>
+<rect width="1200" height="500" rx="22" fill="url(#b)"/>
+<g font-family="Segoe UI,Arial,sans-serif">
+<text x="32" y="38" font-size="14" fill="#8fb4c8" font-weight="600" letter-spacing="2">PRODUCT CONCEPT · MODULAR SETTINGS</text>
+<text x="32" y="82" font-size="34" font-weight="700" fill="#f6faff">Configure your assistant</text>
+<text x="32" y="111" fill="#afc0d0" font-size="18">Select a deployment profile, then choose each module.</text>
+<rect x="32" y="136" width="357" height="100" rx="14" fill="#143b3c" stroke="#73ead2" stroke-width="2"/>
+<rect x="421" y="136" width="357" height="100" rx="14" fill="#172535" stroke="#43586d"/>
+<rect x="810" y="136" width="357" height="100" rx="14" fill="#172535" stroke="#43586d"/>
+<g fill="#ecf5fa" font-size="23" font-weight="600"><text x="84" y="175">Free local</text><text x="473" y="175">Free-tier cloud</text><text x="862" y="175">Premium cloud</text></g>
+<g fill="#aec6d7" font-size="16"><text x="84" y="207">On-device inference</text><text x="473" y="207">Planned provider adapters</text><text x="862" y="207">Experimental / planned</text></g>
+<g stroke-width="2"><circle cx="59" cy="168" r="11" fill="none" stroke="#73ead2"/><circle cx="59" cy="168" r="5" fill="#73ead2"/><circle cx="448" cy="168" r="11" fill="none" stroke="#7891a2"/><circle cx="837" cy="168" r="11" fill="none" stroke="#7891a2"/></g>
+<g fill="#172535" stroke="#334e64"><rect x="32" y="258" width="550" height="213" rx="14"/><rect x="600" y="258" width="567" height="213" rx="14"/></g>
+<g fill="#a9c0d0" font-size="13" font-weight="600" letter-spacing="1"><text x="53" y="286">VOICE AND INTELLIGENCE</text><text x="623" y="286">OPTIONAL FEATURES</text></g>
+<g font-size="17" fill="#dce9f2"><text x="53" y="329">Speech recognition</text><text x="53" y="379">Language model</text><text x="53" y="429">Voice synthesis</text><text x="623" y="329">Avatar</text><text x="623" y="379">Global Connect</text><text x="623" y="429">Computer control</text></g>
+<g fill="#0f1b28" stroke="#45637a"><rect x="286" y="302" width="273" height="40" rx="8"/><rect x="286" y="352" width="273" height="40" rx="8"/><rect x="286" y="402" width="273" height="40" rx="8"/><rect x="882" y="302" width="263" height="40" rx="8"/></g>
+<g fill="#edf8fc" font-size="16"><text x="302" y="328">Whisper Small</text><text x="302" y="378">Ollama · Qwen3</text><text x="302" y="428">Kokoro</text><text x="898" y="328">Animated robot</text></g>
+<g stroke="#8db3c8" stroke-width="2" fill="none"><path d="m531 318 6 6 6-6m-12 50 6 6 6-6m-12 50 6 6 6-6m584-100 6 6 6-6"/></g>
+<g fill="#344757"><rect x="1090" y="357" width="55" height="28" rx="14"/><rect x="1090" y="407" width="55" height="28" rx="14"/></g>
+<g fill="#a5b8c7"><circle cx="1105" cy="371" r="10"/><circle cx="1105" cy="421" r="10"/></g>
+<g font-size="14" fill="#aac0ce" text-anchor="end"><text x="1077" y="377">Off</text><text x="1077" y="427">Off · supervised only</text></g>
+</g>
+</svg>

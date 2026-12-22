@@ -1,4 +1,4 @@
-param([ValidateSet('system','qwen','flite','kokoro','off')][string]$Voice='system',[switch]$Smoke,[string]$Model,[switch]$NoBrowser,[switch]$SyntheticAudio,[ValidateSet('whisper','sherpa')][string]$Preview,[switch]$Preload,[switch]$Face,[switch]$Phone,[switch]$PairPhone)
+param([ValidateSet('system','qwen','flite','kokoro','off')][string]$Voice='system',[switch]$Smoke,[string]$Model,[switch]$NoBrowser,[switch]$SyntheticAudio,[ValidateSet('whisper','sherpa')][string]$Preview,[switch]$Preload,[switch]$Face,[Alias("Connect")][switch]$Phone,[Alias("PairConnect")][switch]$PairPhone)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 if ($Smoke -and $NoBrowser) { throw '-NoBrowser is only used for normal server launch.' }
@@ -19,8 +19,8 @@ try {
     if ($Preview) { $arguments += @('--preview', $Preview) }
     if ($Preload) { $arguments += '--preload-brain' }
     if ($Face) { $arguments += '--face' }
-    if ($Phone) { $arguments += '--phone' }
-    if ($PairPhone) { $arguments += '--pair-phone' }
+    if ($Phone) { $arguments += '--connect' }
+    if ($PairPhone) { $arguments += '--pair-connect' }
     & $python @arguments
     $result = $LASTEXITCODE
 } finally { Stop-LocalOllama -Process $worker }

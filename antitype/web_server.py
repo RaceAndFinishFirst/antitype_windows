@@ -1,4 +1,4 @@
-"""Lightweight aiohttp server for /stage (OBS), /phone (iPhone HTTPS), and /api/token."""
+"""Lightweight aiohttp server for /stage (OBS), /phone (remote caller over HTTPS), and /api/token."""
 
 from __future__ import annotations
 
@@ -90,7 +90,7 @@ def create_web_app(
         suffix = uuid.uuid4().hex[:6]
         if role == "phone":
             identity = f"phone-{suffix}"
-            name = "iPhone Caller"
+            name = "Remote Caller"
             grants = lk_api.VideoGrants(
                 room_join=True,
                 room=room,

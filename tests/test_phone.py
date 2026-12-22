@@ -1,4 +1,4 @@
-"""Phone access: who may connect, what they can reach, and that it stays off by default."""
+"""Global Connect: who may connect, what they can reach, and that it stays off by default."""
 import json
 from pathlib import Path
 import tempfile
@@ -75,7 +75,7 @@ class PhoneHttpTests(PhoneCase):
     def test_unpaired_phone_sees_only_the_pairing_page(self):
         status, body, _ = self.request("/")
         self.assertEqual(status, 200)
-        self.assertIn(b"Pair this phone", body)
+        self.assertIn(b"Pair this device", body)
         self.assertNotIn(self.server.token.encode(), body)
         self.assertEqual(self.request("/pair.js")[0], 200)
         for path, sent in (("/api/status", None), ("/app.js", None), ("/api/turn/stream", {"message": "Hi", "turn_id": "a"})):
@@ -201,6 +201,8 @@ class LaunchTests(unittest.TestCase):
         self.serve().assert_not_called()
         self.assertFalse(self.serve("--phone").call_args.kwargs["new_phone"])
         self.assertTrue(self.serve("--pair-phone").call_args.kwargs["new_phone"])
+        self.assertFalse(self.serve("--connect").call_args.kwargs["new_phone"])
+        self.assertTrue(self.serve("--pair-connect").call_args.kwargs["new_phone"])
 
 
 if __name__ == "__main__":

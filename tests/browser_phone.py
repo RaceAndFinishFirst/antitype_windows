@@ -1,8 +1,9 @@
-"""Optional real-browser test of phone access: pair, call, talk, interrupt, hang up.
+"""Optional real-browser test of Global Connect: pair, call, talk, interrupt, hang up.
 
 Needs openssl, Playwright and its Chromium, or set ANTITYPE_CHROMIUM. A small
 HTTPS proxy stands in for Tailscale Serve, and the models are stand-ins too.
-It emulates an iPhone's screen in Chromium, which is not the same as Safari.
+Run with ANTITYPE_CONNECT_DESKTOP=1 for desktop geometry; default is a generic touch viewport.
+Both use Chromium and are not tests of real mobile hardware.
 Run: python tests/browser_phone.py
 """
 import array
@@ -114,7 +115,9 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
         "--no-sandbox", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--no-proxy-server",
         f"--use-file-for-fake-audio-capture={root/'microphone.wav'}%noloop", "--enable-unsafe-swiftshader", "--mute-audio",
         f"--host-resolver-rules=MAP {NAME} 127.0.0.1"])
-    context = browser.new_context(**p.devices["iPhone 15"], ignore_https_errors=True, permissions=["microphone"])
+    device = {"viewport": {"width": 1280, "height": 800}} if os.environ.get("ANTITYPE_CONNECT_DESKTOP") == "1" else {
+        "viewport": {"width": 393, "height": 659}, "device_scale_factor": 3, "is_mobile": True, "has_touch": True}
+    context = browser.new_context(**device, ignore_https_errors=True, permissions=["microphone"])
     page = context.new_page()
     errors, remote = [], []
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -127,6 +130,7 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
             page.screenshot(path=str(Path(shots)/f"{name}.png"))
 
     page.goto(server.origin)
+    page.get_by_role("heading", name="Pair this device").wait_for(timeout=5000)
     page.locator("#code").fill("000000" if pairing.code != "000000" else "111111")
     page.get_by_role("button", name="Pair").click()
     page.get_by_text("That code is not right").wait_for(timeout=5000)
@@ -134,6 +138,7 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
     page.locator("#code").fill(pairing.code)
     page.get_by_role("button", name="Pair").click()
 
+    assert page.title() == "Global Connect"
     call = page.locator("#call")
     page.locator("#call", has_text="Call").wait_for(timeout=5000)
     shoot("ready")
@@ -156,7 +161,7 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
     shoot("ended")
 
     page.locator("summary").click()
-    page.locator("#message").fill("Typed on the phone")
+    page.locator("#message").fill("Typed remotely")
     page.locator("#send").click()
     page.locator("#state", has_text="Speaking").wait_for(timeout=10000)
     shoot("typed")
@@ -173,4 +178,4 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
     server.shutdown()
     server.server_close()
     main.server_close()
-print("Phone browser test passed.")
+print("Global Connect browser test passed.")

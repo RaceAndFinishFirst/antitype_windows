@@ -1,6 +1,8 @@
 (() => {
   const $ = id => document.getElementById(id), dialog = $('clone-setup');
   const token = document.querySelector('meta[name="local-token"]').content, recorder = window.cloneCapture;
+  const remote = document.body.classList.contains('phone'), remoteStatus = '/api/clone/remote/status';
+  let session=0, permissionTimer=0, permission=null, permissionBusy=false, polling=false;
   const passages = [
     "Every morning I take a moment to think about what matters most. I enjoy learning new things, meeting people, and finding better ways to solve everyday problems.",
     "A few clouds floated above the quiet town. As the sun came out, we walked down to the river, talked about our plans, and watched the water.",
@@ -25,6 +27,16 @@
     $('clone-save-photo').disabled=!idle||!loaded||!photo||!$('clone-photo-consent').checked;
     $('clone-close').disabled=saving;
     playback.inert=!idle;
+    $('clone-grid').hidden=remote&&!loaded;
+    $('clone-remote-grant').disabled=permissionBusy||polling||!permission?.connected;
+    $('clone-remote-revoke').disabled=permissionBusy||polling||!permission?.remaining_seconds;
+    $('clone-remote-unlock').disabled=permissionBusy||polling||!permission?.available||!/^\d{6}$/.test($('clone-training-code').value);
+    $('clone-remote-end').hidden=!permission?.unlocked;
+    $('clone-remote-end').disabled=permissionBusy||polling||saving;
+    $('clone-remote-unlock').hidden=!!permission?.unlocked;
+    $('clone-training-code').hidden=!!permission?.unlocked;
+    $('clone-remote-device').hidden=!remote;
+    $('clone-remote-host').hidden=remote;
   }
   function showStored(data){
     for(const kind of ['voice','photo']){
@@ -34,7 +46,7 @@
   }
   async function api(route,body){
     const response=await fetch(route,{signal:AbortSignal.timeout(15000),headers:{'X-Local-Token':token,...(body?{'Content-Type':'application/json'}:{})},...(body?{method:'POST',body:JSON.stringify(body)}:{})});
-    const data=await response.json();if(!response.ok)throw new Error(data.error||'Local setup request failed.');return data;
+    const data=await response.json();if(!response.ok){const err=new Error(data.error||'Local setup request failed.');err.status=response.status;throw err;}return data;
   }
   function clearVoice(){
     voice='';playback.pause();playback.removeAttribute('src');playback.load();playback.hidden=true;
@@ -55,21 +67,89 @@
     if(capture){clearTimeout(capture.timer);if(capture.input)recorder.release(capture.input);capture=null;}
   }
   function discard(){
+    session++;clearTimeout(permissionTimer);permission=null;permissionBusy=false;polling=false;
+    $('clone-training-code').value='';$('clone-remote-code').textContent='';$('clone-remote-code').hidden=true;
+    $('clone-remote-host-status').textContent='';$('clone-remote-device-status').textContent='';
     generation++;stopCapture();stopCamera();clearVoice();clearPhoto();mode='';loaded=false;
     $('clone-passage').value='0';transcript.value=passages[0];$('clone-voice-saved').textContent='Checking…';$('clone-photo-saved').textContent='Checking…';
     $('clone-photo-file').value='';note('voice','');note('photo','');controls();
   }
+  function endCaptures(){
+    generation++;stopCapture();stopCamera();clearVoice();clearPhoto();loaded=false;mode='';controls();
+  }
+  function renderPermission(data){
+    permission=data;
+    const seconds=data.remaining_seconds||0, minutes=Math.ceil(seconds/60);
+    if(remote){
+      const wasUnlocked=loaded;
+      if(wasUnlocked&&!data.unlocked)endCaptures();
+      $('clone-remote-device-status').textContent=data.unlocked
+        ? 'Training unlocked on this device for up to '+minutes+' min. Saves replace the host’s references.'
+        : data.available?'Enter the training code from the PC.':'Training is locked. Generate a new training code on the Windows PC.';
+    }else{
+      $('clone-remote-code').textContent=data.code||'';$('clone-remote-code').hidden=!data.code;
+      $('clone-remote-host-status').textContent=!data.connected?'Enable Global Connect in the Windows tray first.':
+        data.claimed?'Training unlocked on one paired device for up to '+minutes+' min. Revoke access when done.':
+        seconds?'Code expires in about '+minutes+' min. Enter it on the paired phone.':'Remote training is off.';
+    }
+    controls();
+  }
+  async function refreshPermission(id,load=true){
+    if(id!==session||permissionBusy||polling||!dialog.open)return;
+    polling=true;controls();
+    try{
+      const data=await api(remoteStatus);
+      if(id!==session||!dialog.open)return;
+      renderPermission(data);
+      if(remote&&data.unlocked&&!loaded&&load){
+        const refs=await api('/api/clone/status');
+        if(id!==session||!dialog.open)return;
+        showStored(refs);loaded=true;controls();
+      }
+    }catch(err){if(id===session){
+      if(remote){endCaptures();permission=null;$('clone-remote-device-status').textContent=err.message;}
+      else $('clone-remote-host-status').textContent=err.message;
+      controls();
+    }}
+    finally{if(id===session){polling=false;controls();clearTimeout(permissionTimer);if(dialog.open)permissionTimer=setTimeout(()=>refreshPermission(id),5000);}}
+  }
+  async function permissionAction(route,body){
+    if(permissionBusy||saving||polling)return;
+    const id=session;permissionBusy=true;controls();
+    const status=$(remote?'clone-remote-device-status':'clone-remote-host-status');
+    try{
+      const data=await api(route,body);
+      if(id!==session||!dialog.open)return;
+      $('clone-training-code').value='';
+      renderPermission(data);
+      if(remote&&data.unlocked){
+        const refs=await api('/api/clone/status');
+        if(id!==session||!dialog.open)return;
+        showStored(refs);loaded=true;
+      }
+    }catch(err){if(id===session){status.textContent=err.message;}}
+    finally{if(id===session){permissionBusy=false;controls();clearTimeout(permissionTimer);permissionTimer=setTimeout(()=>refreshPermission(id),5000);}}
+  }
+  $('clone-remote-grant').addEventListener('click',()=>permissionAction('/api/clone/remote/grant',{}));
+  $('clone-remote-revoke').addEventListener('click',()=>permissionAction('/api/clone/remote/revoke',{}));
+  $('clone-remote-unlock').addEventListener('click',()=>permissionAction('/api/clone/remote/unlock',{code:$('clone-training-code').value}));
+  $('clone-remote-end').addEventListener('click',()=>permissionAction('/api/clone/remote/end',{}));
+  $('clone-training-code').addEventListener('input',controls);
   $('clone-setup-open').addEventListener('click',async()=>{
     if(!recorder.available()||dialog.open)return;
-    discard();const id=generation;dialog.showModal();
-    try{const data=await api('/api/clone/status');if(id!==generation)return;showStored(data);loaded=true;}
-    catch(err){if(id===generation){note('voice',err.message,true);note('photo',err.message,true);}}
-    finally{if(id===generation)controls();}
+    discard();const id=session;dialog.showModal();
+    if(!remote){
+      try{const data=await api('/api/clone/status');if(id!==session)return;showStored(data);loaded=true;}
+      catch(err){if(id===session){note('voice',err.message,true);note('photo',err.message,true);}}
+      finally{if(id===session)controls();}
+    }
+    void refreshPermission(id);
   });
   $('clone-close').addEventListener('click',()=>{if(!saving)dialog.close();});
   dialog.addEventListener('cancel',event=>{if(saving)event.preventDefault();});
   dialog.addEventListener('close',discard);
   window.addEventListener('pagehide',discard);
+  document.addEventListener('visibilitychange',()=>{if(remote&&document.hidden&&dialog.open&&!saving)dialog.close();});
   $('clone-passage').addEventListener('change',()=>{transcript.value=passages[Number($('clone-passage').value)];controls();});
   transcript.value=passages[0];
   for(const id of ['clone-transcript','clone-voice-consent','clone-photo-consent'])$(id).addEventListener('input',controls);
@@ -94,7 +174,7 @@
     finally{if(capture===rec){stopCapture();mode='';$('clone-level').value=0;controls();}}
   }
   $('clone-record').addEventListener('click',async()=>{
-    if(mode||saving||!recorder.available())return;
+    if(mode||saving||!loaded||!recorder.available())return;
     clearVoice();mode='mic-opening';controls();note('voice','Allow microphone access to begin.');
     const rec={chunks:[],frames:0,rate:0,input:null,stopping:false,timer:0};capture=rec;
     try{
@@ -129,7 +209,7 @@
     note('photo','Check the portrait before saving. You can take another or choose a different picture.');
   }
   $('clone-open-camera').addEventListener('click',async()=>{
-    if(mode||saving)return;
+    if(mode||saving||!loaded)return;
     mode='camera-opening';controls();note('photo','Allow camera access to begin.');
     playback.pause();const id=++generation;
     try{
@@ -151,7 +231,7 @@
     stopCamera();controls();
   });
   $('clone-photo-file').addEventListener('change',async event=>{
-    const file=event.target.files[0];event.target.value='';if(!file||mode||saving)return;
+    const file=event.target.files[0];event.target.value='';if(!file||mode||saving||!loaded)return;
     mode='photo-loading';controls();playback.pause();const id=++generation;let bitmap;
     try{
       if(file.size>20_000_000)throw new Error('Choose a picture smaller than 20 MB.');
@@ -169,7 +249,7 @@
       const data=await api('/api/clone/'+kind,body);showStored(data);
       if(kind==='voice'){clearVoice();note(kind,'Voice saved. Select Qwen in the tray or restart if already selected.');}
       else{clearPhoto();note(kind,'Portrait saved. Enable Lifelike face in Extras or restart if already enabled.');}
-    }catch(err){note(kind,err.message,true);}
+    }catch(err){note(kind,err.message,true);if(remote&&err.status===403){endCaptures();$('clone-remote-device-status').textContent=err.message;}}
     finally{saving=false;controls();}
   }
   $('clone-save-voice').addEventListener('click',()=>save('voice'));

@@ -1,4 +1,4 @@
-"""Optional real-browser test of Global Connect: pair, call, talk, interrupt, hang up.
+"""Optional real-browser test of Global Connect: pair, call, talk, interrupt, hang up, and authorize enrollment.
 
 Needs openssl, Playwright and its Chromium, or set ANTITYPE_CHROMIUM. A small
 HTTPS proxy stands in for Tailscale Serve, and the models are stand-ins too.
@@ -93,6 +93,7 @@ def stand_in_for_tailscale(listener, tls, port):
 
 with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
     root = Path(folder)
+    os.environ["LOCALAPPDATA"] = str(root/"private")
     subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", f"/CN={NAME}",
                     "-keyout", str(root/"key.pem"), "-out", str(root/"cert.pem")], check=True, capture_output=True)
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -106,6 +107,7 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
     main = LocalServer(conversation, port=0)
     pairing = Pairing(root/"data"/"phone-paired.json")
     server = PhoneServer(main, Access(host, OWNER, None), pairing, 0)
+    threading.Thread(target=main.serve_forever, daemon=True).start()
     threading.Thread(target=server.serve_forever, daemon=True).start()
     threading.Thread(target=stand_in_for_tailscale, args=(listener, tls, server.server_port), daemon=True).start()
 
@@ -117,7 +119,7 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
         f"--host-resolver-rules=MAP {NAME} 127.0.0.1"])
     device = {"viewport": {"width": 1280, "height": 800}} if os.environ.get("ANTITYPE_CONNECT_DESKTOP") == "1" else {
         "viewport": {"width": 393, "height": 659}, "device_scale_factor": 3, "is_mobile": True, "has_touch": True}
-    context = browser.new_context(**device, ignore_https_errors=True, permissions=["microphone"])
+    context = browser.new_context(**device, ignore_https_errors=True, permissions=["microphone", "camera"])
     page = context.new_page()
     errors, remote = [], []
     page.on("pageerror", lambda e: errors.append(str(e)))
@@ -172,10 +174,36 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
     with page.expect_navigation(timeout=5000):
         page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     assert page.locator('meta[name="local-token"]').get_attribute("content") == "restarted"
+    # Clone setup is visible after pairing, but capture requires host approval.
+    host_page = context.new_page()
+    host_page.goto(main.origin)
+    host_page.locator("#clone-setup-open").click()
+    host_page.locator("#clone-remote-grant").click()
+    host_page.locator("#clone-remote-code").wait_for(state="visible")
+    training_code = host_page.locator("#clone-remote-code").inner_text()
+    host_page.close()
+    page.bring_to_front()
+    page.locator("#clone-setup-open").click()
+    page.locator("#clone-remote-device").wait_for(state="visible")
+    assert not page.locator("#clone-grid").is_visible()
+    page.locator("#clone-training-code").fill(training_code)
+    page.locator("#clone-remote-unlock").click()
+    page.locator("#clone-grid").wait_for(state="visible")
+    page.locator("#clone-open-camera").click()
+    page.wait_for_function("!document.getElementById('clone-take-photo').disabled")
+    page.locator("#clone-take-photo").click()
+    page.locator("#clone-photo-preview").wait_for(state="visible")
+    page.locator("#clone-photo-consent").check()
+    page.locator("#clone-save-photo").click()
+    page.locator("#clone-photo-saved", has_text="Saved on PC").wait_for()
+    assert (root/"private"/"Antitype"/"face.jpg").read_bytes().startswith(b"\xff\xd8")
+    page.locator("#clone-remote-end").click()
+    page.locator("#clone-grid").wait_for(state="hidden")
     assert not errors and not remote, (errors, remote)
     browser.close()
     listener.close()
     server.shutdown()
     server.server_close()
+    main.shutdown()
     main.server_close()
 print("Global Connect browser test passed.")

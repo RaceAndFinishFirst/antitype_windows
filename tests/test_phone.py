@@ -1,5 +1,6 @@
 """Global Connect: who may connect, what they can reach, and that it stays off by default."""
 import json
+import os
 from pathlib import Path
 import tempfile
 import threading
@@ -8,11 +9,12 @@ from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
-from antitype_local import __main__ as cli, phone
+from antitype_local import __main__ as cli, phone, remote_enrollment
 from antitype_local.audio import pcm_wav
 from antitype_local.config import LocalConfig
 from antitype_local.runtime import Conversation
 from antitype_local.server import LocalServer
+from test_clone_setup import voice as sample_voice, jpeg
 
 HOST = "my-pc.tail1234.ts.net:9443"
 OWNER = "owner@example.com"
@@ -121,7 +123,7 @@ class PhoneHttpTests(PhoneCase):
 
     def test_other_routes_are_closed(self):
         cookie, _ = self.pair()
-        for path, body in (("/api/turn", {"message": "Hi"}), ("/api/persona", {}), ("/api/memory/clear", {}), ("/api/personal", None), ("/api/clone/status", None), ("/api/clone/voice", {}), ("/api/clone/photo", {}), ("/../phone.py", None)):
+        for path, body in (("/api/turn", {"message": "Hi"}), ("/api/persona", {}), ("/api/memory/clear", {}), ("/api/personal", None), ("/api/clone/remote/grant", {}), ("/api/clone/remote/revoke", {}), ("/../phone.py", None)):
             self.assertEqual(self.request(path, body, cookie=cookie)[0], 404, path)
 
     def test_code_works_once_and_guessing_closes_pairing(self):
@@ -146,6 +148,110 @@ class PhoneHttpTests(PhoneCase):
         self.store.write_text('{"broken": 1}', encoding="utf-8")
         with self.assertRaisesRegex(RuntimeError, "damaged"):
             phone.Pairing(self.store)
+
+
+class RemoteEnrollmentTests(PhoneCase):
+    def setUp(self):
+        super().setUp()
+        private = patch.dict(os.environ, {"LOCALAPPDATA": str(self.root / "private")})
+        private.start(); self.addCleanup(private.stop)
+        threading.Thread(target=self.main.serve_forever, daemon=True).start()
+        self.addCleanup(self.main.shutdown)
+
+    def local(self, route, body=None, **changes):
+        headers = {"Origin": self.main.origin, "X-Local-Token": self.main.token,
+                   "Content-Type": "application/json", **changes}
+        req = Request(self.main.origin + route, data=None if body is None else json.dumps(body).encode(), headers=headers)
+        try:
+            with urlopen(req, timeout=5) as response:
+                return response.status, json.loads(response.read())
+        except HTTPError as error:
+            return error.code, json.loads(error.read())
+
+    def test_direct_paired_access_is_locked_until_separate_host_code(self):
+        from base64 import b64encode
+        cookie, _ = self.pair()
+        page, body, headers = self.request("/", cookie=cookie)
+        self.assertEqual(page, 200)
+        self.assertIn(b'id="clone-setup-open"', body)
+        self.assertIn("camera=(self)", headers["Permissions-Policy"])
+        self.assertIn("camera=()", self.request("/")[2]["Permissions-Policy"])
+        for route, body in (("/api/clone/status", None), ("/api/clone/voice", sample_voice()),
+                            ("/api/clone/photo", {"photo":b64encode(jpeg()).decode(),"authorized":True})):
+            self.assertEqual(self.request(route, body, cookie=cookie)[0], 403)
+        self.assertFalse((self.root/"private").exists())
+
+        status, grant = self.local("/api/clone/remote/grant", {})
+        self.assertEqual(status, 200)
+        self.assertEqual(len(grant["code"]), 6)
+        phone_status = json.loads(self.request(remote_enrollment.STATUS, cookie=cookie)[1])
+        self.assertNotIn("code", phone_status)
+        self.assertTrue(phone_status["available"])
+        self.assertFalse(phone_status["unlocked"])
+        self.assertEqual(self.request("/api/clone/remote/unlock", {"code":grant["code"]}, cookie=cookie, X_Local_Token="bad")[0], 403)
+        self.assertEqual(self.request("/api/clone/remote/unlock", {"code":grant["code"]}, cookie=cookie)[0], 200)
+        self.assertEqual(self.request("/api/clone/status", cookie=cookie)[0], 200)
+        self.assertEqual(self.request("/api/clone/remote/grant", {}, cookie=cookie)[0], 404)
+        self.assertEqual(self.request("/api/clone/voice", sample_voice(authorized=False), cookie=cookie)[0], 400)
+        self.assertEqual(self.request("/api/clone/voice", sample_voice(), cookie=cookie, Origin="https://evil.example")[0], 403)
+        self.assertEqual(self.request("/api/clone/voice", sample_voice(), cookie=cookie)[0], 200)
+        self.assertEqual(self.request("/api/clone/photo", {"photo":b64encode(jpeg()).decode(),"authorized":True}, cookie=cookie)[0], 200)
+        private = self.root/"private"/"Antitype"
+        self.assertTrue((private/"voice-reference.json").exists())
+        self.assertTrue((private/"face.jpg").exists())
+        self.assertEqual(self.main.conversation.history, [])
+
+        # Another already-paired device has its own cookie; the shared phone page token is not enough.
+        self.pairing.code = "123456"
+        other, _ = self.pair()
+        self.assertEqual(self.request("/api/clone/voice", sample_voice(), cookie=other)[0], 403)
+        self.assertEqual(self.request("/api/clone/remote/unlock", {"code":grant["code"]}, cookie=other)[0], 403)
+        self.assertEqual(self.local("/api/clone/remote/revoke", {})[0], 200)
+        self.assertEqual(self.request("/api/clone/photo", {"photo":b64encode(jpeg()).decode(),"authorized":True}, cookie=cookie)[0], 403)
+
+    def test_host_permission_actions_require_host_token_and_origin(self):
+        cookie, _ = self.pair()
+        for route in ("/api/clone/remote/grant", "/api/clone/remote/revoke"):
+            self.assertEqual(self.local(route, {}, **{"X-Local-Token":self.server.token})[0], 403)
+            self.assertEqual(self.local(route, {}, Origin="https://evil.example")[0], 403)
+            self.assertEqual(self.request(route, {}, cookie=cookie)[0], 404)
+        self.assertEqual(self.request(remote_enrollment.STATUS)[0], 403)
+        self.assertEqual(self.request(remote_enrollment.STATUS, cookie=cookie, X_Local_Token="bad")[0], 403)
+
+    def test_unlock_is_rate_limited_and_device_can_close_its_grant(self):
+        cookie, _ = self.pair()
+        _, grant = self.local("/api/clone/remote/grant", {})
+        wrong = "000000" if grant["code"] != "000000" else "111111"
+        for _ in range(remote_enrollment.MAX_ATTEMPTS):
+            self.assertEqual(self.request("/api/clone/remote/unlock", {"code":wrong}, cookie=cookie)[0], 403)
+        self.assertEqual(self.request("/api/clone/remote/unlock", {"code":grant["code"]}, cookie=cookie)[0], 403)
+        _, grant = self.local("/api/clone/remote/grant", {})
+        self.assertEqual(self.request("/api/clone/remote/unlock", {"code":grant["code"]}, cookie=cookie)[0], 200)
+        self.assertEqual(self.request("/api/clone/remote/end", {}, cookie=cookie)[0], 200)
+        self.assertEqual(self.request("/api/clone/status", cookie=cookie)[0], 403)
+
+
+class EnrollmentGateTests(unittest.TestCase):
+    def test_expiration_and_new_grant_invalidate_the_previous_device(self):
+        gate = remote_enrollment.EnrollmentGate()
+        with self.assertRaises(remote_enrollment.EnrollmentDenied):
+            gate.grant()
+        gate.connected = True
+        with patch("antitype_local.remote_enrollment.time.monotonic", return_value=100):
+            grant = gate.grant()
+            gate.unlock("device-a", grant["code"])
+            self.assertEqual(gate.authorized("device-a", lambda: "ok"), "ok")
+            with self.assertRaises(remote_enrollment.EnrollmentDenied):
+                gate.authorized("device-b", lambda: "wrong")
+        with patch("antitype_local.remote_enrollment.time.monotonic", return_value=701):
+            self.assertFalse(gate.device_status("device-a")["unlocked"])
+            with self.assertRaises(remote_enrollment.EnrollmentDenied):
+                gate.authorized("device-a", lambda: "expired")
+            grant = gate.grant()
+            gate.unlock("device-b", grant["code"])
+            self.assertEqual(gate.authorized("device-b", lambda: "new"), "new")
+            with self.assertRaises(remote_enrollment.EnrollmentDenied):
+                gate.authorized("device-a", lambda: "old")
 
 
 class TailscaleTests(unittest.TestCase):

@@ -25,6 +25,10 @@ The cloud Windows version shares its code with the macOS app. A change in `antit
 
 ## Install and run the local version
 
+Double-click `Antitype.cmd`. It installs what is missing, continues interrupted downloads, and runs Antitype from a tray icon with voices, extras and updates. See [Easy start](EASY_START.md). The code is in `antitype_local/launcher/`, and optional extras are described by files in [`components/`](../components/README.md).
+
+To do it by hand instead:
+
 You need 64-bit Python 3.12, a current NVIDIA driver, [Ollama for Windows](https://ollama.com/download/windows) and a Chromium-based browser. The internet is only needed for the first install. Run these in PowerShell from the repository folder:
 
 ```powershell
@@ -91,6 +95,7 @@ The cloud Windows version has only passed automated tests with stand-ins for the
 
 Local version:
 
+- `Antitype.cmd` on a PC with an NVIDIA card and an existing install, and clicking through the tray menu by hand.
 - Interrupting and hands-free mode with a person talking. They pass in a real browser with simulated speech.
 - A real microphone. The test PC did not have one, and hands-free mode needs tuning with one.
 - Sound through real speakers.
@@ -120,9 +125,11 @@ Shared code:
 
 [`.github/workflows/checks.yml`](../.github/workflows/checks.yml) runs on every pull request and on every push to `main`. It uses GitHub's own Windows machines to compile the Python code and run the Python and web tests. The tests use stand-ins, so they cannot prove that real voices, models or the GPU work. Test those on an RTX 3060 PC and record the results in `VALIDATION_WINDOWS.md`.
 
+[`.github/workflows/installer.yml`](../.github/workflows/installer.yml) runs when a pull request touches the installer. It does a real install on a GitHub Windows machine, cuts off a download, continues it, starts the app, asks a question, kills it, and updates it.
+
 [`.github/workflows/whole-app.yml`](../.github/workflows/whole-app.yml) uses the local app the way a person does, in a real Chrome with a simulated microphone and the network blocked. It fails if the app, its helper programs or the page try to contact anything beyond the PC. The tests are in `tests/whole_app/`. If you add a feature that people see or hear, add a test there.
 
-The original app's tests, `tests/test_core.py`, need macOS and are not part of the Windows check. [Pull request #3](https://github.com/RaceAndFinishFirst/antitype_windows/pull/3) adds a Mac check for them.
+The original app's tests, `tests/test_core.py`, need macOS, so they run in their own check on a GitHub Mac.
 
 To make a change:
 
@@ -136,7 +143,7 @@ To run the tests yourself on Windows, after the local install:
 
 ```powershell
 $env:PYTHONPATH = 'tests'
-.\.venv-local\Scripts\python.exe -m unittest test_local_runtime test_live_transcription test_live_conversation test_preload_runtime test_streaming_integration test_sherpa_preview test_kokoro test_kokoro_isolation test_optional_setup test_personal test_download_and_port_safety test_face test_windows_profile test_windows_hands test_phone test_stage
+.\.venv-local\Scripts\python.exe -m unittest test_local_runtime test_live_transcription test_live_conversation test_preload_runtime test_streaming_integration test_sherpa_preview test_kokoro test_kokoro_isolation test_optional_setup test_personal test_download_and_port_safety test_face test_windows_profile test_windows_hands test_phone test_stage test_launcher
 node --test tests/test_live_captions_web.js tests/test_avatar_web.js tests/test_face_web.js tests/test_stage_web.js
 ```
 
@@ -156,7 +163,7 @@ If you change `pyproject.toml`, run `uv lock` and commit `uv.lock` too, or insta
 The local installer only accepts the exact files that were chosen for it:
 
 - **Python packages:** `requirements-local*.lock.txt` list exact versions with SHA-256 hashes, for 64-bit Windows and Python 3.12. The CUDA builds of PyTorch are the exception: they are a fixed version from PyTorch's own site, without a hash.
-- **Models:** the Whisper and Qwen voice pins are in `antitype_local/pinned_models.py`, Kokoro's in `optional_models.py` and Sherpa's in `streaming_stt.py`. Ollama checks its own downloads. The lifelike face pins its package and model revision, but does not check hashes.
+- **Models:** the Whisper and Qwen voice pins are in `antitype_local/pinned_models.py`, Kokoro's in `optional_models.py` and Sherpa's in `streaming_stt.py`. Ollama checks its own downloads. When `Antitype.cmd` installs Python or Ollama itself, Windows' `winget` checks the installer's published SHA-256 first. The lifelike face pins its package and model revision, but does not check hashes.
 
 After changing a `requirements-local*.txt` file, rebuild the lock files with [uv](https://docs.astral.sh/uv/), Qwen first so that all three agree. Keep the comment lines at the top of each file.
 
@@ -168,6 +175,8 @@ grep == qwen.tmp | sed 's/ \\//' > versions.tmp
 uv pip compile $OPTS requirements-local.txt -c versions.tmp -o base.tmp
 uv pip compile $OPTS requirements-local.txt requirements-local-kokoro.txt requirements-local-sherpa.txt -c versions.tmp -o optional.tmp
 ```
+
+`requirements-launcher.lock.txt` holds the tray icon's packages; the command to rebuild it is in the file.
 
 The cloud version's models and packages are not pinned this way.
 

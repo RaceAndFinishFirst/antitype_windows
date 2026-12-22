@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import time
 import webbrowser
 from .audio import cuda_check, find_voice_reference, QwenVoice, SystemVoice, FliteVoice, offline_environment, read_wav
 from .brain import OllamaBrain
@@ -20,11 +21,23 @@ from .server import LocalServer
 
 def prefetch(cfg, include_qwen: bool):
     # Only this explicitly requested command contacts a model hub.
+    # Plain HTTP downloads continue from the partial file; the hub's Xet transfers start over.
+    os.environ["HF_HUB_DISABLE_XET"] = "1"
     from .pinned_models import download_model
     for repo, location in [(cfg.whisper_repo, cfg.whisper_path)] + ([(cfg.qwen_repo, cfg.qwen_path)] if include_qwen else []):
         path = cfg.path(location)
         print(f"Downloading {repo} -> {path}", flush=True)
-        download_model(repo, path)
+        for wait in (3, 10, 30, 60, None):
+            try:
+                download_model(repo, path)
+                break
+            except RuntimeError:  # A checksum mismatch; trying again can't help.
+                raise
+            except Exception as exc:  # The hub raises its HTTP library's own errors.
+                if wait is None:
+                    raise RuntimeError(f"Download of {repo} did not finish; run it again to continue: {exc}") from exc
+                print(f"The download stopped ({type(exc).__name__}). Continuing in {wait} seconds.", flush=True)
+                time.sleep(wait)
     print(f"For the brain, run: ollama pull {cfg.model}")
 
 
@@ -157,7 +170,6 @@ def main(argv=None):
             print(json.dumps(report, indent=2))
             return int(report["brain"] != "passed" or report["voice_status"] == "failed" or report.get("transcription") == "failed")
         elif args.command == "test-voice":
-            import time
             import wave
             from io import BytesIO
             offline_environment()

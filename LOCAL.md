@@ -11,6 +11,8 @@ An independent, offline-first Windows runtime for a PC with an RTX 3060 12 GiB. 
 
 ## 1. Install on Windows
 
+The easy way is to double-click `Antitype.cmd`, which installs everything and adds a tray icon: see [Easy start](docs/EASY_START.md). The PowerShell steps below do the same by hand, with more control.
+
 Prerequisites: Python 3.12 (64-bit), a current NVIDIA driver, Ollama for Windows from <https://ollama.com/download/windows>, and a modern Chromium-based browser. Internet is needed for first-time packages and model downloads only. Several GB of storage will be required. The launcher starts its **own** Ollama server with cloud features disabled; it does not stop or modify your existing Ollama application.
 
 Open PowerShell in the repo folder. Start with the lightweight system-voice environment. This already supports local intelligence, speech recognition, speech synthesis, and the animated avatar without needing Qwen TTS or any API key.

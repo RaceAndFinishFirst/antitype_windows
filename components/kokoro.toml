@@ -1,6 +1,7 @@
 title = "Natural voice (Kokoro)"
 description = "A natural-sounding American or British English voice. Runs on the processor."
 download_mb = 370
+packages_mb = 20
 recommended = true
 packages = [["--require-hashes", "-r", "requirements-local-optional.lock.txt"]]
 commands = [["prefetch-optional", "--kokoro"]]

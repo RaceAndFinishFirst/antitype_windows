@@ -1,6 +1,7 @@
 title = "Your cloned voice (Qwen)"
 description = "Speaks in a voice copied from a short recording. Needs an NVIDIA card."
 download_mb = 6000
+packages_mb = 3500
 needs_nvidia = true
 # The old package shares its folder with the one that replaced it.
 remove_packages = ["qwen-tts"]

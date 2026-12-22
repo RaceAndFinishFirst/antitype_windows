@@ -42,6 +42,10 @@ class PersonaTests(PersonalCase):
         for expected in (self.cfg.system_prompt, "Robin Vale's digital clone", "dog called Biscuit", "Dry humor", "Crumbs!"):
             self.assertIn(expected, prompt)
 
+    def test_phrases_are_offered_only_on_some_turns(self):
+        self.personal.save_persona(ROBIN)
+        self.assertEqual(["Crumbs!" in self.system() for _ in range(6)], [True, False, False, True, False, False])
+
     def test_hand_written_file_with_other_headings_is_kept(self):
         path = self.root/PERSONA_FILE
         path.parent.mkdir()

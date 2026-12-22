@@ -28,9 +28,8 @@ PERSONA_FILE = "data/local-persona.md"
 MEMORY_FILE = "data/local-memory.json"
 PERSONA_LIMITS = {"name": 60, "about": 500, "style": 500, "phrases": 400}
 HEADINGS = {"about": "About me", "style": "How I talk", "phrases": "Things I say"}
-# How each section is introduced to the model, which otherwise repeats phrases in every reply.
-PROMPT_HEADINGS = {"about": "About me, to mention only when it answers the question", "style": "How I talk",
-                   "phrases": "Phrases I use occasionally; most replies should have none"}
+# Small models put a listed phrase in nearly every reply, so they see the list only on some turns.
+PHRASES_EVERY = 3
 MAX_SAMPLES = 2500
 MAX_NOTES, NOTE_CHARS = 50, 200
 MAX_EXCHANGES, EXCHANGE_CHARS = 200, 240
@@ -141,6 +140,7 @@ class Personal:
         self._persona_path = cfg.path(PERSONA_FILE)
         self._memory_path = cfg.path(MEMORY_FILE)
         self._lock = threading.RLock()
+        self._turns = 0
         text = self._persona_path.read_text(encoding="utf-8-sig") if self._persona_path.is_file() else ""
         try:
             self._persona = _clean_persona(_parse_persona(text))
@@ -172,10 +172,20 @@ class Personal:
         if not p["name"]:
             return ""
         parts = [f"You are {p['name']}'s digital clone. Speak as {p['name']}, in the first person, the way {p['name']} talks. "
-                 "Below, \"I\" and \"my\" mean you. Respond to what was just said. If asked about your life or day beyond what is written here, "
-                 f"say you are not sure; never make up facts or events. If someone sincerely asks whether you are an AI, say you are {p['name']}'s AI clone."]
-        parts += [f"{heading}:\n{p[key]}" for key, heading in PROMPT_HEADINGS.items() if p[key]]
+                 "Below, \"I\" and \"my\" mean you."]
+        parts += [f"{HEADINGS[key]}:\n{p[key]}" for key in ("about", "style") if p[key]]
+        parts.append("Respond to what was just said, and mention facts about yourself only when they answer it. "
+                     "You know nothing about your life beyond the facts given here. Never add details, people or events to them. "
+                     "If asked for more, such as how your day was, say in your own style that you can't say. "
+                     f"If someone sincerely asks whether you are an AI, say you are {p['name']}'s AI clone.")
         return "\n\n".join(parts)
+
+    def _phrases_prompt(self) -> str:
+        """Offer the favorite phrases on every third turn, starting with the first."""
+        self._turns += 1
+        if not self._persona["phrases"] or self._turns % PHRASES_EVERY != 1:
+            return ""
+        return f"You may use one of these phrases of yours if it fits:\n{self._persona['phrases']}"
 
     # Saved memory
 
@@ -301,11 +311,13 @@ class Personal:
         reserve = cfg.max_reply_tokens + min(640, cfg.context_tokens // 3)  # Same bound as OllamaBrain.reply.
         with self._lock:
             parts = [cfg.system_prompt, self._persona_prompt()]
-            room = int((cfg.context_tokens - reserve) * CHARS_PER_TOKEN) - len(text) - sum(map(len, parts))
+            phrases = self._phrases_prompt()
+            room = int((cfg.context_tokens - reserve) * CHARS_PER_TOKEN) - len(text) - sum(map(len, parts)) - len(phrases)
             if self._memory["enabled"]:
                 memory = self._memory_prompt(text, history, min(MEMORY_PROMPT_CHARS, max(0, room)))
                 parts.append(memory)
                 room -= len(memory)
+            parts.append(phrases)  # Last, because text that changes stops Ollama reusing what follows.
         kept: list[dict[str, str]] = []
         for message in reversed(history):
             room -= len(message["content"])

@@ -12,6 +12,7 @@ from .audio import WhisperSTT, QwenVoice, SystemVoice, FliteVoice, offline_envir
 from .brain import Cancellation, OllamaBrain
 from .kokoro import KokoroVoice
 from .segments import SpeechSegmenter, speakable
+from .stage import StageRelay
 
 LOG = logging.getLogger(__name__)
 PARTIAL_MIN_INTERVAL_SECONDS = 0.5
@@ -65,6 +66,7 @@ class Conversation:
             self.preview_stt = preview_stt
         self.history: list[dict[str, str]] = []
         self.lock = threading.Lock()
+        self.stage = StageRelay()  # shared by every server that plays this conversation
         self._progress_lock = threading.Lock()
         self._phase = "idle"
         self._turn_started = None

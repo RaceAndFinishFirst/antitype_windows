@@ -11,6 +11,7 @@ import secrets
 import struct
 from urllib.parse import parse_qs, urlsplit
 from .runtime import Conversation, BusyError
+from .stage import MAX_FRAME_BYTES, StageFullError
 from .telemetry import Telemetry
 
 WEB = Path(__file__).with_name("web")
@@ -19,6 +20,8 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js",
           "/face.js": ("face.js", "application/javascript; charset=utf-8"),
           "/vad.js": ("vad.js", "application/javascript; charset=utf-8"),
           "/avatar.js": ("avatar.js", "application/javascript; charset=utf-8"), "/styles.css": ("styles.css", "text/css; charset=utf-8"),
+          "/stage": ("stage.html", "text/html; charset=utf-8"), "/stage.js": ("stage.js", "application/javascript; charset=utf-8"),
+          "/stage.css": ("stage.css", "text/css; charset=utf-8"), "/stage-link.js": ("stage-link.js", "application/javascript; charset=utf-8"),
           "/pcm-worklet.js": ("pcm-worklet.js", "application/javascript; charset=utf-8")}
 
 
@@ -41,6 +44,8 @@ class LocalServer(ThreadingHTTPServer):
         self.face = face
         self.telemetry = Telemetry(conversation.cfg)
         self.token = secrets.token_urlsafe(32)
+        # The stage page gets its own token, which can only watch.
+        self.stage_token = secrets.token_urlsafe(32)
         super().__init__(("127.0.0.1", conversation.cfg.port if port is None else port), Handler)
         self.origin = f"http://127.0.0.1:{self.server_port}"
         self.host_value = f"127.0.0.1:{self.server_port}"
@@ -117,12 +122,12 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
-    def _valid_token(self) -> bool:
+    def _valid_token(self, expected: str | None = None) -> bool:
         headers = self.headers.get_all("X-Local-Token", [])
         if len(headers) != 1:
             return False
         try:
-            return secrets.compare_digest(headers[0], self.server.token)
+            return secrets.compare_digest(headers[0], expected or self.server.token)
         except TypeError:
             # compare_digest(str, str) rejects non-ASCII input.
             return False
@@ -146,10 +151,20 @@ class Handler(BaseHTTPRequestHandler):
             sample = self.server.telemetry.snapshot()
             self._json(200, {**self.server.conversation.progress(), "preload": self.server.conversation.preload_status(), **sample})
             return
+        if self.path == "/api/stage/events":
+            if self.headers.get_all("Origin", []) not in ([], [self.server.origin]) or not self._valid_token(self.server.stage_token):
+                self._json(403, {"error":"Local request authorization failed."})
+                return
+            try:
+                self._stream_events(self.server.conversation.stage.watch())
+            except StageFullError as exc:
+                self._json(409, {"error":str(exc)})
+            return
         if self.path.startswith("/api/face/"):
             self._face()
             return
-        route = STATIC.get(self.path)
+        # Only the stage takes options, such as /stage?transparent=1.
+        route = STATIC.get("/stage" if self.path.startswith("/stage?") else self.path)
         if route is None:
             self._json(404, {"error":"Not found."})
             return
@@ -157,7 +172,23 @@ class Handler(BaseHTTPRequestHandler):
         body = (WEB/name).read_bytes()
         if name == "index.html":
             body = body.replace(b"__LOCAL_TOKEN__", self.server.token.encode("ascii"))
+        elif name == "stage.html":
+            body = body.replace(b"__STAGE_TOKEN__", self.server.stage_token.encode("ascii"))
         self._send(200, body, content_type)
+
+    def _stage_frame(self) -> None:
+        """One JPEG of the lifelike face, sent as raw bytes because they come often."""
+        lengths = self.headers.get_all("Content-Length", [])
+        if (self.headers.get_content_type() != "image/jpeg" or self.headers.get_all("Transfer-Encoding") is not None
+                or len(lengths) != 1 or not lengths[0].isascii() or not lengths[0].isdigit()):
+            self._json(415, {"error":"Expected a JPEG with a fixed length."})
+        elif not 1 <= int(lengths[0]) <= MAX_FRAME_BYTES:
+            self._json(413, {"error":"The picture is too large."})
+        else:
+            try:
+                self._json(200, self.server.conversation.stage.set_frame(self.rfile.read(int(lengths[0]))))
+            except ValueError as exc:
+                self._json(400, {"error":str(exc)})
 
     def _face(self):
         """Face status as JSON; frames as a u32 header length, a JSON header, then the JPEGs."""
@@ -190,7 +221,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get_all("Origin") != [self.server.origin] or not self._valid_token():
             self._json(403, {"error":"Local request authorization failed."})
             return
-        if self.path not in ("/api/turn", "/api/turn/stream", "/api/interrupt", "/api/reset", "/api/partial", "/api/partial/reset", "/api/face/cancel"):
+        if self.path == "/api/stage/frame":
+            self._stage_frame()
+            return
+        if self.path not in ("/api/stage/report", "/api/turn", "/api/turn/stream", "/api/interrupt", "/api/reset", "/api/partial", "/api/partial/reset", "/api/face/cancel"):
             self._json(404, {"error":"Not found."})
             return
         if (len(self.headers.get_all("Content-Type", [])) != 1 or
@@ -244,6 +278,9 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Expected only recording_id.")
                 self.server.conversation.reset_preview(payload["recording_id"])
                 self._json(200, {"ok":True})
+                return
+            if self.path == "/api/stage/report":
+                self._json(200, self.server.conversation.stage.report(payload))
                 return
             if self.path == "/api/interrupt":
                 if not {"turn_id"} <= set(payload) <= {"turn_id", "heard", "discard"}:

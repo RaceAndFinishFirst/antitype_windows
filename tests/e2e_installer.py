@@ -27,7 +27,7 @@ def say(text):
 def antitype(*arguments, check=True, timeout=1500):
     started = time.monotonic()
     # Exactly what a double-click runs. The output is shown and checked.
-    result = subprocess.run(f'""{HOME / "Antitype.cmd"}" {" ".join(arguments)}"', shell=True, cwd=HOME.parent, text=True,
+    result = subprocess.run(f'"{HOME / "Antitype.cmd"}" {" ".join(arguments)}', shell=True, cwd=HOME.parent, text=True,
                             encoding="utf-8", errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             stdin=subprocess.DEVNULL, timeout=timeout)
     print(result.stdout[-6000:], f"[exit {result.returncode}, {time.monotonic() - started:.0f} s]", flush=True)
@@ -95,7 +95,7 @@ def main():
 
     def partial():
         return max((p.stat().st_size for p in whisper.rglob("*.incomplete")), default=0)
-    setup = subprocess.Popen(f'""{HOME / "Antitype.cmd"}" setup --yes --no-start"', shell=True, stdin=subprocess.DEVNULL)
+    setup = subprocess.Popen(f'"{HOME / "Antitype.cmd"}" setup --yes --no-start', shell=True, stdin=subprocess.DEVNULL)
     wait_for(lambda: partial() > 60_000_000 or (whisper / "model.bin").exists() or setup.poll() is not None, 1500, "speech model download")
     subprocess.run(["taskkill", "/F", "/T", "/PID", str(setup.pid)], stdout=subprocess.DEVNULL)
     time.sleep(3)
@@ -104,7 +104,7 @@ def main():
     assert cut_at > 60_000_000 and not (whisper / "model.bin").exists(), "The interruption came too late to test anything"
 
     say("Second setup continues")
-    setup = subprocess.Popen(f'""{HOME / "Antitype.cmd"}" setup --yes --no-start"', shell=True, stdin=subprocess.DEVNULL)
+    setup = subprocess.Popen(f'"{HOME / "Antitype.cmd"}" setup --yes --no-start', shell=True, stdin=subprocess.DEVNULL)
     smallest = cut_at
     while setup.poll() is None:
         if not (whisper / "model.bin").exists():

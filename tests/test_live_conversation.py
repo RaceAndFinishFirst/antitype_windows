@@ -16,7 +16,7 @@ from antitype_local.brain import Cancellation, OllamaBrain, thinks_first
 from antitype_local.config import LocalConfig
 from antitype_local.runtime import BusyError, Conversation
 from antitype_local.segments import HEARD_MS_PER_CHAR, PIECE_MS, PREPARE_MS_PER_CHAR, SHARED_GPU, SpeechSegmenter, speakable
-from antitype_local.server import LocalServer
+from antitype_local.server import Handler, LocalServer
 
 WAV = pcm_wav(b"\x00\x01" * 8000, 16000)
 # Long enough to be spoken as pieces of their own.
@@ -352,6 +352,15 @@ class StreamHttpTests(unittest.TestCase):
         while self.convo.lock.locked() and time.monotonic() < deadline:
             time.sleep(0.01)
         self.assertFalse(self.convo.lock.locked())
+
+    def test_page_leaving_during_an_ordinary_answer_is_not_an_error(self):
+        handler = Handler.__new__(Handler)
+        handler._send_headers = Mock()
+        # Windows reports a page that has just closed as an aborted connection.
+        for error in (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+            handler.wfile = Mock(write=Mock(side_effect=error))
+            handler._json(200, {})
+            handler.wfile.write.assert_called_once()
 
     def test_rejections_use_normal_status_codes(self):
         self.serve(RuntimeError("Model gone"))

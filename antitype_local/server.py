@@ -94,7 +94,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send_headers(code, content_type, len(body))
         try:
             self.wfile.write(body)
-        except (BrokenPipeError, ConnectionResetError):
+        except ConnectionError:
             pass
 
     def _json(self, code: int, body: dict):
@@ -123,7 +123,7 @@ class Handler(BaseHTTPRequestHandler):
                 except Exception:
                     LOG.exception("Unexpected local streaming error")
                     event = {"type": "error", "error": "Local inference failed. See the local terminal for details."}
-        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, TimeoutError):
+        except (ConnectionError, TimeoutError):
             pass  # The page went away or interrupted; closing the generator stops the turn.
         finally:
             events.close()

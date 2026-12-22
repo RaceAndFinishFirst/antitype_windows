@@ -15,6 +15,7 @@ This repository is a public fork of [dominikbraun/antitype](https://github.com/d
 | Speech to text | Whisper Small on the CPU, with optional Sherpa live captions | Whisper Small on the CPU | Whisper on Apple MLX |
 | Voice | Windows voice, Flite, Kokoro, or a Qwen3 clone of your voice | Qwen3 clone of your voice on the GPU | Qwen3 clone of your voice on Apple MLX |
 | Avatar | Animated robot in the browser, or an optional [talking face](../FACE_LOCAL.md) made from a photo | Your face, through Anam | Your face, through Anam |
+| Personality and memory | Set on the page, saved in `%LOCALAPPDATA%\Antitype` | `data/persona.md`, no saved memory | `data/persona.md`, no saved memory |
 | Conversation | Spoken as it is written, interruptible, optional hands-free | Live call through LiveKit | Live call through LiveKit |
 | Computer control | Experimental, off by default | Written, off by default, never run end to end | Yes |
 | Accounts needed | None | LiveKit, Anam and Anthropic | LiveKit, Anam and Anthropic |
@@ -124,7 +125,7 @@ To run the tests yourself on Windows, after the local install:
 
 ```powershell
 $env:PYTHONPATH = 'tests'
-.\.venv-local\Scripts\python.exe -m unittest test_local_runtime test_live_transcription test_live_conversation test_preload_runtime test_streaming_integration test_sherpa_preview test_kokoro test_kokoro_isolation test_optional_setup test_download_and_port_safety test_face test_windows_profile test_windows_hands test_phone
+.\.venv-local\Scripts\python.exe -m unittest test_local_runtime test_live_transcription test_live_conversation test_preload_runtime test_streaming_integration test_sherpa_preview test_kokoro test_kokoro_isolation test_optional_setup test_personal test_download_and_port_safety test_face test_windows_profile test_windows_hands test_phone
 node --test tests/test_live_captions_web.js tests/test_avatar_web.js tests/test_face_web.js
 ```
 
@@ -156,4 +157,4 @@ The code is under Apache 2.0, from the original project. The optional Kokoro set
 
 ## Keep out of the repository
 
-The repository is public. Never commit `.env` files, API keys, voice recordings or their transcripts, photos, or model weights. `.gitignore` covers `.env` files, `data/`, audio and video files, `.jpg` and `.heic` photos, and voice transcripts. It does not cover `.png`, so keep personal photos in `data/`. Also, never run the checks on your own computer as a self-hosted runner, because anyone can open a pull request here.
+The repository is public. Never commit `.env` files, API keys, voice recordings or their transcripts, photos, personality or saved memory files, or model weights. `.gitignore` covers `.env` files, `data/`, audio and video files, `.jpg` and `.heic` photos, and voice transcripts. It does not cover `.png`, so keep personal photos in `data/`. Also, never run the checks on your own computer as a self-hosted runner, because anyone can open a pull request here.

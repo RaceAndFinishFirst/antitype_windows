@@ -6,7 +6,7 @@ An independent, offline-first Windows runtime for a PC with an RTX 3060 12 GiB. 
 
 - Phase 1: isolated Windows installer, optional CUDA PyTorch/Qwen voice cloning, CUDA kernel/VRAM diagnostic, and no MLX/Quartz dependency.
 - Phase 2: loopback Ollama with Qwen3 4B, capped context and reply lengths, no API keys, one model at a time. The PowerShell launcher starts a dedicated Ollama process with `OLLAMA_NO_CLOUD=1` on port 11435.
-- Phase 3: browser microphone capture to mono PCM16 WAV, faster-whisper Small on CPU INT8, optional incremental English Sherpa-ONNX previews, local conversation history in RAM, Windows SAPI/Flite or optional Kokoro CPU and Qwen3-TTS CUDA voices. Text mode works if speech synthesis fails. A reply can be interrupted at any point; see [Live conversation](#live-conversation).
+- Phase 3: browser microphone capture to mono PCM16 WAV, faster-whisper Small on CPU INT8, optional incremental English Sherpa-ONNX previews, the last few turns in RAM, optional personality and saved memory (see section 3), Windows SAPI/Flite or optional Kokoro CPU and Qwen3-TTS CUDA voices. Text mode works if speech synthesis fails. A reply can be interrupted at any point; see [Live conversation](#live-conversation).
 - Phase 4: original procedural 3D WebGL robot avatar with listening/thinking/speaking expressions, smoothed amplitude-and-spectrum-driven mouth motion, reduced-motion support, CSS fallback, and no external assets. This is lightweight animation, not photorealistic face cloning or phoneme-level lip sync.
 
 ## 1. Install on Windows
@@ -113,15 +113,32 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Voice qwe
 
 The test writes a new timestamped `data/local-voice-test-*.wav` (or an explicit, unused `--out` path) and reports actual time and real-time factor. The system voice (`-Voice system`) and Flite (`-Voice flite`) are low-memory alternatives; `-Voice off` disables spoken replies. Qwen has a minimum-free-VRAM check before loading, uses BF16 or FP16 and SDPA rather than requiring FlashAttention, uses bounded text chunks, and releases model memory after a turn by default. In CUDA Qwen voice mode, Ollama always unloads after answering, leaving more space for TTS. Text and CPU-voice turns instead retain the LLM for 120 seconds (configurable from 0 through 300) to avoid repeating cold loads. The real peak VRAM and speech quality of Qwen TTS **must still be measured on the RTX 3060**.
 
-## 3. Local model and security settings
+## 3. Personality and saved memory
+
+Open **Personality and memory** under the conversation. Everything here is saved in `%LOCALAPPDATA%\Antitype`, outside the project folder, because the project may be in a folder that OneDrive or a similar service copies to the cloud. The page shows the exact location. Every copy of Antitype you run under your Windows account shares it, and deleting the project does not delete it. Neither file is encrypted, so anyone who can use your Windows account can read them. While Antitype is running, any other program or Windows account on this PC can also open its page and read or change them.
+
+**Personality** makes the assistant speak as you. Fill in your name, facts about you, how you talk and a few things you say, then save. To get a first draft of "How I talk", paste some of your own writing and press **Describe my style**. The local model writes the description for you to edit, and the samples are not saved. The result is `persona.md` in that folder, which you can also edit by hand; restart Antitype afterwards. The model sees "Things I say" only on every third turn, because small models otherwise repeat those phrases in every reply. Clearing every field and saving returns to the standard assistant. This is separate from the cloud version's `data/persona.md` in the project.
+
+**Saved memory** is on by default and lives in `memory.json` in that folder:
+
+- **Notes** are things you ask it to keep. Say or type "Remember that my sister visits in May", or add one on the page. It holds up to 50 notes of 200 characters. In hands-free mode anyone it hears can add one, including a visitor or a TV, so the page shows each new note with an **Undo** button.
+- **Past conversations** are the last 200 exchanges, each side shortened to 240 characters. For an interrupted reply, only the part you heard is saved. A later question brings back up to two exchanges that share words with it. It matches words, not meaning, so a question phrased very differently may find nothing.
+
+You can remove single items or erase everything on the page. Untick **Remember between conversations** to stop both saving and using memory; what was saved stays until you erase it. **Clear** at the top of the conversation only starts a new chat and does not erase saved memory. After removing something from memory, press **Clear** too, because the current chat still contains it. Past conversations that mention it are separate items.
+
+Saved text is given to the model as background information that it must not take instructions from. A small model can still be misled, so remove notes you do not recognize. Saved memory must never start or change a computer-control task.
+
+The model's context is 2,048 tokens and includes room for its reply. Personality text is capped at about 1,500 characters and memory at 800 characters per question, with the most relevant notes chosen first. When space runs short, the oldest turns of the current chat are left out.
+
+## 4. Local model and security settings
 
 `antitype-local.toml` is independent of `antitype.toml`. The profile allows a locally installed 4B/8B model, but defaults to `qwen3:4b-instruct`, a 2,048-token context and 128 nominal reply tokens. With a reasoning Qwen3 model such as `qwen3:4b`, the Ollama template emits thinking as plain text when thinking is disabled. Antitype requests separated thinking for that model family, adds up to 640 bounded generation tokens for its reasoning, discards the separate thinking field, and fails rather than speaking a truncated answer if the generation limit is reached. Other models retain the nominal reply-token limit. All returned answers remain capped at 800 characters. The endpoint must be an explicit HTTP loopback address. The launcher sets Ollama's official `OLLAMA_NO_CLOUD=1` environment flag; the client also rejects remote-model metadata, disables proxies and redirects, and never submits to a cloud endpoint. If running the Python server directly, manually start a trusted Ollama server with cloud disabled at the configured loopback URL. Do not connect a proxy or unofficial Ollama-compatible server that forwards prompts externally.
 
 Model download is explicit: `python -m antitype_local prefetch` downloads Whisper, `prefetch --qwen` also downloads Qwen. The default Whisper, Qwen, Kokoro and Sherpa models are fixed versions and their large files are checked by SHA-256 when downloaded; a different `whisper_repo` or `qwen_repo` is not checked. The assistant sets Hub/Transformers offline flags for inference and loads weights from local directories; it does not auto-download models. For strict air-gapped operation, install and prefetch first, then disconnect networking while keeping loopback active. Use `ollama ps` while the model is generating to inspect model placement; GPU use is selected by Ollama, not forced to fit an unmeasured budget.
 
-The HTTP server binds only to 127.0.0.1, and on Windows no other program can listen on its port at the same time. Starting with `-Phone` adds a second loopback server that your own iPhone can reach through Tailscale; see [PHONE.md](PHONE.md). It rejects unexpected Host and Origin headers, requires a random per-launch token for POSTs, forbids third-party scripts, and limits message lengths and recording size. It does not persist conversations; Windows SAPI uses a private temporary file for speech output and then removes it. Other local programs with access to your computer may still access local data. Desktop control, photos, cloud endpoints and browser camera access are disabled. This is not a hardened multi-user server.
+The HTTP server binds only to 127.0.0.1, and on Windows no other program can listen on its port at the same time. Starting with `-Phone` adds a second loopback server that your own iPhone can reach through Tailscale; see [PHONE.md](PHONE.md). It rejects unexpected Host and Origin headers, requires a random per-launch token for POSTs, forbids third-party scripts, and limits message lengths and recording size. It never stores recordings. Conversation text is stored only in the saved memory file described in section 3, which you can switch off; Windows SAPI uses a private temporary file for speech output and then removes it. Other local programs with access to your computer may still access local data. Desktop control, photos, cloud endpoints and browser camera access are disabled. This is not a hardened multi-user server.
 
-## 4. Verification and remaining tests
+## 5. Verification and remaining tests
 
 ```powershell
 python -m unittest discover -s tests -p test_local_runtime.py -v
@@ -131,6 +148,7 @@ python -m unittest discover -s tests -p test_streaming_integration.py -v
 python -m unittest discover -s tests -p test_sherpa_preview.py -v
 python -m unittest discover -s tests -p test_kokoro.py -v
 python -m unittest discover -s tests -p test_optional_setup.py -v
+python -m unittest discover -s tests -p test_personal.py -v
 python -m unittest discover -s tests -p test_live_conversation.py -v
 python -m compileall -q antitype_local
 node --test tests/test_live_captions_web.js tests/test_avatar_web.js

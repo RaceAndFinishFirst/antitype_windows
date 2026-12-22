@@ -1,7 +1,7 @@
 /* Optional lifelike face. Plays JPEG frames from the local renderer against the audio clock.
    The robot in avatar.js stays the fallback: it is shown whenever this face is not ready. */
 (() => {
-  const FPS=25,AHEAD=6,MAX_WAIT_MS=1500,FADE_MS=160;
+  const FPS=25,AHEAD=6,MAX_WAIT_MS=1000,FADE_MS=160;
   // Frames needed before starting, so that a renderer slower than playback does not run dry.
   function framesNeeded(total,perSecond){
     if(!Number.isFinite(total))return Infinity;
@@ -21,7 +21,7 @@
   const canvas=document.querySelector('#face'),toggle=document.querySelector('#face-toggle');
   if(!canvas||!toggle)return;
   const paint=canvas.getContext('2d'),previous=document.createElement('canvas').getContext('2d');
-  let token='',live=false,wanted=true,idle=null,clips=[],shown=null,shownIndex=-1,fadeStart=0,raf=0,epoch=0,leaving=false;
+  let token='',live=false,wanted=true,idle=null,clips=[],shown=null,shownIndex=-1,fadeStart=0,raf=0,epoch=0,lastJob=0,leaving=false;
   const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   const headers=()=>({'X-Local-Token':token});
 
@@ -86,6 +86,10 @@
       }
     }catch{clip.failed=true;}
   }
+  // Naming the last job keeps a late cancel from touching the next reply.
+  function cancel(through){
+    fetch('/api/face/cancel',{method:'POST',headers:{'Content-Type':'application/json',...headers()},body:JSON.stringify({through}),keepalive:true}).catch(()=>{});
+  }
   window.localFace={
     get live(){return live&&wanted;},
     async connect(value){
@@ -109,11 +113,13 @@
       }catch{/* The robot stays. */}
     },
     // Resolve once playback can start, or null for "play audio without this face". Never rejects.
-    async prepare(job){
-      if(!live||!wanted)return null;
+    // wait: hold back briefly for the first frames. Otherwise frames may still be arriving.
+    async prepare(job,wait=true){
+      if(!live||!wanted){cancel(job);return null;}
+      lastJob=job;
       const clip=new Clip(false),mine=epoch,began=performance.now();clips.push(clip);void receive(clip,job);
       let first=0,firstCount=0;
-      while(performance.now()-began<MAX_WAIT_MS&&!clip.failed&&mine===epoch){
+      while(wait&&performance.now()-began<MAX_WAIT_MS&&!clip.failed&&mine===epoch){
         const count=clip.blobs.length,now=performance.now();
         if(count&&!first){first=now;firstCount=count;}
         const rate=now-first>=80&&count>firstCount?(count-firstCount)*1000/(now-first):0;
@@ -127,8 +133,7 @@
     },
     stop(){
       epoch++;if(!clips.length)return;
-      for(const clip of clips)clip.close();clips=[];
-      fetch('/api/face/cancel',{method:'POST',headers:{'Content-Type':'application/json',...headers()},body:'{}',keepalive:true}).catch(()=>{});
+      for(const clip of clips)clip.close();clips=[];cancel(lastJob);
     }
   };
   toggle.addEventListener('click',()=>{wanted=!wanted;if(!wanted)window.localFace.stop();visible();});

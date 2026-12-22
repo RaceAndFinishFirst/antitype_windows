@@ -149,14 +149,16 @@ class Face:
             self._jobs[number] = _Job()
         return number if self._send(b"S", struct.pack(">I", number) + wav) else None
 
-    def cancel(self) -> None:
-        """Drop all queued and running speech, for example when the user interrupts."""
+    def cancel(self, through: int | None = None) -> None:
+        """Drop queued and running speech up to and including one job, or all of it."""
         with self._changed:
-            if not self._jobs:
+            dropped = [number for number in self._jobs if through is None or number <= through]
+            if not dropped:
                 return
-            self._jobs.clear()
+            for number in dropped:
+                del self._jobs[number]
             self._changed.notify_all()
-        self._send(b"C")
+        self._send(b"C", struct.pack(">I", max(dropped)))
 
     def _send(self, kind: bytes, body: bytes = b"") -> bool:
         try:

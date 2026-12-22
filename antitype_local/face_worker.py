@@ -5,7 +5,7 @@ the talkinghead package, PyTorch and the graphics memory they use out of the ass
 process: if rendering crashes, only this process dies and the robot avatar takes over.
 
 Pipes use frames of a 4-byte big-endian length, one kind byte and a body.
-  in:  S job(u32) wav   speak    C   cancel everything    X   exit
+  in:  S job(u32) wav   speak    C last(u32)  cancel up to this job    X   exit
   out: R json  ready    I jpeg   idle frame    A json  idle loop complete
        J json  speech planned    F job(u32) jpeg    D json  job finished    E json  error
 """
@@ -169,21 +169,23 @@ class TalkingFace:
 def serve(face, source, sink) -> None:
     """Render queued speech in order. A reader thread lets a cancel interrupt rendering."""
     jobs: queue.Queue = queue.Queue()
-    generation = [0]
+    cancelled_through = 0
+    closed = False
 
     def reader():
+        nonlocal cancelled_through, closed
         try:
             while (message := read_message(source)) is not None:
                 kind, body = message
                 if kind == b"S" and len(body) > 4:
-                    jobs.put((generation[0], struct.unpack(">I", body[:4])[0], body[4:]))
-                elif kind == b"C":
-                    generation[0] += 1
+                    jobs.put((struct.unpack(">I", body[:4])[0], body[4:]))
+                elif kind == b"C" and len(body) == 4:
+                    cancelled_through = struct.unpack(">I", body)[0]
                 else:
                     break
         except (OSError, ValueError):
             pass
-        generation[0] += 1
+        closed = True
         jobs.put(None)
 
     def send(kind, value):
@@ -195,12 +197,16 @@ def serve(face, source, sink) -> None:
         write_message(sink, b"I", jpeg)
     send(b"A", {})
     while (item := jobs.get()) is not None:
-        owner, job, wav = item
-        if owner != generation[0]:
+        job, wav = item
+
+        def cancelled():
+            return closed or job <= cancelled_through
+
+        if cancelled():
             continue
         started = time.perf_counter()
         try:
-            total, frames = face.speak(wav, lambda: owner != generation[0])
+            total, frames = face.speak(wav, cancelled)
             send(b"J", {"job": job, "total": total, "plan_ms": round((time.perf_counter() - started) * 1000)})
             prefix = struct.pack(">I", job)
             for jpeg in frames:

@@ -5,17 +5,26 @@ const test = require('node:test');
 const vm = require('node:vm');
 
 const app = readFileSync(join(__dirname,'..','antitype_local','web','app.js'),'utf8');
-const drain = () => new Promise(resolve => setImmediate(resolve));
+const vad = readFileSync(join(__dirname,'..','antitype_local','web','vad.js'),'utf8');
+const drain = async () => {for(let i=0;i<5;i++)await new Promise(resolve => setImmediate(resolve));};
 const response = (status, body) => ({ok:status>=200&&status<300,status,json:async()=>body});
-const finalResponse = () => response(200,{transcript:'Final transcription',reply:'Local reply',timing:{stt_ms:1,brain_ms:2,voice_ms:0}});
+const timing = {stt_ms:1,brain_ms:2,voice_ms:0,first_text_ms:2,first_audio_ms:null,total_ms:3};
+const line = event => new TextEncoder().encode(JSON.stringify(event)+'\n');
+const streamed = (...events) => ({ok:true,status:200,body:new ReadableStream({start(c){events.forEach(e=>c.enqueue(line(e)));c.close();}})});
+const finalResponse = () => streamed({type:'transcript',text:'Final transcription'},{type:'text',delta:'Local '},{type:'text',delta:'reply'},{type:'done',reply:'Local reply',timing});
+// A reply the test feeds one event at a time.
+function openReply(){
+  let controller;const body=new ReadableStream({start(c){controller=c;}});
+  return {response:{ok:true,status:200,body},send:async event=>{controller.enqueue(line(event));await drain();},end:async()=>{controller.close();await drain();}};
+}
 const provisional = transcript => response(200,{transcript,provisional:true});
 
 async function harness({ partial, final=finalResponse, maxSeconds=25, rate=16000, previewProvider='whisper', progress=()=>({}) }={}){
-  let nextTimer=1,node,streamRequests=0,trackStopped=false,nextFrame=1,source,analyser;const frames=new Map(),avatarEvents=[];
+  let nextTimer=1,node,streamRequests=0,trackStopped=false,nextFrame=1,source,analyser,clock=0;const sources=[],frames=new Map(),avatarEvents=[];
   const timers=new Map(),elements=new Map(),windowEvents=new Map(),requests=[],trackEvents=new Map();
   const element=id=>{
     if(!elements.has(id))elements.set(id,{hidden:false,disabled:false,textContent:'',value:'',checked:false,
-      children:[],classList:{toggle(){}},events:new Map(),
+      children:[],classList:{toggle(){},add(){}},events:new Map(),
       addEventListener(name,callback){this.events.set(name,callback);},
       querySelector(){return null;},append(item){this.children.push(item);},replaceChildren(){this.children=[];}
     });
@@ -25,9 +34,10 @@ async function harness({ partial, final=finalResponse, maxSeconds=25, rate=16000
   const connection=()=>({connect(){},disconnect(){}});
   class AudioContext {
     constructor(){this.sampleRate=rate;this.state='running';this.destination={};this.audioWorklet={addModule:async()=>{}};}
+    get currentTime(){return clock;}
     createMediaStreamSource(){return connection();}
-    async decodeAudioData(){return {};}
-    createBufferSource(){source={onended:null,stopped:false,disconnected:false,connect(){},start(){},stop(){this.stopped=true;},disconnect(){this.disconnected=true;}};return source;}
+    async decodeAudioData(){return {duration:1};}
+    createBufferSource(){source={onended:null,stopped:false,disconnected:false,connect(){},start(at){this.at=at;},stop(){this.stopped=true;},disconnect(){this.disconnected=true;}};sources.push(source);return source;}
     createAnalyser(){analyser={fftSize:0,frequencyBinCount:512,connect(){},disconnected:false,disconnect(){this.disconnected=true;},getFloatTimeDomainData(samples){samples.fill(.1);},getByteFrequencyData(spectrum){spectrum.fill(100);}};return analyser;}
   }
   class AudioWorkletNode {
@@ -43,30 +53,33 @@ async function harness({ partial, final=finalResponse, maxSeconds=25, rate=16000
     createBufferSource(){return {...connection(),start(){}};}
     async startRendering(){return {getChannelData:()=>Float32Array.from({length:this.length},(_,i)=>this.samples[Math.floor(i*rate/16000)]||0)};}
   }
-  const document={hidden:false,getElementById:element,querySelector:()=>({content:'test-token'}),createElement:()=>({})};
+  const document={hidden:false,getElementById:element,querySelector:()=>({content:'test-token'}),createElement:()=>({classList:{names:[],add(name){this.names.push(name);}},remove(){this.removed=true;}})};
   const window={addEventListener:(name,callback)=>windowEvents.set(name,callback),localAvatar:{setState:state=>avatarEvents.push(state),setMouth:value=>avatarEvents.push('mouth:'+value),setSpeechSamples:()=>avatarEvents.push('speech-samples'),setListeningSamples:()=>avatarEvents.push('listening-samples'),prefersReducedMotion:()=>false}};
   const fetch=async(url,options={})=>{
     requests.push({url,options,body:options.body&&JSON.parse(options.body)});
     if(url==='/api/status')return response(200,{max_recording_seconds:maxSeconds,max_input_chars:2000,voice:'off',model:'test',preview_provider:previewProvider});
     if(url==='/api/progress')return response(200,progress());
     if(url==='/api/partial')return partial?partial(options):provisional('Live version');
-    if(url==='/api/turn')return final(options); if(url==='/api/partial/reset')return response(200,{ok:true});
+    if(url==='/api/turn/stream')return final(options);if(url==='/api/interrupt')return response(200,{ok:true}); if(url==='/api/partial/reset')return response(200,{ok:true});
     throw new Error('Unexpected fetch '+url);
   };
-  vm.runInNewContext(app,{document,window,fetch,AudioContext,AudioWorkletNode,OfflineAudioContext,
-    AbortController,Float32Array,btoa,atob,performance,crypto:require('node:crypto').webcrypto,cancelAnimationFrame:id=>frames.delete(id),requestAnimationFrame:fn=>{const id=nextFrame++;frames.set(id,fn);return id;},
+  const context=vm.createContext({document,window,fetch,AudioContext,AudioWorkletNode,OfflineAudioContext,
+    AbortController,TextDecoder,Float32Array,btoa,atob,performance,crypto:require('node:crypto').webcrypto,cancelAnimationFrame:id=>frames.delete(id),requestAnimationFrame:fn=>{const id=nextFrame++;frames.set(id,fn);return id;},
     navigator:{mediaDevices:{getUserMedia:async()=>{streamRequests++;return {getTracks:()=>[track]};}}},
     setTimeout:(fn,ms)=>{const id=nextTimer++;timers.set(id,{fn,ms});return id;},
     clearTimeout:id=>timers.delete(id),setInterval:()=>0,clearInterval(){}});
+  vm.runInContext(vad,context);vm.runInContext(app,context);
   await drain();
   const runTimer=async ms=>{
     const next=[...timers].find(([,timer])=>timer.ms===ms);
     assert.ok(next,'Expected scheduled timer '+ms);
     timers.delete(next[0]);next[1].fn();await drain();
   };
-  return {element,requests,timers,runTimer,frames,avatarEvents, get source(){return source;},get analyser(){return analyser;},tickFrame(now){const callbacks=[...frames.values()];frames.clear();callbacks.forEach(fn=>fn(now));},
+  return {element,requests,sources,advance:seconds=>{clock+=seconds;},interrupts:()=>requests.filter(r=>r.url==='/api/interrupt').map(r=>r.body),
+    toggleHandsFree:()=>element('hands-free').events.get('change')(),
+    timers,runTimer,frames,avatarEvents, get source(){return source;},get analyser(){return analyser;},tickFrame(now){const callbacks=[...frames.values()];frames.clear();callbacks.forEach(fn=>fn(now));},
     get streamRequests(){return streamRequests;},get trackStopped(){return trackStopped;},
-    partials:()=>requests.filter(r=>r.url==='/api/partial'),turns:()=>requests.filter(r=>r.url==='/api/turn'),
+    partials:()=>requests.filter(r=>r.url==='/api/partial'),turns:()=>requests.filter(r=>r.url==='/api/turn/stream'),
     click:()=>element('mic').events.get('click')(),
     samples:count=>node.port.onmessage?.({data:new Float32Array(count)}), sampleWave:samples=>node.port.onmessage?.({data:samples}),
     pagehide:()=>windowEvents.get('pagehide')(),
@@ -265,7 +278,7 @@ test('preload status separates startup result from current model residency',asyn
 });
 
 test('avatar receives listening samples and playback spectral samples, then stops cleanly',async()=>{
-  const h=await harness({final:()=>response(200,{transcript:'Final',reply:'Spoken',audio_b64:'AA==',timing:{stt_ms:1,brain_ms:2,voice_ms:3}})});
+  const h=await harness({final:()=>streamed({type:'transcript',text:'Final'},{type:'text',delta:'Spoken'},{type:'audio',index:0,audio_b64:'AA=='},{type:'done',reply:'Spoken',timing})});
   await h.click();assert.equal(h.avatarEvents.at(-1),'listening');
   h.samples(16000);assert.equal(h.avatarEvents.at(-1),'listening-samples');
   await h.click();
@@ -274,4 +287,118 @@ test('avatar receives listening samples and playback spectral samples, then stop
   h.element('stop').events.get('click')();
   assert.equal(h.source.stopped,true);assert.equal(h.source.disconnected,true);assert.equal(h.analyser.disconnected,true);
   assert.equal(h.frames.size,0);assert.equal(h.avatarEvents.at(-1),'idle');
+});
+
+const audio=index=>({type:'audio',index,audio_b64:'AA=='});
+async function type(h,text){h.element('message').value=text;const sent=h.element('composer').events.get('submit')({preventDefault(){}});await drain();return sent;}
+
+test('spoken pieces play back to back while the answer is still being written',async()=>{
+  const reply=openReply(),h=await harness({final:()=>reply.response});
+  h.element('speak').checked=true;
+  void type(h,'Hello');await drain();
+  await reply.send({type:'transcript',text:'Hello'});
+  await reply.send({type:'text',delta:'One.'});await reply.send(audio(0));
+  assert.equal(h.element('state').textContent,'Speaking');
+  assert.equal(h.sources.length,1);
+  await reply.send({type:'text',delta:' Two.'});await reply.send(audio(1));
+  assert.ok(Math.abs(h.sources[1].at-h.sources[0].at-1)<1e-9,'the second piece starts when the first ends');
+  assert.equal(h.element('messages').children[1].textContent,'One. Two.');
+  h.sources[0].onended();h.sources[1].onended();
+  assert.equal(h.analyser.disconnected,false,'a gap between pieces does not end the reply');
+  await reply.send({type:'done',reply:'One. Two.',timing});await reply.end();
+  assert.equal(h.analyser.disconnected,true);assert.equal(h.element('state').textContent,'Ready');
+  assert.match(h.element('timing').textContent,/Voice started after/);
+  assert.equal(h.interrupts().length,0);
+});
+
+test('Interrupt silences the reply, reports what was heard, and ignores late events',async()=>{
+  const reply=openReply(),h=await harness({final:()=>reply.response});
+  h.element('speak').checked=true;
+  void type(h,'Hello');await drain();
+  await reply.send({type:'transcript',text:'Hello'});await reply.send({type:'text',delta:'One. Two. Three.'});
+  for(const i of [0,1,2])await reply.send(audio(i));
+  h.advance(1.5);
+  h.element('stop').events.get('click')();await drain();
+  assert.ok(h.sources.every(source=>source.stopped));
+  assert.deepEqual(h.interrupts().map(b=>[b.heard,b.discard]),[[2,false]]);
+  assert.equal(h.interrupts()[0].turn_id,h.turns()[0].body.turn_id);
+  assert.equal(h.element('state').textContent,'Ready');assert.equal(h.element('send').disabled,false);
+  assert.equal(h.turns()[0].options.signal.aborted,true);
+});
+
+test('a new message interrupts the running reply and is sent after the interruption',async()=>{
+  const first=openReply();let turns=0;
+  const h=await harness({final:()=>++turns===1?first.response:finalResponse()});
+  void type(h,'Long question');await drain();
+  assert.equal(h.element('send').disabled,true,'locked until the server accepts the turn');
+  await first.send({type:'transcript',text:'Long question'});await first.send({type:'text',delta:'Well'});
+  assert.equal(h.element('send').disabled,false);
+  await type(h,'Never mind');await drain();
+  const order=h.requests.map(r=>r.url).filter(url=>url==='/api/interrupt'||url==='/api/turn/stream');
+  assert.deepEqual(order,['/api/turn/stream','/api/interrupt','/api/turn/stream']);
+  assert.equal(h.interrupts()[0].heard,undefined,'text replies are read, not heard');
+  await first.send({type:'text',delta:' too late'}).catch(()=>{});
+  assert.deepEqual(h.element('messages').children.map(m=>m.textContent),['Long question','Well','Never mind','Local reply']);
+});
+
+test('an error in the middle of a reply is shown and leaves the page usable',async()=>{
+  const h=await harness({final:()=>streamed({type:'transcript',text:'Hi'},{type:'text',delta:'Well'},{type:'error',error:'Model crashed'})});
+  await type(h,'Hi');await drain();
+  assert.equal(h.element('warning').textContent,'Model crashed');assert.equal(h.element('send').disabled,false);
+});
+
+// Hands-free: 16 kHz, in the worklet's 2048-sample blocks.
+const speech=seconds=>Float32Array.from({length:Math.round(16000*seconds)},(_,i)=>.2*Math.sin(i*.2));
+const silence=seconds=>new Float32Array(Math.round(16000*seconds)).fill(.001);
+async function say(h,samples){for(let i=0;i<samples.length;i+=2048)h.sampleWave(samples.slice(i,i+2048));await drain();}
+
+test('hands-free sends an utterance after a pause and keeps the microphone open',async()=>{
+  const h=await harness();
+  await h.toggleHandsFree();assert.equal(h.element('state').textContent,'Listening');
+  await say(h,silence(2));assert.equal(h.turns().length,0);
+  await say(h,speech(1));assert.equal(h.element('state').textContent,'Recording');
+  await say(h,silence(.4));assert.equal(h.turns().length,0,'a short pause does not end the turn');
+  await say(h,speech(1));await say(h,silence(1));
+  assert.equal(h.turns().length,1);
+  const seconds=wavFrames(h.turns()[0].body)/16000;
+  assert.ok(seconds>2.8&&seconds<3.8,'speech, the short pause, pre-roll and end pause: '+seconds);
+  assert.equal(h.trackStopped,false);assert.equal(h.element('state').textContent,'Listening');
+  await say(h,speech(1));await say(h,silence(1));assert.equal(h.turns().length,2);
+  await h.click();assert.equal(h.trackStopped,true);assert.equal(h.element('state').textContent,'Ready');
+});
+
+test('talking over a spoken reply interrupts it, but quieter echo does not',async()=>{
+  const reply=openReply(),h=await harness({final:()=>reply.response});
+  h.element('speak').checked=true;await h.toggleHandsFree();
+  await say(h,silence(1));await say(h,speech(1));await say(h,silence(1));
+  await reply.send({type:'transcript',text:'Tell me'});await reply.send({type:'text',delta:'One. Two.'});
+  await reply.send(audio(0));await reply.send(audio(1));h.advance(.5);
+  await say(h,speech(1).map(v=>v*.04));
+  assert.equal(h.interrupts().length,0);assert.equal(h.element('state').textContent,'Speaking');
+  await say(h,speech(.6));
+  assert.deepEqual(h.interrupts().map(b=>[b.heard,b.discard]),[[1,false]]);
+  assert.ok(h.sources.every(source=>source.stopped));assert.equal(h.element('state').textContent,'Recording');
+});
+
+test('carrying on after a pause resends both parts as one question',async()=>{
+  const first=openReply();let turns=0;
+  const h=await harness({final:()=>++turns===1?first.response:finalResponse()});
+  h.element('speak').checked=true;await h.toggleHandsFree();
+  await say(h,silence(1));await say(h,speech(1));await say(h,silence(1));
+  await first.send({type:'transcript',text:'What is'});
+  const before=wavFrames(h.turns()[0].body);
+  await say(h,speech(1));
+  assert.deepEqual(h.interrupts().map(b=>[b.heard,b.discard]),[[0,true]]);
+  assert.equal(h.element('messages').children[0].removed,true);
+  await say(h,silence(1));
+  assert.equal(h.turns().length,2);
+  assert.ok(wavFrames(h.turns()[1].body)>before+16000);
+});
+
+test('hands-free ignores sounds without words and steady noise',async()=>{
+  const h=await harness({maxSeconds:3,final:()=>response(400,{error:'No speech detected. Try again.'})});
+  await h.toggleHandsFree();await say(h,silence(1));await say(h,speech(.3));await say(h,silence(1));
+  assert.equal(h.turns().length,1);assert.equal(h.element('warning').hidden,true);assert.equal(h.element('state').textContent,'Listening');
+  await say(h,speech(12));
+  assert.equal(h.turns().length,2,'a sound that never pauses is learned as background');
 });

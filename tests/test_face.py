@@ -143,6 +143,12 @@ class FaceProcessTests(unittest.TestCase):
         self.assertEqual(len(collect(self.face, self.face.submit(b"next"))[1]), 60)
         self.assertLess(time.monotonic() - started, 2.5)
 
+    def test_late_cancel_does_not_touch_the_next_reply(self):
+        old = self.face.submit(b"slow")
+        new = self.face.submit(b"new")
+        self.face.cancel(old)
+        self.assertEqual(len(collect(self.face, new)[1]), 60)
+
     def test_failed_reply_keeps_the_face_running(self):
         self.assertEqual(collect(self.face, self.face.submit(b"bad"))[0]["error"], "bad speech")
         self.assertEqual(self.face.status()["state"], "ready")
@@ -225,7 +231,15 @@ class FaceServerTests(unittest.TestCase):
         self.assertEqual(json.loads(self.request("/api/turn", {"message": "Hi"}))["face_job"], 7)
         self.assertIsNone(json.loads(self.request("/api/turn", {"message": "Hi", "speak": False}))["face_job"])
         self.assertEqual(self.face.submit.call_count, 1)
-        self.request("/api/face/cancel", {})
+        self.request("/api/face/cancel", {"through": 7})
+        self.face.cancel.assert_called_once_with(7)
+
+    def test_streamed_speech_carries_face_jobs(self):
+        self.server.conversation.brain.stream.return_value = iter(["Hello there."])
+        lines = self.request("/api/turn/stream", {"turn_id": "t1", "message": "Hi"}).splitlines()
+        audio = [event for event in map(json.loads, lines) if event["type"] == "audio"]
+        self.assertTrue(audio)
+        self.assertEqual([event["face_job"] for event in audio], [7] * len(audio))
         self.face.cancel.assert_called_once_with()
 
 

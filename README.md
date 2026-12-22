@@ -4,13 +4,13 @@
 
 # Antitype Windows
 
-**A modular, Windows-first AI clone. Make it yours with guided voice recording, a selfie or photo, personality and memory — all from the local browser.**
+**A modular, Windows-first AI clone you can talk to, personalize and connect with from any supported browser. Your AI. Your hardware. Your choices.**
 
-Choose how and where each part runs. Start with a free local conversation, set up an authorized cloned voice and animated face in the app, or connect to your assistant remotely using **Global Connect**. Hosted providers and hybrid configurations are part of the roadmap.
+Run the active local profile on your Windows PC with no recurring AI API fees. Build your clone with guided voice recording, a selfie or uploaded portrait, and private personality and memory. **Global Connect** extends both conversation and clone setup to your phone, tablet or another computer over a private Tailscale connection. The roadmap adds interchangeable providers, free-tier and premium cloud options, and hybrid configurations.
 
 > **Development status:** the local Windows version is active and usable on the reference NVIDIA RTX 3060 (12 GB). The hosted Windows prototype has not completed an end-to-end run. The unified provider profile screen is a design goal, not an available feature yet.
 
-[Quick start](#quick-start) · [Capabilities](#capabilities) · [Architecture](#modular-architecture) · [Roadmap](docs/ROADMAP.md) · [Developer guide](docs/PROJECT_GUIDE.md)
+[Quick start](#quick-start) · [Global Connect](#global-connect) · [Capabilities](#capabilities) · [Architecture](#modular-architecture) · [Roadmap](docs/ROADMAP.md) · [Developer guide](docs/PROJECT_GUIDE.md)
 
 ## Choose your deployment profile
 
@@ -60,6 +60,20 @@ The local page is at `http://127.0.0.1:8790`.
 - **[Local setup](LOCAL.md)** — profiles, settings and troubleshooting.
 - **[Personal voice and face](docs/EASY_START.md#make-it-your-clone)** — guided browser enrollment; see [voice settings](LOCAL.md#2-enable-cuda-voice-cloning) and [face settings](FACE_LOCAL.md) for manual setup.
 - **[Global Connect](PHONE.md)** — use your other devices for calls, voice sample recording and selfie capture.
+
+## Global Connect
+
+Use a phone, tablet or computer as the microphone, camera and speaker for your Windows-hosted clone. No dedicated mobile app is required; your models continue running on the PC.
+
+- **Talk from another device:** enable Global Connect on the Windows host, connect both devices to your private Tailscale network, and pair the remote browser using the host-issued pairing code.
+- **Train from another device:** on the host, open **Set up my clone → Generate training code**. On the paired browser, choose **Set up my clone**, enter the separate one-time training code and unlock.
+- **Capture your voice:** choose a reading passage, record 8–12 seconds, listen back, confirm the exact words and save.
+- **Capture your face:** take a front-facing selfie or upload a portrait, review it, confirm permission and save.
+- **Apply your clone:** enable the optional Qwen voice and lifelike face on the Windows tray and restart Antitype to load the references.
+
+The temporary training grant expires after ten minutes and can be revoked. Only explicitly saved references are transferred to the Windows host via private HTTPS; they remain in the local Antitype data folder, not GitHub or a hosted AI provider. Remote computer control is not available.
+
+[Set up Global Connect](PHONE.md) · [Remote voice and portrait training](PHONE.md#train-your-clone-from-another-device)
 
 ## Modular architecture
 
@@ -119,4 +133,4 @@ Changes should be made on a branch, tested on GitHub's hosted Windows runners an
 
 ## Credits and license
 
-Antitype Windows builds on the original open-source [antitype project by Dominik Braun](https://github.com/dominikbraun/antitype). This fork focuses on an independent Windows-first modular user experience while preserving the upstream history and license. The project is licensed under [Apache 2.0](LICENSE). Optional models and libraries have their own licensing requirements; review the relevant guides before redistribution.
+Antitype Windows builds on the original open-source [antitype project by Dominik Braun](https://github.com/dominikbraun/antitype). This fork focuses on an independent Windows-first modular user experience while preserving the upstream history and license. The fork retains the same [Apache License 2.0](LICENSE) as the upstream project. Redistribution must preserve applicable copyright and attribution notices, include the license, and identify modified files as required by the license. Optional models, weights and libraries may have separate licensing and commercial-use restrictions; review their individual terms before bundling or redistribution. An Apache 2.0 license on the application does not automatically cover its optional dependencies.

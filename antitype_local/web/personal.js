@@ -1,6 +1,6 @@
 (() => {
   const $ = id => document.getElementById(id), token = document.querySelector('meta[name="local-token"]').content;
-  const FIELDS = ['name', 'about', 'style', 'phrases'], panel = $('personal'), eraseLabel = $('memory-clear').textContent;
+  const FIELDS = ['name', 'about', 'style'], panel = $('personal'), eraseLabel = $('memory-clear').textContent;
   const REMAINS = ' Past conversations may still mention it, and the current chat does until you press Clear.';
   let eraseTimer = 0, loaded = false, newestNote = 0, unseen = [];
 

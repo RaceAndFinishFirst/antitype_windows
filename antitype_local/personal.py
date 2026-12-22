@@ -28,10 +28,15 @@ from .config import LocalConfig
 LOG = logging.getLogger(__name__)
 PERSONA_FILE = "persona.md"
 MEMORY_FILE = "memory.json"
-PERSONA_LIMITS = {"name": 60, "about": 500, "style": 500, "phrases": 400}
-HEADINGS = {"about": "About me", "style": "How I talk", "phrases": "Things I say"}
-# Small models put a listed phrase in nearly every reply, so they see the list only on some turns.
-PHRASES_EVERY = 3
+PERSONA_LIMITS = {"name": 60, "about": 500, "style": 500}
+HEADINGS = {"about": "About me", "style": "How I talk"}
+# Small models copy examples given as chat turns far better than they follow rules. Keep these generic.
+EXAMPLES = tuple({"role": role, "content": text} for pair in (
+    ("How was your day?", "I'd rather not guess. How was yours?"),
+    ("My car broke down.", "That's annoying. Do you know what went wrong?"),
+    ("What's your favorite film?", "I'd rather not guess."),
+    ("Who wrote Hamlet?", "Shakespeare."),
+    ("What is the capital of Japan?", "Tokyo.")) for role, text in zip(("user", "assistant"), pair))
 MAX_SAMPLES = 2500
 MAX_NOTES, NOTE_CHARS = 50, 200
 MAX_EXCHANGES, EXCHANGE_CHARS = 200, 240
@@ -148,7 +153,6 @@ class Personal:
         self._persona_path = self.folder/PERSONA_FILE
         self._memory_path = self.folder/MEMORY_FILE
         self._lock = threading.RLock()
-        self._turns = 0
         text = self._persona_path.read_text(encoding="utf-8-sig") if self._persona_path.is_file() else ""
         try:
             self._persona = _clean_persona(_parse_persona(text))
@@ -179,21 +183,15 @@ class Personal:
         p = self._persona
         if not p["name"]:
             return ""
-        parts = [f"You are {p['name']}'s digital clone. Speak as {p['name']}, in the first person, the way {p['name']} talks. "
-                 "Below, \"I\" and \"my\" mean you."]
-        parts += [f"{HEADINGS[key]}:\n{p[key]}" for key in ("about", "style") if p[key]]
-        parts.append("Respond to what was just said, and mention facts about yourself only when they answer it. "
-                     "You know nothing about your life beyond the facts given here. Never add details, people or events to them. "
-                     "If asked for more, such as how your day was, say in your own style that you can't say. "
-                     f"If someone sincerely asks whether you are an AI, say you are {p['name']}'s AI clone.")
+        parts = [f"You are {p['name']}'s digital clone. Speak as {p['name']}, in the first person. Below, \"I\" and \"my\" mean you."]
+        if p["about"]:
+            parts.append("Facts (mention only if asked):\n" + "\n".join(f"- {line}" for line in p["about"].splitlines()))
+        if p["style"]:
+            parts.append(f"How I talk:\n{p['style']}")
+        parts.append("Answer only what was just said, in one or two short sentences. Answer general questions normally. "
+                     "About your own life, use only the facts above, and only when asked; if they don't cover it, say you'd rather not guess. "
+                     f"If asked whether you are an AI, say you are {p['name']}'s AI clone.")
         return "\n\n".join(parts)
-
-    def _phrases_prompt(self) -> str:
-        """Offer the favorite phrases on every third turn, starting with the first."""
-        self._turns += 1
-        if not self._persona["phrases"] or self._turns % PHRASES_EVERY != 1:
-            return ""
-        return f"You may use one of these phrases of yours if it fits:\n{self._persona['phrases']}"
 
     # Saved memory
 
@@ -295,14 +293,13 @@ class Personal:
 
         current = {_shorten(m["content"], EXCHANGE_CHARS) for m in history if m["role"] == "user"}
         past = [e for e in self._memory["exchanges"] if e["user"] not in current]
-        found = _ranked(text, [f"{e['user']} {e['reply']}" for e in past])[:2]
+        # Only the user's side: the clone would repeat its old answers, invented details included.
+        found = _ranked(text, [e["user"] for e in past])[:2]
         if not found and _LOOK_BACK.search(text):
             found = list(range(len(past)))[-2:]
         lines = []
         for i in sorted(found):
             line = f"- {past[i]['date']}: they said \"{past[i]['user']}\""
-            if past[i]["reply"]:
-                line += f" and you said \"{past[i]['reply']}\""
             if len(line) + 1 <= room:
                 lines.append(line)
                 room -= len(line) + 1
@@ -319,13 +316,13 @@ class Personal:
         reserve = cfg.max_reply_tokens + min(640, cfg.context_tokens // 3)  # Same bound as OllamaBrain.reply.
         with self._lock:
             parts = [cfg.system_prompt, self._persona_prompt()]
-            phrases = self._phrases_prompt()
-            room = int((cfg.context_tokens - reserve) * CHARS_PER_TOKEN) - len(text) - sum(map(len, parts)) - len(phrases)
+            # Asked about earlier talk, the model would report the examples as if they had happened.
+            examples = EXAMPLES if self._persona["name"] and not _LOOK_BACK.search(text) else ()
+            room = int((cfg.context_tokens - reserve) * CHARS_PER_TOKEN) - len(text) - sum(map(len, parts)) - sum(len(m["content"]) for m in examples)
             if self._memory["enabled"]:
                 memory = self._memory_prompt(text, history, min(MEMORY_PROMPT_CHARS, max(0, room)))
                 parts.append(memory)
                 room -= len(memory)
-            parts.append(phrases)  # Last, because text that changes stops Ollama reusing what follows.
         kept: list[dict[str, str]] = []
         for message in reversed(history):
             room -= len(message["content"])
@@ -334,7 +331,7 @@ class Personal:
             kept.insert(0, message)
         while kept and kept[0]["role"] == "assistant":  # Never start on an answer without its question.
             kept.pop(0)
-        return [{"role": "system", "content": "\n\n".join(filter(None, parts))}, *kept, {"role": "user", "content": text}]
+        return [{"role": "system", "content": "\n\n".join(filter(None, parts))}, *examples, *kept, {"role": "user", "content": text}]
 
     def fixed_reply(self, text: str) -> str | None:
         """Answer "remember that ..." without the model, which can be slow, fail, or promise falsely."""
@@ -358,7 +355,7 @@ def style_prompt(samples: str) -> list[dict[str, str]]:
         raise ValueError(f"Paste 40 to {MAX_SAMPLES} characters of your own writing.")
     return [{"role": "system", "content": "You describe how a person talks so that someone else can imitate them. "
              "Write 3 to 5 short instructions covering tone, sentence length, humor, and favorite words or habits. "
-             "Describe general habits, not topics, facts or jokes used once. Use plain sentences under 70 words in total, with no headings, lists or introduction."},
+             "Describe general habits only. Do not quote the samples or mention their topics. Use plain sentences under 70 words in total, with no headings, lists or introduction."},
             {"role": "user", "content": f"Samples of the person's own words:\n\n{samples}"}]
 
 

@@ -134,9 +134,11 @@ class OllamaBrain:
         if thinking and outgoing and outgoing[-1].get("role") == "user":
             outgoing[-1]["content"] += "\n/no_think"
         generation_limit = self.cfg.max_reply_tokens + min(640, self.cfg.context_tokens // 3) if thinking else self.cfg.max_reply_tokens
+        options = {"num_ctx": self.cfg.context_tokens, "num_predict": generation_limit}
+        if not thinking:
+            options["temperature"] = 0.3  # Keeps answers closer to the given facts.
         return {"model": self.cfg.model, "messages": outgoing,
-            "stream": stream, "think": thinking, "keep_alive": keep_alive,
-            "options": {"num_ctx": self.cfg.context_tokens, "num_predict": generation_limit}}
+            "stream": stream, "think": thinking, "keep_alive": keep_alive, "options": options}
 
     def reply(self, messages: list[dict[str, str]]) -> str:
         self.ensure_local_model()

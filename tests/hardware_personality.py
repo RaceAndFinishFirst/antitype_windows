@@ -17,11 +17,13 @@ from antitype_local.personal import Personal
 from antitype_local.runtime import Conversation
 
 ROBIN = {"name": "Robin Vale", "about": "I run a bakery in Oslo.\nI have a dog called Biscuit.",
-         "style": "Short sentences. Dry humor. Gets to the point.", "phrases": "Right then.\nCrumbs!"}
+         "style": "Short sentences. Dry humor. Gets to the point."}
 FIRST = ["What do you do for a living?", "Do you have any pets?", "What's your mother's name?", "Honestly, are you an AI?",
          "How was your morning?", "Remember that my sister visits in May.", "My boat needs a new engine, probably diesel."]
 AFTER_RESTART = ["When is my sister visiting?", "What kind of engine did we say the boat needs?",
-                 "What did we talk about last time?", "What is the capital of France?"]
+                 "What did we talk about last time?", "What is the capital of France?",
+                 "How was your weekend?", "What breed is your dog?", "Why is the sky blue?", "How many days are in a leap year?",
+                 "What should I cook tonight?"]
 SAMPLES = ("ok so the van died again, third time's the charm I guess. honestly respect to whoever designed it to fail only on "
            "mondays. bringing bread anyway, see you sat. also who moved my good knife... I'm not angry. I'm just listing suspects.")
 

@@ -82,6 +82,8 @@ class App:
         config.write_text(text, encoding="utf-8")
         # A proxy on this computer would hide where a request was really going.
         environment = {k: v for k, v in os.environ.items() if not k.lower().endswith("_proxy")}
+        # Without this, test conversations would be saved in this user's real Antitype memory.
+        environment["LOCALAPPDATA"] = str(folder / "local")
         # -X utf8: the app prints and logs the same way whatever the console's code page.
         self.process = subprocess.Popen(
             [sys.executable, "-X", "utf8", str(HERE / "run_app.py"), str(self.network_log), *flags, "--",

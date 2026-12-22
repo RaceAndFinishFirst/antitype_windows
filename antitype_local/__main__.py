@@ -48,6 +48,8 @@ def main(argv=None):
     serve.add_argument("--preload-brain", action="store_true", default=None, help="Warm the model in the background at startup (CPU voice/text only)")
     serve.add_argument("--model", help="Use an explicitly selected installed local Ollama model for this session")
     serve.add_argument("--no-browser", action="store_true")
+    serve.add_argument("--phone", action="store_true", help="Also allow your own phone, through Tailscale; see PHONE.md")
+    serve.add_argument("--pair-phone", action="store_true", help="Like --phone, and show a code to pair another phone")
     smoke = sub.add_parser("smoke", help="Run one actual local text turn and optionally validate synthesized WAV audio")
     smoke.add_argument("--model", help="Use an explicitly selected installed local Ollama model for this test")
     smoke.add_argument("--voice", choices=["system", "qwen", "flite", "kokoro", "off"], default="off")
@@ -175,6 +177,9 @@ def main(argv=None):
             with LocalServer(Conversation(cfg)) as server:
                 server.conversation.start_preload()
                 print(f"Antitype Local: {server.origin}\nNo cloud APIs. Ctrl+C stops the server.", flush=True)
+                if args.phone or args.pair_phone:
+                    from .phone import start_phone
+                    start_phone(server, new_phone=args.pair_phone)
                 if not args.no_browser:
                     webbrowser.open(server.origin)
                 try:

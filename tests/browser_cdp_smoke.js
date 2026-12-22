@@ -20,7 +20,7 @@ const exe=candidates.find(candidate=>fs.existsSync(candidate));
 if(!exe||typeof WebSocket!=='function')throw Error('Installed Chromium/Edge and Node WebSocket required.');
 const profile=fs.mkdtempSync(path.join(os.tmpdir(),'antitype-smoke-'));
 const token='mock-browser-smoke-token';
-const routes={'/':'index.html','/styles.css':'styles.css','/app.js':'app.js','/avatar.js':'avatar.js','/pcm-worklet.js':'pcm-worklet.js'};
+const routes={'/':'index.html','/styles.css':'styles.css','/app.js':'app.js','/avatar.js':'avatar.js','/vad.js':'vad.js','/pcm-worklet.js':'pcm-worklet.js'};
 const types={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8'};
 const requests=[];
 const server=http.createServer(async(req,res)=>{
@@ -39,7 +39,9 @@ const server=http.createServer(async(req,res)=>{
   let length=0;for await(const chunk of req){length+=chunk.length;if(length>2e6)return json(413,{error:'Too large'});}
   requests.push({path:req.url,length});
   if(req.url==='/api/partial')return json(200,{transcript:'Synthetic provisional words',provisional:true});
-  if(req.url==='/api/turn')return json(200,{transcript:'Synthetic final words',reply:'Mock assistant response',timing:{stt_ms:1,brain_ms:2,voice_ms:0}});
+  if(req.url==='/api/turn/stream')return send(200,[{type:'transcript',text:'Synthetic final words'},{type:'text',delta:'Mock assistant '},{type:'text',delta:'response'},
+    {type:'done',interrupted:false,reply:'Mock assistant response',timing:{stt_ms:1,brain_ms:2,voice_ms:0,first_text_ms:2,first_audio_ms:null,total_ms:3}}].map(e=>JSON.stringify(e)+'\n').join(''),'application/x-ndjson');
+  if(req.url==='/api/interrupt')return json(200,{ok:true});
   if(req.url==='/api/reset')return json(200,{ok:true});
   return json(404,{error:'Not found'});
 });
@@ -106,7 +108,7 @@ async function main(){
     await evaluate("document.querySelector('#mic').click();true");
     await wait("document.querySelector('#messages').textContent.includes('Synthetic final words')");
     assert.ok(requests.some(r=>r.path==='/api/partial'&&r.length>1000));
-    assert.equal(requests.filter(r=>r.path==='/api/turn').length,2);
+    assert.equal(requests.filter(r=>r.path==='/api/turn/stream').length,2);
     await cdp.call('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
     await wait("window.localAvatar.prefersReducedMotion()");
     if(process.env.ANTITYPE_SMOKE_SCREENSHOT){

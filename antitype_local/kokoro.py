@@ -133,6 +133,11 @@ class KokoroVoice:
             ) from exc
         self.model = model
 
+    def warm(self) -> None:
+        """Load the voice before the first reply needs it."""
+        with self._lock:
+            self._load()
+
     def synthesize(self, text: str) -> bytes:
         if not isinstance(text, str) or not text.strip():
             raise ValueError("No speech text provided.")

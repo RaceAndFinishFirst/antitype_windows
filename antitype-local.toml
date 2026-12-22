@@ -21,6 +21,8 @@ preload_brain = false
 whisper_path = "data/local-models/whisper-small"
 whisper_repo = "Systran/faster-whisper-small"
 max_recording_seconds = 25
+# Hands-free mode: a pause this long (milliseconds, 300-2000) ends your turn.
+end_silence_ms = 700
 # Whisper snapshots remain the default; install Sherpa and stage its model before enabling.
 preview_provider = "whisper"
 sherpa_path = "data/local-models/sherpa-zipformer-en"
@@ -51,10 +53,9 @@ enabled = false
 model = "qwen3-vl:8b-instruct"
 max_steps = 15
 # Refused for clicks and typing, and blacked out of screenshots. Program names without .exe.
-# Terminals are listed because a typed command can do anything.
+# Terminals and Windows' security screens are always blocked too.
 blocked_apps = [
     "1Password", "Bitwarden", "Dashlane", "KeePass", "KeePassXC", "LastPass", "Proton Pass",
-    "cmd", "powershell", "pwsh", "WindowsTerminal", "conhost", "OpenConsole", "regedit", "mmc",
 ]
 
 [server]

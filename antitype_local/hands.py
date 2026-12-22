@@ -15,7 +15,7 @@ from antitype.hands.errors import BlockedAppError, DesktopHaltedError
 from .brain import OllamaBrain
 from .config import LocalConfig
 
-ACTIONS = ("click", "double_click", "right_click", "type", "key", "scroll_up", "scroll_down", "wait", "done", "fail")
+ACTIONS = ("open_app", "click", "double_click", "right_click", "type", "key", "scroll_up", "scroll_down", "wait", "done", "fail")
 POINT_ACTIONS = {"click", "double_click", "right_click", "scroll_up", "scroll_down"}
 SCHEMA = {
     "type": "object",
@@ -31,9 +31,10 @@ SCHEMA = {
 PROMPT = """You control a Windows PC to finish the user's task. Each turn you see one screenshot and choose exactly one action. Reply with JSON only.
 
 Actions:
+- open_app: opens the installed app named in "text", for example "Notepad". Always use this to open an app.
 - click, double_click, right_click: the target's centre in x and y, each from 0 to 1000 across the screenshot (0,0 is top left, 1000,1000 is bottom right).
-- type: writes "text" where the cursor is. Click the field first.
-- key: presses "text", for example "enter", "tab", "ctrl+s" or "win". To open an app: key "win", then type its name, then look at the result before pressing enter.
+- type: writes one line of "text" where the cursor is. Click the field first. For a new line, use key "enter".
+- key: presses "text", for example "enter", "tab" or "ctrl+s".
 - scroll_up, scroll_down: at x and y.
 - wait: when something is still loading.
 - done: only when the screenshot shows the task is finished. Put a short summary in "text".
@@ -83,13 +84,16 @@ def parse_step(content: object) -> Step:
         raise ValueError("The model's text was invalid.")
     if raw["action"] in POINT_ACTIONS and any(type(v) is not int or not 0 <= v <= 1000 for v in (x, y)):
         raise ValueError("The model's position was outside the screen.")
-    if raw["action"] in {"type", "key"} and not text.strip():
+    if raw["action"] in {"open_app", "type", "key"} and not text.strip():
         raise ValueError("The model left out the text or key.")
+    if raw["action"] == "type":
+        # A new line can submit a form or send a message, so it has to be its own step.
+        text = text.strip("\r\n").splitlines()[0]
     return Step(raw["action"], x if type(x) is int else 0, y if type(y) is int else 0, text, thought[:300])
 
 
 class LocalHands:
-    def __init__(self, cfg: LocalConfig, desktop, *, approve: Callable[[Step], bool] | None,
+    def __init__(self, cfg: LocalConfig, desktop, *, approve: Callable[[Step, str], bool] | None,
                  brain: OllamaBrain | None = None, report: Callable[[str], None] = print,
                  dry_run: bool = False, timeout: float = 180.0):
         self.cfg = cfg.validated()
@@ -113,10 +117,27 @@ class LocalHands:
         message = reply.get("message")
         return parse_step(message.get("content") if isinstance(message, dict) else None)
 
-    def _perform(self, step: Step) -> None:
+    def _position(self, step: Step) -> tuple[int, int]:
         width, height = self.desktop.display_size
-        x, y = min(width - 1, step.x * width // 1000), min(height - 1, step.y * height // 1000)
-        if step.action == "click":
+        return min(width - 1, step.x * width // 1000), min(height - 1, step.y * height // 1000)
+
+    def _receiver(self, step: Step) -> tuple:
+        """The window a step would act on, and its app's name."""
+        return self.desktop.target_window(*(self._position(step) if step.action in POINT_ACTIONS else ()))
+
+    def _open_app(self, name: str) -> None:
+        self.desktop.hotkey(["win"])
+        time.sleep(1.5)
+        self.desktop.type_text(name.strip())
+        time.sleep(2.0)
+        self.desktop.hotkey(["enter"])
+        time.sleep(2.0)
+
+    def _perform(self, step: Step) -> None:
+        x, y = self._position(step)
+        if step.action == "open_app":
+            self._open_app(step.text)
+        elif step.action == "click":
             self.desktop.click(x, y)
         elif step.action == "double_click":
             self.desktop.click(x, y, double=True)
@@ -167,8 +188,14 @@ class LocalHands:
                     return finish("failed", "The model repeated the same action three times.")
                 if self.dry_run:
                     return finish("done", "Dry run: showed the first step and did nothing.")
-                if self.approve is not None and not self.approve(step):
-                    return finish("stopped", "You declined a step.")
+                if self.approve is not None and step.action != "wait":
+                    receiver = self._receiver(step)
+                    if not self.approve(step, "the Start menu" if step.action == "open_app" else receiver[1] or "an unknown app"):
+                        return finish("stopped", "You declined a step.")
+                    if step.action != "open_app" and self._receiver(step) != receiver:
+                        history.append(f"{step.describe()} was skipped: another window came to the front.")
+                        self.report("   Skipped: another window came to the front.")
+                        continue
                 try:
                     self._perform(step)
                     history.append(step.describe())
@@ -182,10 +209,10 @@ class LocalHands:
             return finish("stopped", str(exc))
 
 
-def ask_in_window(step: Step) -> bool:
+def ask_in_window(step: Step, app: str) -> bool:
     """Ask on top of everything. A window, so focus returns to the app being used."""
     import ctypes
-    text = f"Antitype wants to:\n\n{step.describe()}\n\nWhy: {step.thought}\n\nAllow this step?"
+    text = f"Antitype wants to:\n\n{step.describe()}\n\nIn: {app}\n\nWhy: {step.thought}\n\nAllow this step?"
     # Yes/No, question icon, No as default, foreground, topmost.
     allowed = ctypes.windll.user32.MessageBoxW(None, text, "Antitype", 0x4 | 0x20 | 0x100 | 0x10000 | 0x40000) == 6
     time.sleep(0.4)

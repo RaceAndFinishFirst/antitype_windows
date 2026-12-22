@@ -6,14 +6,21 @@ Nothing here touches the desktop, so it can be tested on any operating system.
 from __future__ import annotations
 
 from collections.abc import Iterable
+import re
 import struct
 import zlib
 
 Rect = tuple[int, int, int, int]  # left, top, right, bottom
 
-# Refused for input and blacked out of screenshots, whatever the config says.
-# These are Windows' own password, sign-in and security screens.
+# Programs that run whatever is typed into them.
+COMMAND_APPS = (
+    "bash", "cmd", "conhost", "cscript", "mintty", "mmc", "mshta", "OpenConsole", "powershell",
+    "powershell_ise", "pwsh", "regedit", "Taskmgr", "WindowsTerminal", "wscript", "wsl", "wt",
+)
+# Refused for input and blacked out of screenshots, whatever the config says: the above,
+# and Windows' own password, sign-in and security screens.
 ALWAYS_BLOCKED = (
+    *COMMAND_APPS,
     "consent",
     "CredentialUIBroker",
     "LockApp",
@@ -21,6 +28,20 @@ ALWAYS_BLOCKED = (
     "SecHealthUI",
     "SecurityHealthSystray",
 )
+
+# A console window reports the program running in it, such as python or ssh, so
+# consoles are recognized by the kind of window instead.
+BLOCKED_WINDOW_CLASSES = frozenset(
+    {"consolewindowclass", "cascadia_hosting_window_class", "pseudoconsolewindow", "mintty"}
+)
+# Start, search, the Run box and File Explorer can all start programs from typed text.
+LAUNCHER_APPS = frozenset(
+    {"explorer", "searchapp", "searchhost", "searchui", "shellexperiencehost", "startmenuexperiencehost"}
+)
+# Standard dialogs. The ones for opening and saving files have an address bar too.
+DIALOG_CLASS = "#32770"
+_PLAIN_NAME = re.compile(r"[^\W_]+(?: [^\W_]+)*")
+_FILE_NAME = re.compile(r"\w+(?:[ .-]?\w+)*")
 
 VK: dict[str, int] = {
     **{c: ord(c.upper()) for c in "abcdefghijklmnopqrstuvwxyz0123456789"},
@@ -49,6 +70,8 @@ _REFUSED_SHORTCUTS = {
     (frozenset({0x5B}), VK["r"]): "Win+R (Run box)",
     (frozenset({0x5B}), VK["x"]): "Win+X (administrator menu)",
     (frozenset({0x5B}), VK["l"]): "Win+L (lock screen)",
+    (frozenset({0x5B}), VK["v"]): "Win+V (clipboard history)",
+    (frozenset({0x11, 0x10}), VK["escape"]): "Ctrl+Shift+Esc (Task Manager)",
     (frozenset({0x11, VK_MENU}), VK["backspace"]): "Ctrl+Alt+Backspace (emergency stop)",
 }
 
@@ -89,6 +112,29 @@ def refused_shortcut(modifiers: list[int], main: int | None) -> str | None:
         if key == main and required <= held:
             return label
     return None
+
+
+_LAUNCHER_KEYS = frozenset(
+    {MODIFIERS["win"], *(VK[k] for k in ("enter", "escape", "tab", "left", "up", "right", "down",
+                                         "home", "end", "pageup", "pagedown"))}
+)
+
+
+def refused_launcher_text(text: str, *, dialog: bool) -> str | None:
+    """Only plain names may be typed where text can start a program with arguments."""
+    pattern = _FILE_NAME if dialog else _PLAIN_NAME
+    if len(text) > 100 or not pattern.fullmatch(text):
+        kind = "a plain file name" if dialog else "a plain app name of letters, digits and spaces"
+        return f"Only {kind} can be typed here."
+    words = {normalize_app(word) for word in re.split(r"[ .-]", text)}
+    if words & {normalize_app(name) for name in COMMAND_APPS}:
+        return "That name belongs to a blocked app."
+    return None
+
+
+def refused_launcher_shortcut(modifiers: list[int], main: int | None) -> bool:
+    """No pasting, editing or single letters, which could build up a command unseen."""
+    return main is not None and (bool(modifiers) or main not in _LAUNCHER_KEYS)
 
 
 def utf16_units(text: str) -> list[int]:

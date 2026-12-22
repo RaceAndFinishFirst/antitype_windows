@@ -9,5 +9,5 @@ class BlockedAppError(RuntimeError):
     """Raised when the foreground app is in safety.blocked_apps."""
 
 
-class BlockedShortcutError(BlockedAppError):
-    """Raised for a keyboard shortcut that desktop control never presses."""
+class BlockedActionError(BlockedAppError):
+    """Raised for a shortcut, text or click that desktop control never sends."""

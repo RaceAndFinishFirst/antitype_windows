@@ -18,7 +18,7 @@ from unittest import mock
 import zlib
 
 from antitype.config import load_config as load_cloud_config
-from antitype.hands.errors import BlockedAppError, BlockedShortcutError, DesktopHaltedError
+from antitype.hands.errors import BlockedAppError, BlockedActionError, DesktopHaltedError
 from antitype.hands import windows_rules as rules
 from antitype_local.config import LocalConfig, load_config
 from antitype_local.hands import LocalHands, Step, parse_step
@@ -51,10 +51,22 @@ class RuleTests(unittest.TestCase):
         for bad in (["ctrl", "nope"], ["a", "b"]):
             with self.assertRaises(ValueError):
                 rules.resolve_shortcut(bad)
-        for refused in (["win", "r"], ["shift", "cmd", "x"], ["alt", "ctrl", "backspace"]):
+        for refused in (["win", "r"], ["shift", "cmd", "x"], ["alt", "ctrl", "backspace"], ["win", "v"], ["ctrl", "shift", "esc"]):
             self.assertIsNotNone(rules.refused_shortcut(*rules.resolve_shortcut(refused)))
         for allowed in (["win"], ["ctrl", "r"], ["ctrl", "backspace"]):
             self.assertIsNone(rules.refused_shortcut(*rules.resolve_shortcut(allowed)))
+
+    def test_text_that_could_start_a_command_is_refused(self):
+        for text in ("Notepad", "Paint 3D", "Rechner"):
+            self.assertIsNone(rules.refused_launcher_text(text, dialog=False))
+        for text in ("notes.txt", "Budget 2026-final.xlsx"):
+            self.assertIsNone(rules.refused_launcher_text(text, dialog=True))
+        for text in ("tool -x", "a/b", "a.exe", "PowerShell", "windows powershell", "x\n", " x", "", "a" * 101):
+            self.assertIsNotNone(rules.refused_launcher_text(text, dialog=False), text)
+        for text in ("tool -x", "C:\\x", "cmd.exe", "a\nb", "%x%"):
+            self.assertIsNotNone(rules.refused_launcher_text(text, dialog=True), text)
+        for keys, refused in ((["enter"], False), (["win"], False), (["ctrl", "v"], True), (["a"], True), (["backspace"], True), (["shift", "insert"], True)):
+            self.assertEqual(rules.refused_launcher_shortcut(*rules.resolve_shortcut(keys)), refused)
 
     def test_only_visible_parts_of_blocked_windows_are_masked(self):
         cover = (20, 0, 100, 100)
@@ -75,7 +87,8 @@ class DefaultOffTests(unittest.TestCase):
         with mock.patch("antitype.config.sys.platform", "win32"):
             cfg = load_cloud_config(ROOT / "antitype.toml")
         self.assertFalse(cfg.windows_hands.enabled)
-        self.assertIn("powershell", cfg.safety.blocked_apps)
+        self.assertIn("1Password", cfg.safety.blocked_apps)
+        self.assertIn("powershell", rules.blocked_set([]))
 
     def test_local_config_matches_defaults_and_rejects_bad_values(self):
         shipped = load_config(ROOT / "antitype-local.toml")
@@ -95,7 +108,10 @@ class FakeDesktop:
     display_size = (1280, 720)
 
     def __init__(self, error=None):
-        self.calls, self.error = [], error
+        self.calls, self.error, self.windows = [], error, []
+
+    def target_window(self, *point):
+        return self.windows.pop(0) if self.windows else (1, "notepad")
 
     def latest_screenshot(self, *, max_age_sec):
         return b"\x89PNG", "notepad"
@@ -135,11 +151,25 @@ class LocalLoopTests(unittest.TestCase):
         self.assertIn("1. click at 50% across", brain.requests[1]["messages"][1]["content"])
 
     def test_declined_and_dry_run_do_nothing(self, _sleep):
-        for options, status in (({"approve": lambda _: False}, "stopped"), ({"dry_run": True}, "done")):
+        for options, status in (({"approve": lambda *_: False}, "stopped"), ({"dry_run": True}, "done")):
             desktop = FakeDesktop()
             hands, _ = self.loop(desktop, {"action": "click"}, **options)
             self.assertEqual(hands.run("x").status, status)
             self.assertEqual(desktop.calls, [])
+
+    def test_step_is_skipped_if_the_window_changes_during_approval(self, _sleep):
+        desktop, asked = FakeDesktop(), []
+        desktop.windows = [(1, "notepad"), (2, "mail"), (2, "mail"), (2, "mail")]
+        hands, _ = self.loop(desktop, *[{"action": "type", "text": "hi"}] * 2, {"action": "done"},
+                             approve=lambda step, app: asked.append(app) or True)
+        self.assertEqual(hands.run("x").status, "done")
+        self.assertEqual((asked, desktop.calls), (["notepad", "mail"], [("type", "hi")]))
+
+    def test_open_app_and_one_line_typing(self, _sleep):
+        desktop = FakeDesktop()
+        hands, _ = self.loop(desktop, {"action": "open_app", "text": "Notepad"}, {"action": "type", "text": "one\ntwo"}, {"action": "done"})
+        hands.run("x")
+        self.assertEqual(desktop.calls, [("key", ["win"]), ("type", "Notepad"), ("key", ["enter"]), ("type", "one")])
 
     def test_stop_refusal_and_repeats(self, _sleep):
         hands, _ = self.loop(FakeDesktop(DesktopHaltedError("stop")), {"action": "click"})
@@ -267,7 +297,7 @@ class LiveDesktopTests(unittest.TestCase):
         self.desktop.hotkey(["left"])
         self.desktop.hotkey(["backspace"])
         self.assertEqual(state()["text"], "Hello, Zoë €5\nline2")
-        with self.assertRaises(BlockedShortcutError):
+        with self.assertRaises(BlockedActionError):
             self.desktop.hotkey(["win", "r"])
 
     def test_screenshot_shows_the_window_and_zoom_is_sharp(self):
@@ -354,6 +384,34 @@ class LiveDesktopTests(unittest.TestCase):
         self.assertFalse(ctypes.windll.user32.GetAsyncKeyState(0x10) & 0x8000)
         process.stdout.close()
 
+    def test_consoles_are_blocked_whatever_runs_in_them(self):
+        code = "import time; print('ready'); time.sleep(60)"
+        process = subprocess.Popen(["conhost.exe", sys.executable, "-c", code])
+        self.addCleanup(lambda: (process.kill(), process.wait()))
+        time.sleep(3)
+        import ctypes
+        user32 = ctypes.windll.user32
+        user32.FindWindowW.restype = ctypes.c_void_p
+        window = user32.FindWindowW("ConsoleWindowClass", None)
+        self.assertTrue(window)
+        self.assertTrue(self.desktop._is_blocked(window, "python"))
+
+    def test_start_menu_opens_apps_but_takes_no_commands(self):
+        self.open_target()
+        self.desktop.hotkey(["win"])
+        time.sleep(2)
+        self.assertIn(rules.normalize_app(self.desktop.active_app()), rules.LAUNCHER_APPS)
+        for action in (lambda: self.desktop.type_text("notepad -x"), lambda: self.desktop.type_text("cmd"),
+                       lambda: self.desktop.hotkey(["ctrl", "v"]), lambda: self.desktop.hotkey(["a"])):
+            with self.assertRaises(BlockedActionError):
+                action()
+        self.desktop.hotkey(["escape"])
+        time.sleep(1)
+        self.addCleanup(lambda: subprocess.run(["taskkill", "/f", "/im", "notepad.exe"], capture_output=True))
+        LocalHands(LocalConfig(ROOT), self.desktop, approve=None, brain=FakeBrain())._open_app("Notepad")
+        self.assertEqual(self.desktop.active_app().lower(), "notepad")
+        self.desktop.type_text("any text -x /y")
+
     def test_second_switch_cannot_arm(self):
         from antitype.hands.windows_killswitch import WindowsKillSwitch
         second = WindowsKillSwitch(on_trigger=lambda: None)
@@ -372,7 +430,7 @@ class LiveDesktopTests(unittest.TestCase):
             box = user32.FindWindowW("#32770", "Antitype")
             user32.PostMessageW(ctypes.c_void_p(box), 0x0111, 6, 0)
         threading.Timer(1.0, answer).start()
-        self.assertTrue(ask_in_window(Step("type", text="hi", thought="test")))
+        self.assertTrue(ask_in_window(Step("type", text="hi", thought="test"), "python"))
         self.assertEqual(user32.GetForegroundWindow(), before)
 
 

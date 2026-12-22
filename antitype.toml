@@ -41,11 +41,10 @@ compute_type = "int8"
 enabled = false
 
 # Refused for clicks and typing, and blacked out of screenshots. Use the program's
-# name without .exe. Terminals are listed because a typed command can do anything.
+# name without .exe. Terminals and Windows' security screens are always blocked too.
 [windows.safety]
 blocked_apps = [
     "1Password", "Bitwarden", "Dashlane", "KeePass", "KeePassXC", "LastPass", "Proton Pass",
-    "cmd", "powershell", "pwsh", "WindowsTerminal", "conhost", "OpenConsole", "regedit", "mmc",
 ]
 
 [avatar]

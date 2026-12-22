@@ -1,6 +1,6 @@
 """Native desktop control, independent emergency stop, and computer-use worker."""
 
-from .errors import BlockedAppError, BlockedShortcutError, DesktopHaltedError
+from .errors import BlockedAppError, BlockedActionError, DesktopHaltedError
 
 
 def __getattr__(name):
@@ -24,7 +24,7 @@ def __getattr__(name):
 
 __all__ = [
     "BlockedAppError",
-    "BlockedShortcutError",
+    "BlockedActionError",
     "ComputerUseWorker",
     "DesktopHaltedError",
     "MacDesktopController",

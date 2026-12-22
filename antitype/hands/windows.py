@@ -17,14 +17,19 @@ import threading
 import time
 from typing import Any, Protocol
 
-from antitype.hands.errors import BlockedAppError, BlockedShortcutError, DesktopHaltedError
+from antitype.hands.errors import BlockedAppError, BlockedActionError, DesktopHaltedError
 from antitype.hands.windows_rules import (
+    BLOCKED_WINDOW_CLASSES,
+    DIALOG_CLASS,
     EXTENDED_VKS,
+    LAUNCHER_APPS,
     Rect,
     blocked_set,
     encode_png,
     fit_width,
     normalize_app,
+    refused_launcher_shortcut,
+    refused_launcher_text,
     refused_shortcut,
     resolve_shortcut,
     utf16_units,
@@ -88,6 +93,7 @@ _bind(user32, "GetForegroundWindow", _H)
 _bind(user32, "GetWindowThreadProcessId", _DWORD, _H, ctypes.POINTER(_DWORD))
 _bind(user32, "EnumWindows", _BOOL, _WNDENUMPROC, wintypes.LPARAM)
 _bind(user32, "EnumChildWindows", _BOOL, _H, _WNDENUMPROC, wintypes.LPARAM)
+_bind(user32, "GetClassNameW", _INT, _H, wintypes.LPWSTR, _INT)
 _bind(user32, "IsWindowVisible", _BOOL, _H)
 _bind(user32, "IsIconic", _BOOL, _H)
 _bind(user32, "GetWindowRect", _BOOL, _H, ctypes.POINTER(wintypes.RECT))
@@ -186,6 +192,12 @@ def _window_app(hwnd: int) -> str:
     return inner[0] if inner else name
 
 
+def _window_class(hwnd: int) -> str:
+    name = ctypes.create_unicode_buffer(257)
+    user32.GetClassNameW(hwnd, name, len(name))
+    return name.value.lower()
+
+
 def _normal_desktop_showing() -> bool:
     """False on the lock screen and while an administrator prompt has the screen."""
     desktop = user32.OpenInputDesktop(0, False, 0x0001)
@@ -268,11 +280,26 @@ class WindowsDesktopController:
             self._release_held()
             raise DesktopHaltedError(_HALTED)
 
-    def _is_blocked(self, app: str) -> bool:
+    def _is_blocked(self, hwnd: int | None, app: str) -> bool:
         # An unnamed program can't be checked against the list, so it counts as blocked.
-        return not app or normalize_app(app) in self._blocked
+        return (
+            not hwnd
+            or not app
+            or normalize_app(app) in self._blocked
+            or _window_class(hwnd) in BLOCKED_WINDOW_CLASSES
+        )
+
+    @staticmethod
+    def _launcher_kind(hwnd: int, app: str) -> str | None:
+        """'dialog' or 'launcher' where typed text can start programs, else None."""
+        if normalize_app(app) in LAUNCHER_APPS:
+            return "launcher"
+        return "dialog" if _window_class(hwnd) == DIALOG_CLASS else None
 
     def _guard(self) -> str:
+        return self._guard_front()[1]
+
+    def _guard_front(self) -> tuple[int, str]:
         self._check_halted()
         if not _normal_desktop_showing():
             raise BlockedAppError(
@@ -280,24 +307,41 @@ class WindowsDesktopController:
             )
         # Windows briefly reports no foreground window while switching between programs.
         for _ in range(20):
-            if user32.GetForegroundWindow():
+            if hwnd := user32.GetForegroundWindow():
                 break
             time.sleep(0.025)
-        front = self.active_app()
-        if self._is_blocked(front):
+        front = _window_app(hwnd) if hwnd else ""
+        if self._is_blocked(hwnd, front):
             raise BlockedAppError(
                 f"Blocked app {front or 'unknown'!r} is frontmost; refusing desktop access."
             )
-        return front
+        return (hwnd, front)
 
-    def _guard_point(self, point: tuple[int, int]) -> None:
+    @staticmethod
+    def _window_at(point: tuple[int, int]) -> tuple[int | None, str]:
+        hwnd = user32.WindowFromPoint(wintypes.POINT(*point))
+        root = (user32.GetAncestor(hwnd, 2) or hwnd) if hwnd else None
+        return (root, _window_app(root) if root else "")
+
+    def _guard_point(self, point: tuple[int, int], *, plain_click: bool = True) -> None:
         """Refuse a click that would land on a blocked app, even one in the background."""
         self._guard()
-        hwnd = user32.WindowFromPoint(wintypes.POINT(*point))
-        root = user32.GetAncestor(hwnd, 2) if hwnd else None
-        app = _window_app(root or hwnd) if hwnd else ""
-        if self._is_blocked(app):
+        hwnd, app = self._window_at(point)
+        if self._is_blocked(hwnd, app):
             raise BlockedAppError(f"Blocked app {app or 'unknown'!r} is at that position; refusing.")
+        if not plain_click and self._launcher_kind(hwnd, app):
+            # Their paste menu and drag-and-drop could enter a command unseen.
+            raise BlockedActionError(
+                "Only plain left clicks are allowed in Start, File Explorer and file dialogs."
+            )
+
+    @_physical_pixels
+    def target_window(self, x: int | None = None, y: int | None = None) -> tuple[int | None, str]:
+        """The window that would receive a click at x, y, or typing if they are left out."""
+        if x is None or y is None:
+            hwnd = user32.GetForegroundWindow()
+            return (hwnd, _window_app(hwnd) if hwnd else "")
+        return self._window_at(self._to_physical(x, y))
 
     # ---- screenshots ---------------------------------------------------------
 
@@ -320,7 +364,7 @@ class WindowsDesktopController:
                 if dwmapi.DwmGetWindowAttribute(hwnd, 9, ctypes.byref(frame), ctypes.sizeof(frame)) == 0:
                     # Rounded corners show what is behind them, so leave a margin.
                     cover = (frame.left + 8, frame.top + 8, frame.right - 8, frame.bottom - 8)
-            windows.append((bounds, cover, self._is_blocked(_window_app(hwnd))))
+            windows.append((bounds, cover, self._is_blocked(hwnd, _window_app(hwnd))))
             return True
 
         user32.EnumWindows(_WNDENUMPROC(visit), 0)
@@ -509,18 +553,18 @@ class WindowsDesktopController:
     @_physical_pixels
     def mouse_down(self, x: int | None = None, y: int | None = None) -> None:
         point = self._target(x, y)
-        self._guard_point(point)
+        self._guard_point(point, plain_click=False)
         self._glide(point)
-        self._guard_point(point)
+        self._guard_point(point, plain_click=False)
         self._button_down("left")
 
     @_physical_pixels
     def mouse_up(self, x: int | None = None, y: int | None = None) -> None:
         point = self._target(x, y)
         try:
-            self._guard_point(point)
+            self._guard_point(point, plain_click=False)
             self._glide(point)
-            self._guard_point(point)
+            self._guard_point(point, plain_click=False)
             self._button_up("left")
         finally:
             self._release_held()
@@ -539,14 +583,15 @@ class WindowsDesktopController:
         if name not in _BUTTONS:
             raise ValueError(f"Unsupported mouse button: {button!r}")
         point = self._target(x, y)
-        self._guard_point(point)
+        plain = name == "left"
+        self._guard_point(point, plain_click=plain)
         self._glide(point)
         time.sleep(0.03)
         for i in range(2 if double else max(1, clicks)):
             if i:
                 time.sleep(0.03)
             # Checked per click: the first one may have opened a blocked app.
-            self._guard_point(point)
+            self._guard_point(point, plain_click=plain)
             try:
                 self._button_down(name)
                 time.sleep(0.015)
@@ -557,17 +602,17 @@ class WindowsDesktopController:
     @_physical_pixels
     def drag(self, x1: int, y1: int, x2: int, y2: int) -> None:
         start, end = self._to_physical(x1, y1), self._to_physical(x2, y2)
-        self._guard_point(start)
-        self._guard_point(end)
+        self._guard_point(start, plain_click=False)
+        self._guard_point(end, plain_click=False)
         self._glide(start)
         time.sleep(0.03)
-        self._guard_point(start)
+        self._guard_point(start, plain_click=False)
         try:
             self._button_down("left")
             time.sleep(0.03)
             self._glide(end, min_duration=0.14, max_duration=0.45)
             time.sleep(0.03)
-            self._guard_point(end)
+            self._guard_point(end, plain_click=False)
             self._button_up("left")
         finally:
             self._release_held()
@@ -575,12 +620,21 @@ class WindowsDesktopController:
     @_physical_pixels
     def type_text(self, text: str) -> None:
         """Type any Unicode text, whatever the keyboard layout."""
+        kind = self._launcher_kind(*self._guard_front())
+        if kind:
+            refused = refused_launcher_text(text, dialog=kind == "dialog")
+            if refused:
+                raise BlockedActionError(refused)
+            # Replace what is there, so this text is all that Enter can act on.
+            self._hold(["ctrl", "a"], 0.025, checked=True)
+            time.sleep(0.1)
         for char in text.replace("\r\n", "\n").replace("\r", "\n"):
             if char in "\n\t":
                 self.hotkey(["return" if char == "\n" else "tab"])
                 continue
             # Checked per character: focus can jump to another app at any moment.
-            self._guard()
+            if self._launcher_kind(*self._guard_front()) != kind:
+                raise BlockedActionError("The active window changed while typing, so typing stopped.")
             for unit in utf16_units(char):
                 for up in (False, True):
                     event = _Input(type=1)
@@ -588,14 +642,19 @@ class WindowsDesktopController:
                     self._send(event)
             time.sleep(0.008)
 
-    def _hold(self, keys: list[str], seconds: float) -> None:
+    def _hold(self, keys: list[str], seconds: float, *, checked: bool = False) -> None:
         modifiers, main = resolve_shortcut(keys)
         refused = refused_shortcut(modifiers, main)
         if refused:
-            raise BlockedShortcutError(f"{refused} is never pressed by desktop control.")
+            raise BlockedActionError(f"{refused} is never pressed by desktop control.")
         if main is None:
             return
-        self._guard()
+        front = self._guard_front()
+        if not checked and self._launcher_kind(*front) and refused_launcher_shortcut(modifiers, main):
+            raise BlockedActionError(
+                "Only Enter, Escape, Tab, arrow and Windows keys are pressed in Start, "
+                "File Explorer and file dialogs."
+            )
         try:
             for vk in (*modifiers, main):
                 self._press(vk)

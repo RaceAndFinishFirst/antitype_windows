@@ -5,14 +5,15 @@ Antitype can take screenshots, move the mouse and type on Windows. **This is off
 ## What protects you
 
 - **Emergency stop: Ctrl+Alt+Backspace.** It works in any window. A separate small program holds these keys, so the stop does not depend on Antitype itself. If Antitype does not react within two seconds, that program closes it and releases any held key or mouse button. If the stop program is not running, Antitype cannot click, type or take screenshots.
-- **Blocked apps.** Password managers, terminals and the registry editor are listed in the config files. Antitype refuses to click or type in them, and paints them black in screenshots. Windows' own password and administrator prompts and the lock screen are always blocked. So is any program whose name Windows won't reveal.
-- **Blocked shortcuts.** Win+R, Win+X and Win+L are never pressed.
-- **Approval.** The local version asks before every step, unless you start it with `-Auto`.
+- **Blocked apps.** Antitype refuses to click or type in them, and paints them black in screenshots. Password managers are listed in the config files, where you can add more. Terminals, consoles, Task Manager, the registry editor, Windows' password and administrator prompts, and the lock screen are always blocked. So is any program whose name Windows won't reveal.
+- **No typed commands.** In the Start menu, File Explorer and file dialogs, Antitype can type a plain name and press a few keys such as Enter and the arrows. It cannot paste, right-click or drag there. This means it can't rename or move files either.
+- **Blocked shortcuts.** Win+R, Win+X, Win+L, Win+V and Ctrl+Shift+Esc are never pressed.
+- **Approval.** The local version asks before every step and names the app that will receive it, unless you start it with `-Auto`. If another window comes to the front while you decide, the step is skipped.
 
 These are guard rails, not a sealed box:
 
 - Blocked apps are recognized by program name. A password manager running inside your browser is not recognized, so close it first.
-- Terminals are blocked, but File Explorer and the Start menu can also start programs.
+- A terminal inside another program, such as a code editor, is not recognized either. Add that program to `blocked_apps`, for example `"Code"`.
 - Only the main display is used.
 - Programs running as administrator ignore Antitype's input.
 

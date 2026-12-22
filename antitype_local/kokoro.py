@@ -36,7 +36,7 @@ def _settings(cfg: LocalConfig) -> tuple[int, str, str]:
     if type(cfg.max_chunk_chars) is not int or not 32 <= cfg.max_chunk_chars <= 220:
         raise ValueError("max_chunk_chars must be an integer from 32 through 220.")
     if cfg.kokoro_speaker == "bf_emma":
-        return KOKORO_SPEAKERS[cfg.kokoro_speaker], "en-gb", "lexicon-gb-en.txt"
+        return KOKORO_SPEAKERS[cfg.kokoro_speaker], "en-gb-x-rp", "lexicon-gb-en.txt"
     return KOKORO_SPEAKERS[cfg.kokoro_speaker], "en-us", "lexicon-us-en.txt"
 
 

@@ -83,3 +83,33 @@ The physical microphone, browser playback, avatar visual rendering, offline netw
 
 - Final integrated regression: all 41 baseline runtime tests, eight preview endpoint tests and ten Node mocked-browser lifecycle tests passed (59 automated tests), along with Python compilation, JavaScript syntax, and the benchmark harness self-test. Mocked browser cases cover explicit capture, revisable previews, recording limits, legacy server fallback, stopping and disconnect, preview deadline, explicit 409 retry, bounded rejected-audio recovery, and no retry on ambiguous failure.
 - Repeated the actual CPU hardware gate after backend hardening: cold 2-second preview 2.814 s, warm 4-second preview 1.303 s, warm 4.665-second preview 1.464 s, final 1.323 s, correct final phrase. Real browser rendering and capture remain unvalidated. See `LIVE_TRANSCRIPTION_PLAN.md` for the offline streaming-provider benchmark and `VOICE_PROVIDER_PLAN.md` for the reference-free speech synthesis proposal; neither optional provider is installed or approved as a default.
+
+## Optional Kokoro voice and Sherpa captions: real models
+
+Run on 2026-12-21 on the same RTX 3060 PC, in the existing local installation. Its files matched PR #1 commit `fe4faa1`. All speech was synthetic; no physical microphone was used.
+
+- **Setup passed.** `setup-local-windows.ps1 -OptionalOnly -WithKokoro -WithSherpa` installed sherpa-onnx 1.12.28, downloaded both models and passed their integrity checks. `pip check` reported no conflicts.
+- **Kokoro passed for the four American voices.** Whisper Small read back one sentence from each of `af_bella`, `am_michael` and `am_onyx`, and three from `af_heart`. The only error was one spelling of "Antitype". For `af_heart`, the first sentence took 2.75 s including model load (4.06 s in an earlier separate `test-voice` run). Warm sentences took 1.20-1.40 s for 3.08-3.63 s of audio (real-time factor 0.38-0.39). The worker process used about 639 MB of RAM.
+- **`bf_emma` failed, and is now fixed.** Every request raised `Failed to set eSpeak-ng voice`. The runtime rejects the language `en-gb` with this bundle and accepts `en-gb-x-rp`, which the provider now uses. The mocked tests had expected `en-gb`, so they did not catch it. With the fix, Whisper read back three `bf_emma` sentences without errors.
+- **Sherpa passed.** `tests/benchmark_streaming_stt.py` simulates audio arriving in real time, starting from a cold process:
+
+| Clip and provider | First preview | Processing time | Word error rate of the provider's own final text |
+| --- | ---: | ---: | ---: |
+| Flite sentence, 5.455 s, Sherpa | 2.155 s | 0.288 s | 16.7% |
+| Flite sentence, 5.455 s, Whisper | 5.207 s | 6.986 s | 0% |
+| Kokoro question, 4.512 s, Sherpa | 1.982 s | 0.216 s | 0% |
+| Kokoro question, 4.512 s, Whisper | 4.974 s | 4.805 s | 0% |
+
+Sherpa's processing time excludes about 2 s of model loading; Whisper's includes it. Sherpa captions are uppercase and unpunctuated. Whisper still writes the submitted transcript.
+
+- **The full application passed.** `start-local.ps1 -Voice kokoro -Preview sherpa -Preload -NoBrowser` was driven through its real page in headless Chrome, with a WAV file as the microphone and the real Qwen3 4B model. Both runs showed live captions, answered correctly and reached the Speaking state, with no page errors or remote page requests. The WebGL avatar rendered. Qwen3 preload took 6.0 s; total GPU memory in use afterwards was 4,261 of 12,288 MiB, including other programs.
+
+| Measurement | First recording | Second recording |
+| --- | ---: | ---: |
+| First caption after recording started | 4.4 s | 2.1 s |
+| Stop recording to spoken reply | 9.8 s | 6.2 s |
+| Whisper final transcription | 3.4 s | 1.2 s |
+| Qwen3 answer | 2.6 s | 3.5 s |
+| Kokoro speech | 3.7 s | 1.5 s |
+
+These are single samples, not performance guarantees. Still open: a physical microphone, audible playback through speakers (Chrome was muted), a run with the network disconnected, and Qwen voice cloning.

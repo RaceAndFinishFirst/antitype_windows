@@ -133,7 +133,7 @@ class KokoroTests(unittest.TestCase):
         with self.with_mock(), patch("antitype_local.kokoro.offline_environment"):
             KokoroVoice(replace(self.cfg, kokoro_speaker="bf_emma")).synthesize("Hello.")
         call = self.module.OfflineTtsKokoroModelConfig.call_args.kwargs
-        self.assertEqual(call["lang"], "en-gb")
+        self.assertEqual(call["lang"], "en-gb-x-rp")
         self.assertEqual(call["lexicon"], str(self.path / "lexicon-gb-en.txt"))
         self.engine.generate.assert_called_once_with("Hello.", sid=21, speed=1.0)
 

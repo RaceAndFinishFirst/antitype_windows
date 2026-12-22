@@ -51,7 +51,8 @@ port = 8790
 
 [face]
 # Optional lifelike talking face; install it with setup-face-windows.ps1. The robot is the fallback.
-# It animates this front-facing photo on your own PC. data/ is never committed.
+# It animates one front-facing photo on your own PC: %LOCALAPPDATA%\Antitype\face.jpg if it exists,
+# which OneDrive does not copy, otherwise the photo named here. data/ is never committed.
 # Without a photo it uses a public-domain (CC0) sample portrait.
 enabled = false
 photo = "data/face.jpg"

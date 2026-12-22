@@ -192,7 +192,7 @@ In the real page, with `start-local.ps1 -Voice kokoro -Preload -Face`, `qwen3:4b
 - **Interrupting worked.** The third reply stopped and the face went back to idle with its mouth closed.
 - **Memory:** the whole GPU peaked at 4,873 MiB with the language model loaded, sampled once a second. About 1,100 MiB of that was the desktop. Stopping the app freed it.
 
-**Fault found in the `face-check` video, now fixed.** The head jumped about 15 pixels in a single frame when a nod started and again when it ended. The package holds the head at a constant 2 degrees of pitch, and a nod replaced that value instead of adding to it. `face_worker.py` now adds the two. In a CPU render of the same nod the single-frame jumps are gone. The fix has not been run on the RTX 3060.
+**Fault found in the `face-check` video, now fixed.** The head jumped about 15 pixels in a single frame when a nod started and again when it ended. The package holds the head at a constant 2 degrees of pitch, and a nod replaced that value instead of adding to it. `face_worker.py` now adds the two. A second `face-check` on the RTX 3060 with the fix (main at `c49180d`, 62.0 fps) no longer has those jumps. The nods themselves are quick, moving up to about 15 pixels between frames, but they ease in and out over several frames.
 
 The rest of that video looked right: no black, repeated or flickering frames, and blinks and mouth shapes were intact. Mouth movement followed the loudness of the speech with no measurable delay, but the match was weak (correlation 0.28), so it does not prove good lip sync.
 

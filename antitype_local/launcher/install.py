@@ -5,6 +5,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 import hashlib
 import importlib
+import importlib.metadata
 import importlib.util
 import json
 import os
@@ -73,7 +74,7 @@ def packages_key(root: Path, arguments: tuple[str, ...]) -> str:
     return digest.hexdigest()
 
 
-def packages_step(root: Path, title: str, mb: int, groups, modules) -> Step:
+def packages_step(root: Path, title: str, mb: int, groups, modules, remove=()) -> Step:
     state = install_file(root)
     keys = [packages_key(root, g) for g in groups]
 
@@ -84,6 +85,9 @@ def packages_step(root: Path, title: str, mb: int, groups, modules) -> Step:
 
     def install():
         pip = [console_python(), "-m", "pip", "install"]
+        old = [name for name in remove if any(importlib.metadata.distributions(name=name))]
+        if old:
+            run([console_python(), "-m", "pip", "uninstall", "-y", *old], root)
         for key, group in zip(keys, groups):
             run([*pip, *group], root, attempts=3, env=child_environment(**PIP_ENVIRONMENT))
             finished = state.read().get("packages", [])
@@ -156,7 +160,8 @@ def base_steps(root: Path, cfg: LocalConfig) -> list[Step]:
 def component_steps(root: Path, cfg: LocalConfig, component: Component) -> list[Step]:
     steps = []
     if component.packages:
-        steps.append(packages_step(root, f"{component.title}: program files", 0, component.packages, component.ready_modules))
+        steps.append(packages_step(root, f"{component.title}: program files", 0, component.packages, component.ready_modules,
+                                   component.remove_packages))
     if component.scripts:
         def run_scripts():
             for script in component.scripts:

@@ -9,6 +9,7 @@ download_mb = 370                          # shown before installing
 recommended = true                         # install and switch on without asking
 
 # Setup, run in this order
+remove_packages = []                       # uninstalled first, when a replacement shares their folder
 packages = [["--require-hashes", "-r", "requirements-local-optional.lock.txt"]]   # each list is one `pip install`
 commands = [["prefetch-optional", "--kokoro"]]         # each list is one `python -m antitype_local ...`
 scripts = [["setup-face-windows.ps1", "-SkipCheck"]]   # a PowerShell setup script, if it needs its own environment
@@ -24,7 +25,8 @@ serve_args = ["--preview", "sherpa"]       # adds an on/off choice; passed to `s
 announce = "Phone:"                        # show the lines `serve` prints from here on, such as a pairing code
 
 needs_nvidia = false
-user_files = []                            # files only the person can supply, such as a recording
+user_files = []                            # files only the person can supply, such as a photo
+voice_recording = false                    # needs voice_ref.wav and voice_ref.txt, from the private folder or data/
 ```
 
 The file name is the extra's name: `kokoro.toml` installs with `Antitype.cmd setup --with kokoro`.

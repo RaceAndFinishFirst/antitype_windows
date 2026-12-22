@@ -39,8 +39,8 @@ Start Antitype with `-Phone`, open the bookmark, tap **Call** and allow the micr
 
 ## Turn it off
 
-- **For now:** start Antitype without `-Phone`. Nothing answers the phone's address then.
-- **Remove the Tailscale address:** `tailscale serve --https=9443 off`
+- **For now:** start Antitype without `-Phone`. Antitype doesn't answer the phone's address then.
+- **Remove the Tailscale address:** `tailscale serve --https=9443 off`. Do this if you stop using phone access. The address stays set up after Antitype closes, so another program that used port 8791 on your PC would be reachable from your Tailscale network.
 - **Pair another phone:** start with `-PairPhone` instead of `-Phone`.
 - **Unpair every phone,** for example after losing one: delete `data\phone-paired.json` and restart Antitype. Also remove the lost phone in Tailscale.
 

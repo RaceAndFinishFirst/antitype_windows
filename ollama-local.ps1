@@ -9,6 +9,8 @@ function Start-LocalOllama {
     if ($occupied) { throw "Port $($uri.Port) is already in use. Stop the existing dedicated Ollama instance before retrying. No existing process was stopped." }
     $env:OLLAMA_HOST = "127.0.0.1:$($uri.Port)"
     $env:OLLAMA_NO_CLOUD = '1'
+    # Ignore any extra websites this PC allows to use Ollama.
+    $env:OLLAMA_ORIGINS = ''
     $env:OLLAMA_NUM_PARALLEL = '1'
     $env:OLLAMA_MAX_LOADED_MODELS = '1'
     # Preserve downloaded blobs in the shared Ollama model store.

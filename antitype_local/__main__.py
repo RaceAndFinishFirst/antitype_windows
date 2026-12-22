@@ -19,12 +19,11 @@ from .server import LocalServer
 
 def prefetch(cfg, include_qwen: bool):
     # Only this explicitly requested command contacts a model hub.
-    from huggingface_hub import snapshot_download
+    from .pinned_models import download_model
     for repo, location in [(cfg.whisper_repo, cfg.whisper_path)] + ([(cfg.qwen_repo, cfg.qwen_path)] if include_qwen else []):
         path = cfg.path(location)
-        path.mkdir(parents=True, exist_ok=True)
         print(f"Downloading {repo} -> {path}", flush=True)
-        snapshot_download(repo_id=repo, local_dir=str(path))
+        download_model(repo, path)
     print(f"For the brain, run: ollama pull {cfg.model}")
 
 

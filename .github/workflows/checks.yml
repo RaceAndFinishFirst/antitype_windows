@@ -1,0 +1,70 @@
+name: Checks
+
+# Runs on GitHub's own hosted machines only. This repository is public, so never
+# point these jobs at a self-hosted runner: anyone can open a pull request.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows tests
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
+          package-manager-cache: false
+
+      # No GPU, microphone or model weights here: the tests use mocked backends.
+      - name: Install the local runtime's requirements
+        if: hashFiles('requirements-local.txt') != ''
+        run: python -m pip install -r requirements-local.txt
+
+      - name: Compile all Python files
+        run: python -m compileall -q antitype spikes tests
+
+      # test_core.py is left out: it covers the original macOS app and imports
+      # macOS-only packages, so it can't run on Windows.
+      # The default temp folder has a short 8.3 path (RUNNER~1), which resolves to
+      # a different string and breaks tests that compare paths.
+      - name: Python tests
+        shell: bash
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: |
+          shopt -s nullglob
+          modules=()
+          for file in tests/test_*.py; do
+            name=$(basename "$file" .py)
+            if [ "$name" != test_core ]; then modules+=("$name"); fi
+          done
+          if [ ${#modules[@]} -eq 0 ]; then
+            echo "::notice::This branch has no Windows Python tests."
+            exit 0
+          fi
+          PYTHONPATH="tests" python -m unittest -v "${modules[@]}"
+
+      - name: Web tests
+        if: hashFiles('tests/test_*.js') != ''
+        shell: bash
+        run: node --test tests/test_*.js

@@ -1,9 +1,9 @@
-param([ValidateSet('system','qwen','flite','kokoro','off')][string]$Voice='system',[switch]$Smoke,[string]$Model,[switch]$NoBrowser,[switch]$SyntheticAudio,[ValidateSet('whisper','sherpa')][string]$Preview,[switch]$Preload)
+param([ValidateSet('system','qwen','flite','kokoro','off')][string]$Voice='system',[switch]$Smoke,[string]$Model,[switch]$NoBrowser,[switch]$SyntheticAudio,[ValidateSet('whisper','sherpa')][string]$Preview,[switch]$Preload,[switch]$Face)
 $ErrorActionPreference = 'Stop'
 Set-Location -LiteralPath $PSScriptRoot
 if ($Smoke -and $NoBrowser) { throw '-NoBrowser is only used for normal server launch.' }
 if ($SyntheticAudio -and -not $Smoke) { throw '-SyntheticAudio requires -Smoke.' }
-if ($Smoke -and ($Preview -or $Preload)) { throw '-Preview and -Preload require a normal dashboard launch.' }
+if ($Smoke -and ($Preview -or $Preload -or $Face)) { throw '-Preview, -Preload and -Face require a normal dashboard launch.' }
 $python = Join-Path $PSScriptRoot '.venv-local\Scripts\python.exe'
 if (-not (Test-Path -LiteralPath $python)) { throw 'Run setup-local-windows.ps1 first.' }
 . (Join-Path $PSScriptRoot 'ollama-local.ps1')
@@ -18,6 +18,7 @@ try {
     if ($SyntheticAudio) { $arguments += '--synthetic-audio' }
     if ($Preview) { $arguments += @('--preview', $Preview) }
     if ($Preload) { $arguments += '--preload-brain' }
+    if ($Face) { $arguments += '--face' }
     & $python @arguments
     $result = $LASTEXITCODE
 } finally { Stop-LocalOllama -Process $worker }

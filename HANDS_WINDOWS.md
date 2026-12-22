@@ -12,6 +12,7 @@ Antitype can take screenshots, move the mouse and type on Windows. **This is off
 
 These are guard rails, not a sealed box. An allowed app that can run code itself, or a script already on your PC, can still do harm. Keep the step-by-step approval on, and use `-Auto` only while you watch.
 
+Other limits:
 
 - Blocked apps are recognized by program name. A password manager running inside your browser is not recognized, so close it first.
 - A terminal inside another program, such as a code editor, is not recognized either. Add that program to `blocked_apps`, for example `"Code"`.
@@ -41,7 +42,16 @@ To turn it off again, set `enabled = false`.
 
 ## Can a local model drive it well enough?
 
-@@RESULTS@@
+Not for real work yet. Models that fit a 12 GB RTX 3060 can handle small, single-window steps, but published tests of longer desktop tasks show a wide gap:
+
+| Model | Runs on the RTX 3060 | Tasks finished in [OpenComputer](https://arxiv.org/html/2605.19769) |
+| --- | --- | ---: |
+| GPT-5.4 | No, cloud | 68.3% |
+| Claude Sonnet 4.6 | No, cloud | 64.4% |
+| Qwen3.5 9B | Yes | 7.8% |
+| GUI-Owl 1.5 8B | Yes | 5.7% |
+
+The default here, `qwen3-vl:8b-instruct`, is a similar size and is not in that table. The smaller models do better on an older benchmark, OSWorld-Verified (41.8% and 52.3%), so results depend heavily on the task. Expect a local model to need supervision, and use it for short tasks. Speed on the RTX 3060 has not been measured.
 
 ## The cloud version
 

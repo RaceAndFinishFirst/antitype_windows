@@ -119,13 +119,33 @@ def add_held_pose(gestures, held):
     return [{key: value + held.get(key, 0) for key, value in gesture.items()} for gesture in gestures]
 
 
+def frame_between(before, after):
+    """The picture halfway between two frames, made on the CPU by moving their pixels along the motion.
+
+    Averaging the two frames instead shows two faces whenever the head moves.
+    """
+    import cv2
+    import numpy as np
+    height, width = before.shape[:2]
+    small = [cv2.cvtColor(cv2.resize(frame, (width // 2, height // 2), interpolation=cv2.INTER_AREA), cv2.COLOR_RGB2GRAY)
+             for frame in (before, after)]
+    flow = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_ULTRAFAST).calc(*small, None)
+    # Found at half size, so doubling gives full-size motion, and half of that is the midpoint.
+    half_way = cv2.resize(cv2.GaussianBlur(flow, (0, 0), 2), (width, height))
+    x, y = np.meshgrid(np.arange(width, dtype=np.float32), np.arange(height, dtype=np.float32))
+    grid = np.dstack([x, y])
+    moved = [cv2.remap(frame, grid + shift, None, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+             for frame, shift in ((before, -half_way), (after, half_way))]
+    return cv2.addWeighted(moved[0], 0.5, moved[1], 0.5, 0)
+
+
 class TalkingFace:
     """The parts of ampixa_talkinghead.Avatar needed to stream frames instead of writing MP4 files.
 
     It uses the package's internal stages, so setup-face-windows.ps1 pins the exact revision.
     """
 
-    def __init__(self, photo: Path, renderer: str, size: int):
+    def __init__(self, photo: Path, renderer: str, size: int, half_rate: bool = False):
         import cv2
         import numpy as np
         from ampixa_talkinghead import avatar as package
@@ -152,36 +172,56 @@ class TalkingFace:
             # The small speech and motion networks run on the CPU; only the frame renderer uses the GPU.
             self.avatar = package.Avatar(source, network_backend="onnx")
         self.render, self.backend = make_renderer(renderer)
-        self.size = size
+        self.size, self.half_rate = size, half_rate
         self.put_back = PutBack()
         self.compositor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="face-composite")
 
-    def _jpeg(self, crop) -> bytes:
+    def _picture(self, crop):
         info = self.avatar.info
-        frame = self.put_back(info["img_rgb_lst"][0], self.put_back.to_hwc(crop), info["M_c2o_lst"][0])
+        return self.put_back(info["img_rgb_lst"][0], self.put_back.to_hwc(crop), info["M_c2o_lst"][0])
+
+    def _jpeg(self, frame) -> bytes:
         ok, data = self.cv2.imencode(".jpg", self.cv2.cvtColor(frame, self.cv2.COLOR_RGB2BGR),
                                      [self.cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY])
         if not ok:
             raise RuntimeError("A face frame could not be encoded.")
         return data.tobytes()
 
-    def _frames(self, count: int, keypoints, cancelled):
-        """Yield JPEGs in order. Pasting back runs beside the next batch's GPU work."""
+    def _frames(self, count: int, keypoints, cancelled, step: int = 1):
+        """Yield JPEGs in order. Pasting back runs beside the next batch's GPU work.
+
+        With step 2, the GPU renders every second frame and the CPU fills in the ones between.
+        """
         np, render = self.np, self.render
         features = self.avatar.info["f_s_lst"][0]
         pending = []
-        for first in range(0, count, render.batch):
+        previous = None
+
+        def finish(crop, index):  # runs in order, on the one compositor thread
+            nonlocal previous
+            frame, jpegs = self._picture(crop), []
+            if step == 2 and index:
+                jpegs.append(self._jpeg(frame_between(previous, frame)))
+            jpegs.append(self._jpeg(frame))
+            if step == 2 and index == count - 2:  # nothing follows the last frame to move towards
+                jpegs.append(jpegs[-1])
+            previous = frame
+            return jpegs
+
+        for first in range(0, count, render.batch * step):
             if cancelled():
                 raise Cancelled
-            points = [keypoints(i) for i in range(first, min(first + render.batch, count))]
+            # keypoints counts its own calls to time blinks, so ask for the skipped frames too.
+            indexes = range(first, min(first + render.batch * step, count))
+            points = [keypoints(i) for i in indexes][::step]
             crops = render([features] * len(points),
                            np.concatenate([p[0] for p in points]).astype(np.float32),
                            np.concatenate([p[1] for p in points]).astype(np.float32))
-            ready, pending = pending, [self.compositor.submit(self._jpeg, crop) for crop in crops]
+            ready, pending = pending, [self.compositor.submit(finish, crop, i) for crop, i in zip(crops, indexes[::step])]
             for item in ready:
-                yield item.result()
+                yield from item.result()
         for item in pending:
-            yield item.result()
+            yield from item.result()
 
     def idle(self, cancelled=lambda: False):
         source = self.avatar.info["x_s_info_lst"][0]
@@ -229,7 +269,8 @@ class TalkingFace:
                                  avatar.kw["overall_ctrl_info"])
         stitch = self._stitcher(count)
         source = avatar.info["x_s_info_lst"][0]
-        return len(motion), self._frames(len(motion), lambda i: stitch(source, motion[i], **gestures[i]), cancelled)
+        return len(motion), self._frames(len(motion), lambda i: stitch(source, motion[i], **gestures[i]), cancelled,
+                                         2 if self.half_rate else 1)
 
 
 def serve(face, source, sink) -> None:
@@ -325,7 +366,7 @@ def check(make_face, wav: bytes, output: Path) -> dict:
         subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), "-loglevel", "error", "-n", "-f", "image2pipe", "-c:v", "mjpeg",
                         "-r", str(FPS), "-i", "-", "-i", str(audio), "-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p",
                         "-c:a", "aac", str(output)], input=b"".join(jpegs), check=True)
-    return {"backend": face.backend, "frames": total, "speech_seconds": round(total / FPS, 2),
+    return {"backend": face.backend, "half_rate": face.half_rate, "frames": total, "speech_seconds": round(total / FPS, 2),
             "setup_seconds": round(setup, 1), "plan_seconds": round(planned - started, 2),
             "frames_per_second": round(total / span, 1), "real_time": total / span >= FPS,
             "wait_before_speaking_seconds": round(max(0, lead), 2),
@@ -353,6 +394,7 @@ def main() -> int:
     parser.add_argument("--photo", type=Path)
     parser.add_argument("--renderer", choices=["auto", "torch"], default="auto")
     parser.add_argument("--size", type=int, default=640)
+    parser.add_argument("--half-rate", action="store_true")
     parser.add_argument("--check", type=Path, metavar="MP4")
     parser.add_argument("--wav", type=Path)
     parser.add_argument("--download", type=Path, metavar="FOLDER")
@@ -366,7 +408,7 @@ def main() -> int:
 
     def make_face():
         photo = args.photo or starter_photo()
-        return TalkingFace(photo, args.renderer, args.size)
+        return TalkingFace(photo, args.renderer, args.size, args.half_rate)
 
     if args.check:
         example = starter_photo().with_name("english_male_2.wav")

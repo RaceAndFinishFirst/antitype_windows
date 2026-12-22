@@ -52,6 +52,9 @@ def face_command(cfg: LocalConfig, *extra: str) -> list[str]:
     photo = find_photo(cfg)
     if photo is not None:
         command += ["--photo", str(photo)]
+    if cfg.voice_provider == "qwen" and "--half-rate" not in extra:
+        # The cloned voice needs the same GPU. Rendering every frame leaves silences inside its replies.
+        command.append("--half-rate")
     return command + list(extra)
 
 
@@ -221,7 +224,7 @@ class Face:
             process.wait()
 
 
-def run_check(cfg: LocalConfig, output: Path, wav: Path | None) -> int:
+def run_check(cfg: LocalConfig, output: Path, wav: Path | None, half_rate: bool = False) -> int:
     """Measure speed on this PC; the report is printed as JSON."""
-    extra = ["--check", str(output.resolve())] + (["--wav", str(wav.resolve())] if wav else [])
+    extra = ["--check", str(output.resolve())] + (["--wav", str(wav.resolve())] if wav else []) + (["--half-rate"] if half_rate else [])
     return subprocess.run(face_command(cfg, *extra), env=face_environment(cfg), stdout=sys.stdout).returncode

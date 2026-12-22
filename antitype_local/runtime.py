@@ -1,4 +1,4 @@
-"""Serialized, bounded conversation pipeline; all conversation and audio stay in memory."""
+"""Serialized, bounded conversation pipeline. Audio stays in RAM; only Personal saves text."""
 from __future__ import annotations
 
 from collections import deque
@@ -11,6 +11,7 @@ from .config import LocalConfig
 from .audio import WhisperSTT, QwenVoice, SystemVoice, FliteVoice, offline_environment, read_wav
 from .brain import Cancellation, OllamaBrain
 from .kokoro import KokoroVoice
+from .personal import Personal, style_prompt, style_text
 from .segments import SpeechSegmenter, speakable
 from .stage import StageRelay
 
@@ -39,6 +40,7 @@ class _StreamedTurn:
         self.discard = False
         self.answer_message: dict | None = None
         self.question_message: dict | None = None
+        self.saved: tuple[int, ...] | None = None  # ids in saved memory, once stored
 
     def remembered_answer(self) -> str:
         """The part of the answer that belongs in history."""
@@ -51,7 +53,7 @@ class BusyError(RuntimeError):
 
 
 class Conversation:
-    def __init__(self, cfg: LocalConfig, *, brain=None, stt=None, voice=None, preview_stt=None):
+    def __init__(self, cfg: LocalConfig, *, brain=None, stt=None, voice=None, preview_stt=None, personal: Personal | None = None):
         self.cfg = cfg.validated()
         offline_environment()
         self.brain = brain if brain is not None else OllamaBrain(cfg)
@@ -64,6 +66,7 @@ class Conversation:
                 preview_stt = SherpaPreview(cfg.path(cfg.sherpa_path), cfg.max_recording_seconds,
                                              cfg.max_input_chars, num_threads=cfg.sherpa_threads)
             self.preview_stt = preview_stt
+        self.personal = personal
         self.history: list[dict[str, str]] = []
         self.lock = threading.Lock()
         self.stage = StageRelay()  # shared by every server that plays this conversation
@@ -76,6 +79,7 @@ class Conversation:
         self._active: _StreamedTurn | None = None
         self._finished: _StreamedTurn | None = None
         self._cancelled_early: deque[tuple[str, int | None, bool]] = deque(maxlen=8)
+        self._memory_lock = threading.Lock()  # Serializes saving a turn with a late interruption of it.
         self._preload_lock = threading.Lock()
         self._preload_finished = threading.Event()
         self._preload_finished.set()
@@ -240,8 +244,14 @@ class Conversation:
                 LOG.warning("Preview cleanup failed: %s", type(exc).__name__)
 
     def _messages(self, text: str) -> list[dict[str, str]]:
-        """The whole prompt for one turn, shared by both kinds of turn."""
-        return [{"role": "system", "content": self.cfg.system_prompt}, *self.history, {"role": "user", "content": text}]
+        """The prompt for one turn: system prompt, history, and the new user message."""
+        if self.personal is not None:
+            return self.personal.messages(self.history, text)
+        return [{"role":"system", "content": self.cfg.system_prompt}, *self.history, {"role":"user", "content": text}]
+
+    def _fixed_reply(self, text: str) -> str | None:
+        """A reply that needs no model, if there is one for this message."""
+        return self.personal.fixed_reply(text) if self.personal is not None else None
 
     def turn(self, *, text: str | None = None, audio: bytes | None = None, speak: bool = True) -> dict:
         if (text is None) == (audio is None):
@@ -267,11 +277,13 @@ class Conversation:
                     raise BusyError("Local model preload is still running. Please wait and try again.")
                 preload_wait_ms = round((time.perf_counter() - started)*1000)
             self._set_phase("thinking")
-            answer = self.brain.reply(messages)
+            answer = self._fixed_reply(text) or self.brain.reply(messages)
             llm_ms = round((time.perf_counter() - started)*1000)
             history = self.history + [{"role":"user", "content":text}, {"role":"assistant", "content":answer}]
             n = self.cfg.max_history_turns * 2
             self.history = history[-n:] if n else []
+            if self.personal is not None:
+                self.personal.record(text, answer)
             wave = None
             warning = None
             started = time.perf_counter()
@@ -284,6 +296,20 @@ class Conversation:
                     LOG.warning("Voice synthesis failed: %s", type(exc).__name__)
             return {"transcript": text, "reply": answer, "audio": wave, "warning": warning,
                     "timing": {"stt_ms": stt_ms, "brain_ms": llm_ms, "preload_wait_ms": preload_wait_ms, "voice_ms": round((time.perf_counter()-started)*1000), "total_ms": round((time.perf_counter()-tick)*1000)}}
+        finally:
+            self._set_phase("idle")
+            self.lock.release()
+
+    def draft_style(self, samples: str) -> str:
+        """Describe a writing style from samples, outside the conversation and its history."""
+        messages = style_prompt(samples)
+        if not self.lock.acquire(blocking=False):
+            raise BusyError("Wait for the current turn before drafting a style.")
+        try:
+            if not self._preload_finished.wait(PRELOAD_WAIT_SECONDS):
+                raise BusyError("Local model preload is still running. Please wait and try again.")
+            self._set_phase("thinking")
+            return style_text(self.brain.reply(messages))
         finally:
             self._set_phase("idle")
             self.lock.release()
@@ -312,18 +338,32 @@ class Conversation:
         if type(discard) is not bool:
             raise ValueError("discard must be a boolean.")
         with self._history_lock:
-            turn = self._active
+            turn, over = self._active, False
             if turn is not None and turn.id == turn_id:
                 turn.heard, turn.discard = heard, discard
             elif self._finished is not None and self._finished.id == turn_id:
-                turn, self._finished = self._finished, None
+                turn, self._finished, over = self._finished, None, True
                 turn.heard, turn.discard = heard, discard
                 self._forget(turn)
-                return
             else:
                 self._cancelled_early.append((turn_id, heard, discard))
                 return
-        turn.cancel.set()
+        if over:
+            self._save_memory(turn)  # Trim what was already saved.
+        else:
+            turn.cancel.set()
+
+    def _save_memory(self, turn: _StreamedTurn) -> None:
+        """Make saved memory match what the user said and heard; safe to call again."""
+        if self.personal is None or not turn.question:
+            return
+        with self._memory_lock:
+            if turn.saved is None:
+                turn.saved = () if turn.discard else self.personal.record(turn.question, turn.remembered_answer())
+            elif turn.discard:
+                self.personal.withdraw(turn.saved)
+            else:
+                self.personal.revise(turn.saved, turn.remembered_answer())
 
     def _forget(self, turn: _StreamedTurn) -> None:
         """Trim a finished turn in history. Call with _history_lock held."""
@@ -404,6 +444,7 @@ class Conversation:
                 timing["preload_wait_ms"] = elapsed(started)
             self._set_phase("thinking")
 
+            fixed = self._fixed_reply(text)
             events: Queue = Queue()
             speech: Queue = Queue()
             speaking = speak and self.voice is not None
@@ -417,7 +458,7 @@ class Conversation:
             def write() -> None:
                 try:
                     segmenter = SpeechSegmenter(self.cfg.max_chunk_chars)
-                    for delta in self.brain.stream(messages, turn.cancel):
+                    for delta in [fixed] if fixed else self.brain.stream(messages, turn.cancel):
                         if turn.cancel.is_set():
                             break
                         turn.written += delta
@@ -486,6 +527,8 @@ class Conversation:
                     self._remember(turn)
                     self._finished = turn
                 self._active = None
+            if not failed:
+                self._save_memory(turn)
             self._set_phase("idle")
             self.lock.release()
 

@@ -24,7 +24,13 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js",
           "/avatar.js": ("avatar.js", "application/javascript; charset=utf-8"), "/styles.css": ("styles.css", "text/css; charset=utf-8"),
           "/stage": ("stage.html", "text/html; charset=utf-8"), "/stage.js": ("stage.js", "application/javascript; charset=utf-8"),
           "/stage.css": ("stage.css", "text/css; charset=utf-8"), "/stage-link.js": ("stage-link.js", "application/javascript; charset=utf-8"),
+          "/personal.js": ("personal.js", "application/javascript; charset=utf-8"), "/personal.css": ("personal.css", "text/css; charset=utf-8"),
           "/pcm-worklet.js": ("pcm-worklet.js", "application/javascript; charset=utf-8")}
+
+# Each route's exact JSON fields.
+PERSONAL_ROUTES = {"/api/persona": {"name", "about", "style", "phrases"}, "/api/persona/draft": {"samples"},
+                   "/api/memory/enabled": {"enabled"}, "/api/memory/add": {"text"},
+                   "/api/memory/forget": {"id"}, "/api/memory/clear": set()}
 
 
 def _unique_object(pairs):
@@ -168,6 +174,17 @@ class Handler(BaseHTTPRequestHandler):
             except StageFullError as exc:
                 self._json(409, {"error":str(exc)})
             return
+        if self.path == "/api/personal":
+            origins = self.headers.get_all("Origin", [])
+            if origins not in ([], [self.server.origin]) or not self._valid_token():
+                self._json(403, {"error":"Local request authorization failed."})
+                return
+            personal = self.server.conversation.personal
+            if personal is None:
+                self._json(404, {"error":"Personality and memory are not available in this session."})
+                return
+            self._json(200, personal.snapshot())
+            return
         if self.path.startswith("/api/face/"):
             self._face()
             return
@@ -197,6 +214,28 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, self.server.conversation.stage.set_frame(self.rfile.read(int(lengths[0]))))
             except ValueError as exc:
                 self._json(400, {"error":str(exc)})
+
+    def _personal(self, payload: dict) -> dict:
+        """Change the personality or saved memory; returns the new state to show."""
+        conversation = self.server.conversation
+        personal = conversation.personal
+        if personal is None:
+            raise ValueError("Personality and memory are not available in this session.")
+        if set(payload) != PERSONAL_ROUTES[self.path]:
+            raise ValueError("Unexpected request fields.")
+        if self.path == "/api/persona/draft":
+            return {"style": conversation.draft_style(payload["samples"])}
+        if self.path == "/api/persona":
+            personal.save_persona(payload)
+        elif self.path == "/api/memory/enabled":
+            personal.set_memory_enabled(payload["enabled"])
+        elif self.path == "/api/memory/add":
+            personal.add_note(payload["text"])
+        elif self.path == "/api/memory/forget":
+            personal.forget(payload["id"])
+        elif self.path == "/api/memory/clear":
+            personal.clear_memory()
+        return personal.snapshot()
 
     def _face(self):
         """Face status as JSON; frames as a u32 header length, a JSON header, then the JPEGs."""
@@ -232,7 +271,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/stage/frame":
             self._stage_frame()
             return
-        if self.path not in ("/api/stage/report", "/api/turn", "/api/turn/stream", "/api/interrupt", "/api/reset", "/api/partial", "/api/partial/reset", "/api/face/cancel"):
+        if self.path not in ("/api/stage/report", "/api/turn", "/api/turn/stream", "/api/interrupt", "/api/reset", "/api/partial", "/api/partial/reset", "/api/face/cancel", *PERSONAL_ROUTES):
             self._json(404, {"error":"Not found."})
             return
         if (len(self.headers.get_all("Content-Type", [])) != 1 or
@@ -289,6 +328,9 @@ class Handler(BaseHTTPRequestHandler):
                 return
             if self.path == "/api/stage/report":
                 self._json(200, self.server.conversation.stage.report(payload))
+                return
+            if self.path in PERSONAL_ROUTES:
+                self._json(200, self._personal(payload))
                 return
             if self.path == "/api/interrupt":
                 if not {"turn_id"} <= set(payload) <= {"turn_id", "heard", "discard"}:

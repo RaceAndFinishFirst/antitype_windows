@@ -30,6 +30,7 @@ from antitype_local.face_worker import Cancelled, serve
 class Face:
     backend, size = "fake", 64
     def idle(self): return iter([b"idle0", b"idle1"])
+    def warm_up(self): pass
     def speak(self, wav, cancelled):
         if wav.endswith(b"crash"): os._exit(3)
         if wav.endswith(b"bad"): raise ValueError("bad speech")

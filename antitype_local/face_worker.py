@@ -66,6 +66,50 @@ def portrait_box(points, width: int, height: int) -> tuple[int, int, int, int]:
     return left, top, left + side, top + side
 
 
+def make_renderer(choice: str):
+    """TensorRT when it is installed and works, otherwise PyTorch on the NVIDIA GPU."""
+    from ampixa_talkinghead import renderers
+    device = renderers.torch_device()
+    if choice == "auto":
+        if device != "cuda":
+            raise RuntimeError("The lifelike face needs an NVIDIA GPU that PyTorch can use.")
+        try:
+            return renderers.TensorRTRenderer(), "tensorrt"
+        except Exception as exc:
+            print(f"TensorRT is unavailable, using PyTorch: {exc}", file=sys.stderr, flush=True)
+    return renderers.TorchRenderer("realtime", device), f"torch-{device}"
+
+
+def idle_keypoints(source, blink_curve, count: int):
+    """Procedural blinks and slight head drift. The first and last frames match the photo, so it loops."""
+    import numpy as np
+    from ampixa_talkinghead.ops.motion_stitch import bin66_to_degree, transform_keypoint
+    still = transform_keypoint(source)
+    blink = np.zeros_like(blink_curve).reshape(-1, 21, 3)
+    eyelids = [11, 13, 15, 16, 18]
+    blink[:, eyelids] = blink_curve.reshape(-1, 21, 3)[:, eyelids]
+    blink[-4:] *= np.linspace(1, 0, 4, dtype=blink.dtype)[:, None, None]  # the curve ends slightly open
+    blink = blink.reshape(-1, 63)
+    starts = [round(count * at) for at in (0.22, 0.72)]
+    pose = {key: bin66_to_degree(source[key]) for key in ("pitch", "yaw", "roll")}
+
+    def frame(index):
+        if index in (0, count - 1):
+            return still, still
+        driven = dict(source)
+        for start in starts:
+            if 0 <= index - start < len(blink):
+                driven["exp"] = source["exp"] + blink[index - start]
+        phase = index / (count - 1)
+        angle, envelope = 2 * math.pi * phase, math.sin(math.pi * phase) ** 2
+        driven["yaw"] = pose["yaw"] + 1.4 * envelope * math.sin(angle + 1)
+        driven["pitch"] = pose["pitch"] + 0.8 * envelope * math.sin(angle - 1)
+        driven["roll"] = pose["roll"] + 0.5 * envelope * math.cos(angle + 1)
+        return still, transform_keypoint(driven)
+
+    return frame
+
+
 class TalkingFace:
     """The parts of ampixa_talkinghead.Avatar needed to stream frames instead of writing MP4 files.
 
@@ -76,11 +120,9 @@ class TalkingFace:
         import cv2
         import numpy as np
         from ampixa_talkinghead import avatar as package
-        from ampixa_talkinghead import renderers
-        from ampixa_talkinghead._ambient import ambient_keypoints
         from ampixa_talkinghead._compositor import PutBack
         from ampixa_talkinghead.detector import FaceLandmarks
-        self.cv2, self.np, self.package, self._ambient = cv2, np, package, ambient_keypoints
+        self.cv2, self.np, self.package = cv2, np, package
         # imdecode: cv2.imread cannot open non-ASCII paths on Windows. Both apply EXIF rotation.
         image = cv2.imdecode(np.frombuffer(photo.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
         if image is None:
@@ -98,15 +140,12 @@ class TalkingFace:
         with TemporaryDirectory(prefix="antitype-face-") as folder:
             source = Path(folder) / "portrait.png"
             cv2.imwrite(str(source), portrait)
-            self.avatar = package.Avatar(source, renderer=renderer)
-        self.avatar._render, self.avatar.backend = renderers.create(renderer)
+            # The small speech and motion networks run on the CPU; only the frame renderer uses the GPU.
+            self.avatar = package.Avatar(source, network_backend="onnx")
+        self.render, self.backend = make_renderer(renderer)
         self.size = size
         self.put_back = PutBack()
         self.compositor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="face-composite")
-
-    @property
-    def backend(self) -> str:
-        return self.avatar._render.backend
 
     def _jpeg(self, crop) -> bytes:
         info = self.avatar.info
@@ -119,7 +158,7 @@ class TalkingFace:
 
     def _frames(self, count: int, keypoints, cancelled):
         """Yield JPEGs in order. Pasting back runs beside the next batch's GPU work."""
-        np, render = self.np, self.avatar._render
+        np, render = self.np, self.render
         features = self.avatar.info["f_s_lst"][0]
         pending = []
         for first in range(0, count, render.batch):
@@ -138,8 +177,28 @@ class TalkingFace:
     def idle(self, cancelled=lambda: False):
         source = self.avatar.info["x_s_info_lst"][0]
         count = IDLE_SECONDS * FPS
-        frame = self._ambient(source, self.avatar.kw["delta_eye_arr"], count, FPS, 1, idle=True)
-        return self._frames(count, frame, cancelled)
+        return self._frames(count, idle_keypoints(source, self.avatar.kw["delta_eye_arr"], count), cancelled)
+
+    def _stitcher(self, count: int):
+        """The package's per-frame motion step, configured as in its Avatar.speak()."""
+        from ampixa_talkinghead.ops.motion_stitch import MotionStitch
+        kw, info = self.avatar.kw, self.avatar.info
+        stitch = MotionStitch(self.avatar._onnx_networks().stitch)
+        stitch.setup(d0=None, is_image_flag=True, x_s_info=info["x_s_info_lst"][0], fade_out_keys=tuple(kw["fade_out_keys"]),
+                     overall_ctrl_info=dict(kw["overall_ctrl_info"]),
+                     **{key: kw[key] for key in ("N_d", "use_d_keys", "relative_d", "drive_eye", "delta_eye_arr", "delta_eye_open_n",
+                                                 "fade_type", "flag_stitching", "ch_info")})
+        stitch.set_Nd(count)
+        return stitch
+
+    def warm_up(self) -> None:
+        """Load the speech and motion networks now, so the first reply does not wait for them."""
+        import wave
+        speech = BytesIO()
+        with wave.open(speech, "wb") as sample:
+            sample.setparams((1, 2, 16000, 0, "NONE", ""))
+            sample.writeframes(self.np.random.default_rng(0).integers(-2000, 2000, 8000, dtype="<i2").tobytes())
+        self.speak(speech.getvalue())
 
     def speak(self, wav: bytes, cancelled=lambda: False):
         """Return (frame count, JPEG iterator) for one WAV reply."""
@@ -154,14 +213,11 @@ class TalkingFace:
         rng = np.random.default_rng(1)
         avatar._noise = lambda: rng.standard_normal((1, 80, 265), dtype=np.float32)
         if avatar._motion is None:
-            if avatar.network_backend == "onnx":
-                from ampixa_talkinghead.onnx_runtime import OneStepMotion
-                avatar._motion = OneStepMotion(avatar._onnx_networks(), lambda: avatar._noise())
-            else:
-                avatar._motion = package._TorchOneStepMotion(lambda: avatar._noise())
+            from ampixa_talkinghead.onnx_runtime import OneStepMotion
+            avatar._motion = OneStepMotion(avatar._onnx_networks(), lambda: avatar._noise())
         motion = avatar._motion_seq(features, package._emotion(None, avatar.kw["emo"]))
         gestures = package.gesture_offsets(package.auto_gestures(BytesIO(wav), 1.0, seed=1), len(motion))
-        stitch = avatar._speech_stitch(count, 1.0)
+        stitch = self._stitcher(count)
         source = avatar.info["x_s_info_lst"][0]
         return len(motion), self._frames(len(motion), lambda i: stitch(source, motion[i], **gestures[i]), cancelled)
 
@@ -195,6 +251,7 @@ def serve(face, source, sink) -> None:
     send(b"R", {"backend": face.backend, "size": face.size, "fps": FPS})
     for jpeg in face.idle():
         write_message(sink, b"I", jpeg)
+    face.warm_up()
     send(b"A", {})
     while (item := jobs.get()) is not None:
         job, wav = item
@@ -239,7 +296,7 @@ def check(make_face, wav: bytes, output: Path) -> dict:
     started = time.perf_counter()
     face = make_face()
     setup = time.perf_counter() - started
-    for _ in face.speak(wav)[1]:  # warm up, so one-time initialization is not timed below
+    for _ in zip(range(8), face.speak(wav)[1]):  # warm up, so one-time initialization is not timed below
         pass
     started = time.perf_counter()
     total, frames = face.speak(wav)
@@ -266,11 +323,13 @@ def check(make_face, wav: bytes, output: Path) -> dict:
 
 
 def download(folder: Path) -> None:
-    """Setup only: fetch the pinned model revision. Skips the Apple and offline-only renderers."""
+    """Setup only: fetch the pinned model revision. Skips the renderers this app does not use."""
     from ampixa_talkinghead import weights
     from huggingface_hub import snapshot_download
     snapshot_download(weights.HF_REPO, revision=weights.HF_REVISION, local_dir=str(folder),
-                      allow_patterns=["MANIFEST.json", "common/*", "onnx/*", "realtime/*", "web/*"])
+                      allow_patterns=["MANIFEST.json", "common/defaults.*", "common/face_landmarker.task", "onnx/*", "realtime/*",
+                                      *(f"web/{name}.onnx" for name in ("appearance", "hubert_body", "hubert_out", "lmdm",
+                                                                        "motion_extractor", "stitch"))])
 
 
 def starter_photo() -> Path:
@@ -282,7 +341,7 @@ def starter_photo() -> Path:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--photo", type=Path)
-    parser.add_argument("--renderer", default="auto")
+    parser.add_argument("--renderer", choices=["auto", "torch"], default="auto")
     parser.add_argument("--size", type=int, default=640)
     parser.add_argument("--check", type=Path, metavar="MP4")
     parser.add_argument("--wav", type=Path)

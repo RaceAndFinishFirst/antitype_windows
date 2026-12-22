@@ -79,8 +79,8 @@ class LocalConfig:
             raise ValueError("Sherpa and Kokoro must use separate model directories.")
         if type(self.face_enabled) is not bool:
             raise ValueError("face enabled must be a boolean.")
-        if self.face_renderer not in ("auto", "realtime", "onnx-cpu", "onnx-directml", "onnx-cuda"):
-            raise ValueError("Choose a supported face renderer.")
+        if self.face_renderer not in ("auto", "torch"):
+            raise ValueError("Face renderer must be auto or torch.")
         if type(self.preload_brain) is not bool:
             raise ValueError("preload_brain must be a boolean.")
         limits = {

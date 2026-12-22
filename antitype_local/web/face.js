@@ -49,6 +49,7 @@
   }
   function visible(){
     const show=live&&wanted;canvas.hidden=!show;window.localAvatar?.setCovered?.(show);
+    window.stageLink?.setFace?.(show?canvas:null);
     toggle.hidden=!live;toggle.textContent=wanted?'Show robot':'Show lifelike face';
     if(show&&!raf)raf=requestAnimationFrame(draw);
   }

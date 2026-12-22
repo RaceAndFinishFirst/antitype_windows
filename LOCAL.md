@@ -1,6 +1,6 @@
 # Antitype Local — phases 1–4
 
-An independent, offline-first Windows runtime for a PC with an RTX 3060 12 GiB. The original Apple/LiveKit/Anthropic/Anam runtime remains unchanged. Replies are spoken while they are being written and can be interrupted, and hands-free mode takes turns by itself. Local mode intentionally has no desktop-control tools or webcam access.
+An independent, offline-first Windows runtime for a PC with an RTX 3060 12 GiB. The original Apple/LiveKit/Anthropic/Anam runtime remains unchanged. Replies are spoken while they are being written and can be interrupted, and hands-free mode takes turns by itself. The assistant page has no desktop-control tools or webcam access. A separate, experimental computer-control command is off by default; see [HANDS_WINDOWS.md](HANDS_WINDOWS.md).
 
 ## What is included
 

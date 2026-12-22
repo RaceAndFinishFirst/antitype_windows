@@ -76,6 +76,11 @@ def main(argv=None):
     test.add_argument("--speaker", choices=["af_heart", "af_bella", "am_michael", "am_onyx", "bf_emma"], help="Kokoro English speaker preset")
     test.add_argument("--text", default="Hello, I am Antitype, running locally on your computer.")
     test.add_argument("--out", type=Path, help="New WAV filename (existing files are never overwritten)")
+    hands = sub.add_parser("hands", help="Experimental: let a local vision model use this Windows PC")
+    hands.add_argument("--task", help="What to do, in plain words")
+    hands.add_argument("--check", action="store_true", help="Test the screenshot and emergency stop only; no clicks, typing or model")
+    hands.add_argument("--dry-run", action="store_true", help="Show the first step the model would take, without doing it")
+    hands.add_argument("--auto", action="store_true", help="Don't ask before each step")
     args = parser.parse_args(argv)
     try:
         cfg = load_config(args.config)
@@ -186,6 +191,9 @@ def main(argv=None):
             with output.open("xb") as file:
                 file.write(audio)
             print(f"{output}: {seconds:.2f}s audio, {elapsed:.2f}s generation; RTF {elapsed/seconds:.2f}")
+        elif args.command == "hands":
+            from .hands import run_command
+            return run_command(cfg, task=args.task, auto=args.auto, dry_run=args.dry_run, check=args.check)
         elif args.command == "face-check":
             import time
             from .face import private_folder, run_check

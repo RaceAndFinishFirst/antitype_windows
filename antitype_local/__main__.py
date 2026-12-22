@@ -34,25 +34,57 @@ def main(argv=None):
     sub = parser.add_subparsers(dest="command", required=True)
     setup = sub.add_parser("prefetch", help="Explicitly download local model weights")
     setup.add_argument("--qwen", action="store_true", help="Also download Qwen voice cloning weights")
+    optional = sub.add_parser("prefetch-optional", help="Explicitly download and verify optional English models")
+    optional.add_argument("--kokoro", action="store_true")
+    optional.add_argument("--sherpa", action="store_true")
+    check = sub.add_parser("check-models", help="Check optional local CPU provider assets; no downloads")
+    check.add_argument("--kokoro", action="store_true")
+    check.add_argument("--sherpa", action="store_true")
     sub.add_parser("gpu-check", help="Run a CUDA tensor operation and report VRAM")
     sub.add_parser("doctor", help="Check local model installation and voice references")
     serve = sub.add_parser("serve", help="Start the loopback-only assistant")
-    serve.add_argument("--voice", choices=["qwen", "system", "flite", "off"])
+    serve.add_argument("--voice", choices=["qwen", "system", "flite", "kokoro", "off"])
+    serve.add_argument("--preview", choices=["whisper", "sherpa"], help="Choose local live caption provider")
+    serve.add_argument("--preload-brain", action="store_true", default=None, help="Warm the model in the background at startup (CPU voice/text only)")
     serve.add_argument("--model", help="Use an explicitly selected installed local Ollama model for this session")
     serve.add_argument("--no-browser", action="store_true")
     smoke = sub.add_parser("smoke", help="Run one actual local text turn and optionally validate synthesized WAV audio")
     smoke.add_argument("--model", help="Use an explicitly selected installed local Ollama model for this test")
-    smoke.add_argument("--voice", choices=["system", "qwen", "flite", "off"], default="off")
+    smoke.add_argument("--voice", choices=["system", "qwen", "flite", "kokoro", "off"], default="off")
     smoke.add_argument("--synthetic-audio", action="store_true", help="Also validate actual Whisper transcription using a locally synthesized test phrase")
     test = sub.add_parser("test-voice", help="Generate a local voice sample and report duration")
-    test.add_argument("--provider", choices=["system", "qwen", "flite"], default="qwen")
+    test.add_argument("--provider", choices=["system", "qwen", "flite", "kokoro"], default="qwen")
+    test.add_argument("--speaker", choices=["af_heart", "af_bella", "am_michael", "am_onyx", "bf_emma"], help="Kokoro English speaker preset")
     test.add_argument("--text", default="Hello, I am Antitype, running locally on your computer.")
-    test.add_argument("--out", type=Path, default=Path("data/local-voice-test.wav"))
+    test.add_argument("--out", type=Path, help="New WAV filename (existing files are never overwritten)")
     args = parser.parse_args(argv)
     try:
         cfg = load_config(args.config)
         if args.command == "prefetch":
             prefetch(cfg, args.qwen)
+        elif args.command in {"prefetch-optional", "check-models"}:
+            if not args.kokoro and not args.sherpa:
+                raise ValueError("Select --kokoro, --sherpa, or both.")
+            if args.command == "prefetch-optional":
+                from .optional_models import prefetch_kokoro, prefetch_sherpa, optional_setup_lock
+                with optional_setup_lock(cfg):
+                    if args.kokoro:
+                        prefetch_kokoro(cfg)
+                    if args.sherpa:
+                        prefetch_sherpa(cfg)
+            else:
+                offline_environment()
+                import importlib.util
+                if importlib.util.find_spec("sherpa_onnx") is None:
+                    raise ImportError("Optional sherpa-onnx dependency is not installed. Run setup-local-windows.ps1 with -WithKokoro or -WithSherpa.")
+                if args.kokoro:
+                    from .kokoro import check_kokoro_assets
+                    check_kokoro_assets(cfg)
+                    print("Kokoro assets present; native inference still needs test-voice.")
+                if args.sherpa:
+                    from .streaming_stt import check_sherpa_assets
+                    check_sherpa_assets(cfg.path(cfg.sherpa_path))
+                    print("Sherpa assets verified; native incremental inference still needs the benchmark.")
         elif args.command == "gpu-check":
             _, stats = cuda_check(cfg.min_free_vram_gib, kernel=True)
             print(json.dumps({**stats, "kernel_test":"passed"}, indent=2))
@@ -68,8 +100,27 @@ def main(argv=None):
             checks["voice"] = cfg.voice_provider
             if cfg.voice_provider == "qwen":
                 checks["qwen"] = "files present" if all(p.is_file() for p in (cfg.path(cfg.qwen_path)/"config.json", cfg.path(cfg.reference_audio), cfg.path(cfg.reference_transcript))) else "missing weights or reference; see LOCAL.md"
+            if cfg.voice_provider == "kokoro" or cfg.preview_provider == "sherpa":
+                import importlib.util
+                checks["sherpa_onnx"] = "ready" if importlib.util.find_spec("sherpa_onnx") is not None else "missing optional dependency"
+            if cfg.voice_provider == "kokoro":
+                from .kokoro import check_kokoro_assets
+                try:
+                    check_kokoro_assets(cfg)
+                    checks["kokoro"] = "files present"
+                except (RuntimeError, ValueError, OSError) as exc:
+                    checks["kokoro"] = str(exc)
+            if cfg.preview_provider == "sherpa":
+                from .streaming_stt import check_sherpa_assets
+                try:
+                    check_sherpa_assets(cfg.path(cfg.sherpa_path))
+                    checks["sherpa"] = "files present"
+                except (RuntimeError, ValueError, OSError) as exc:
+                    checks["sherpa"] = str(exc)
             print(json.dumps(checks, indent=2))
-            if checks["ollama"] != "ready" or checks["whisper"] != "ready" or checks.get("qwen", "files present") != "files present":
+            if (checks["ollama"] != "ready" or checks["whisper"] != "ready" or checks.get("qwen", "files present") != "files present"
+                    or checks.get("kokoro", "files present") != "files present" or checks.get("sherpa", "files present") != "files present"
+                    or checks.get("sherpa_onnx", "ready") != "ready"):
                 return 1
         elif args.command == "smoke":
             cfg = replace(cfg, model=args.model or cfg.model, voice_provider=args.voice).validated()
@@ -99,19 +150,30 @@ def main(argv=None):
             import wave
             from io import BytesIO
             offline_environment()
+            if args.speaker is not None and args.provider != "kokoro":
+                raise ValueError("--speaker is only available for the Kokoro voice provider.")
+            cfg = replace(cfg, voice_provider=args.provider, kokoro_speaker=args.speaker or cfg.kokoro_speaker).validated()
             start = time.perf_counter()
-            provider = {"system":SystemVoice, "qwen":QwenVoice, "flite":FliteVoice}[args.provider]
+            if args.provider == "kokoro":
+                from .kokoro import KokoroVoice
+                provider = KokoroVoice
+            else:
+                provider = {"system":SystemVoice, "qwen":QwenVoice, "flite":FliteVoice}[args.provider]
             audio = provider(cfg).synthesize(args.text)
             elapsed = time.perf_counter() - start
             with wave.open(BytesIO(audio)) as w:
                 seconds = w.getnframes()/w.getframerate()
-            output = args.out.resolve()
+            output = (args.out or Path(f"data/local-voice-test-{args.provider}-{time.time_ns()}.wav")).resolve()
             output.parent.mkdir(parents=True, exist_ok=True)
-            output.write_bytes(audio)
+            with output.open("xb") as file:
+                file.write(audio)
             print(f"{output}: {seconds:.2f}s audio, {elapsed:.2f}s generation; RTF {elapsed/seconds:.2f}")
         elif args.command == "serve":
-            cfg = replace(cfg, voice_provider=args.voice or cfg.voice_provider, model=args.model or cfg.model).validated()
+            cfg = replace(cfg, voice_provider=args.voice or cfg.voice_provider, model=args.model or cfg.model,
+                          preview_provider=args.preview or cfg.preview_provider,
+                          preload_brain=cfg.preload_brain if args.preload_brain is None else args.preload_brain).validated()
             with LocalServer(Conversation(cfg)) as server:
+                server.conversation.start_preload()
                 print(f"Antitype Local: {server.origin}\nNo cloud APIs. Ctrl+C stops the server.", flush=True)
                 if not args.no_browser:
                     webbrowser.open(server.origin)

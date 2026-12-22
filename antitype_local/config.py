@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import re
 import tomllib
 from urllib.parse import urlsplit
@@ -17,15 +17,22 @@ class LocalConfig:
     context_tokens: int = 2048
     max_reply_tokens: int = 128
     keep_alive: int = 120
+    preload_brain: bool = False
     system_prompt: str = "You are a helpful local assistant. Respond in English. Keep answers concise. Desktop access is disabled."
     max_history_turns: int = 4
     max_input_chars: int = 2000
     whisper_path: str = "data/local-models/whisper-small"
     whisper_repo: str = "Systran/faster-whisper-small"
     max_recording_seconds: int = 25
+    preview_provider: str = "whisper"
+    sherpa_path: str = "data/local-models/sherpa-zipformer-en"
+    sherpa_threads: int = 2
     voice_provider: str = "system"
     qwen_path: str = "data/local-models/qwen-tts"
     qwen_repo: str = "Qwen/Qwen3-TTS-12Hz-0.6B-Base"
+    kokoro_path: str = "data/local-models/kokoro-multi-lang-v1_0"
+    kokoro_speaker: str = "af_heart"
+    kokoro_threads: int = 2
     reference_audio: str = "data/voice_ref.wav"
     reference_transcript: str = "data/voice_ref.txt"
     min_free_vram_gib: float = 4.5
@@ -43,14 +50,34 @@ class LocalConfig:
             raise ValueError("Ollama endpoint must be an explicit loopback URL, e.g. http://127.0.0.1:11435.")
         if not re.fullmatch(r"[A-Za-z0-9_./:-]{1,100}", self.model) or "cloud" in self.model.lower():
             raise ValueError("Choose a local Ollama model, not a cloud model.")
-        if self.voice_provider not in {"qwen", "system", "flite", "off"}:
-            raise ValueError("Voice provider must be qwen, system, flite, or off.")
+        if self.voice_provider not in ("qwen", "system", "flite", "kokoro", "off"):
+            raise ValueError("Voice provider must be qwen, system, flite, kokoro, or off.")
+        if self.preview_provider not in ("whisper", "sherpa"):
+            raise ValueError("Preview provider must be whisper or sherpa.")
+        if self.kokoro_speaker not in ("af_heart", "af_bella", "am_michael", "am_onyx", "bf_emma"):
+            raise ValueError("Choose a supported Kokoro English speaker preset.")
+        # Optional model locations are explicitly staged under this project, never UNC shares or URLs.
+        for name in ("sherpa_path", "kokoro_path"):
+            value = getattr(self, name)
+            if not isinstance(value, str) or not value or len(value) > 256:
+                raise ValueError(f"{name} must be a local relative model directory.")
+            windows_path = PureWindowsPath(value)
+            if (windows_path.anchor or not windows_path.parts or ".." in windows_path.parts or ":" in value
+                    or (name == "kokoro_path" and "," in value)
+                    or not self.path(value).is_relative_to(self.root.resolve())
+                    or self.path(value) == self.root.resolve()):
+                raise ValueError(f"{name} must stay inside the project directory.")
+        if self.path(self.sherpa_path) == self.path(self.kokoro_path):
+            raise ValueError("Sherpa and Kokoro must use separate model directories.")
+        if type(self.preload_brain) is not bool:
+            raise ValueError("preload_brain must be a boolean.")
         limits = {
             "port": (self.port, 1024, 65535), "context_tokens": (self.context_tokens, 512, 4096),
             "max_reply_tokens": (self.max_reply_tokens, 16, 256), "keep_alive": (self.keep_alive, 0, 300),
             "max_history_turns": (self.max_history_turns, 0, 8), "max_input_chars": (self.max_input_chars, 100, 4000),
             "max_recording_seconds": (self.max_recording_seconds, 3, 30),
             "max_chunk_chars": (self.max_chunk_chars, 32, 220), "max_new_tokens": (self.max_new_tokens, 32, 512),
+            "sherpa_threads": (self.sherpa_threads, 1, 8), "kokoro_threads": (self.kokoro_threads, 1, 8),
         }
         for name, (value, low, high) in limits.items():
             if type(value) is not int or not low <= value <= high:
@@ -68,9 +95,9 @@ def load_config(path: Path) -> LocalConfig:
     path = path.resolve()
     raw = tomllib.loads(path.read_text(encoding="utf-8"))
     fields = {"assistant": {"system_prompt", "max_history_turns", "max_input_chars"},
-              "brain": {"endpoint", "model", "context_tokens", "max_reply_tokens", "keep_alive"},
-              "speech": {"whisper_path", "whisper_repo", "max_recording_seconds"},
-              "voice": {"provider", "qwen_path", "qwen_repo", "reference_audio", "reference_transcript", "min_free_vram_gib", "max_chunk_chars", "max_new_tokens", "release_after_turn"},
+              "brain": {"endpoint", "model", "context_tokens", "max_reply_tokens", "keep_alive", "preload_brain"},
+              "speech": {"whisper_path", "whisper_repo", "max_recording_seconds", "preview_provider", "sherpa_path", "sherpa_threads"},
+              "voice": {"provider", "qwen_path", "qwen_repo", "reference_audio", "reference_transcript", "min_free_vram_gib", "max_chunk_chars", "max_new_tokens", "release_after_turn", "kokoro_path", "kokoro_speaker", "kokoro_threads"},
               "server": {"port"}}
     values = {}
     for section, content in raw.items():

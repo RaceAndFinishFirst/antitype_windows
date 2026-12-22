@@ -18,16 +18,11 @@ sys.path.insert(0, str(ROOT))
 
 from antitype_local.audio import FliteVoice, WhisperSTT, offline_environment, pcm_wav, read_wav
 from antitype_local.config import load_config
+from antitype_local.streaming_stt import check_sherpa_assets
 
 RATE = 16000
 BYTES_PER_SECOND = RATE * 2
 SYNTHETIC_TEXT = "Hello Antitype. I am testing local English transcription before I finish speaking."
-SHERPA_FILES = {
-    "encoder": "encoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx",
-    "decoder": "decoder-epoch-99-avg-1-chunk-16-left-128.int8.onnx",
-    "joiner": "joiner-epoch-99-avg-1-chunk-16-left-128.int8.onnx",
-    "tokens": "tokens.txt",
-}
 
 
 def whisper_text(engine, pcm):
@@ -61,10 +56,7 @@ class RollingWhisper:
 
 class SherpaStreaming:
     def __init__(self, folder, threads):
-        paths = {key: folder / name for key, name in SHERPA_FILES.items()}
-        missing = [str(path) for path in paths.values() if not path.is_file()]
-        if missing:
-            raise RuntimeError("Local sherpa model files missing: " + ", ".join(missing))
+        paths = check_sherpa_assets(folder)
         try:
             import numpy as np
             import sherpa_onnx

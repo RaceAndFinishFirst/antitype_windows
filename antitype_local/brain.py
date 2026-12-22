@@ -52,6 +52,24 @@ class OllamaBrain:
         if details.get("remote_model") or details.get("remote_host") or "cloud" in str(details.get("model_info", {}).get("general.basename", "")).lower():
             raise RuntimeError("Remote/cloud model metadata detected; local-only mode refuses it.")
 
+    def preload(self) -> int | None:
+        """Load verified local weights without sending a prompt or chat history.
+
+        Ollama supports an empty chat request for loading weights; match normal
+        context/retention settings to avoid reloading on first use. Return the
+        reported load duration in milliseconds when Ollama provides it.
+        """
+        if self.cfg.voice_provider == "qwen" or self.cfg.keep_alive == 0:
+            raise ValueError("Preload requires model retention and no CUDA voice cloning.")
+        self.ensure_local_model()
+        result = self._request("/api/chat", {"model": self.cfg.model, "messages": [],
+            "stream": False, "keep_alive": self.cfg.keep_alive,
+            "options": {"num_ctx": self.cfg.context_tokens}})
+        if result.get("done") is not True:
+            raise RuntimeError("Ollama did not confirm model preload completion.")
+        duration = result.get("load_duration")
+        return round(duration / 1_000_000) if type(duration) is int and duration >= 0 else None
+
     def reply(self, messages: list[dict[str, str]]) -> str:
         self.ensure_local_model()
         # SAPI and Flite are CPU-only. Retain the LLM briefly for natural follow-ups,

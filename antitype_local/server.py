@@ -93,6 +93,7 @@ class Handler(BaseHTTPRequestHandler):
             cfg = self.server.conversation.cfg
             self._json(200, {"mode":"local", "model":cfg.model, "voice":cfg.voice_provider,
                              "max_recording_seconds":cfg.max_recording_seconds, "max_input_chars":cfg.max_input_chars,
+                             "preview_provider":cfg.preview_provider,
                              "desktop":False})
             return
         if self.path == "/api/progress":
@@ -102,7 +103,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(403, {"error":"Local request authorization failed."})
                 return
             sample = self.server.telemetry.snapshot()
-            self._json(200, {**self.server.conversation.progress(), **sample})
+            self._json(200, {**self.server.conversation.progress(), "preload": self.server.conversation.preload_status(), **sample})
             return
         route = STATIC.get(self.path)
         if route is None:
@@ -120,7 +121,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get_all("Origin") != [self.server.origin] or not self._valid_token():
             self._json(403, {"error":"Local request authorization failed."})
             return
-        if self.path not in ("/api/turn", "/api/reset", "/api/partial"):
+        if self.path not in ("/api/turn", "/api/reset", "/api/partial", "/api/partial/reset"):
             self._json(404, {"error":"Not found."})
             return
         if (len(self.headers.get_all("Content-Type", [])) != 1 or
@@ -153,11 +154,20 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, {"ok":True})
                 return
             if self.path == "/api/partial":
-                if set(payload) != {"recording"} or not isinstance(payload["recording"], str) or not payload["recording"]:
-                    raise ValueError("Expected exactly one nonempty base64 WAV recording.")
+                if (set(payload) not in ({"recording"}, {"recording", "recording_id", "sequence"}) or
+                        not isinstance(payload["recording"], str) or not payload["recording"]):
+                    raise ValueError("Expected a nonempty base64 WAV recording, with recording_id and sequence paired if provided.")
+                if "recording_id" in payload and (not isinstance(payload["recording_id"], str) or type(payload["sequence"]) is not int):
+                    raise ValueError("Preview requires a valid recording_id and integer sequence.")
                 wav = base64.b64decode(payload["recording"], validate=True)
-                transcript = self.server.conversation.preview(wav)
+                transcript = self.server.conversation.preview(wav, recording_id=payload.get("recording_id"), sequence=payload.get("sequence"))
                 self._json(200, {"transcript":transcript, "provisional":True})
+                return
+            if self.path == "/api/partial/reset":
+                if set(payload) != {"recording_id"}:
+                    raise ValueError("Expected only recording_id.")
+                self.server.conversation.reset_preview(payload["recording_id"])
+                self._json(200, {"ok":True})
                 return
             if set(payload) - {"message", "recording", "speak"}:
                 raise ValueError("Unexpected request fields.")

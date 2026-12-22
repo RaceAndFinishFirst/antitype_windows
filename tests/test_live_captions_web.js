@@ -10,8 +10,8 @@ const response = (status, body) => ({ok:status>=200&&status<300,status,json:asyn
 const finalResponse = () => response(200,{transcript:'Final transcription',reply:'Local reply',timing:{stt_ms:1,brain_ms:2,voice_ms:0}});
 const provisional = transcript => response(200,{transcript,provisional:true});
 
-async function harness({ partial, final=finalResponse, maxSeconds=25 }={}){
-  let nextTimer=1,node,streamRequests=0,trackStopped=false;
+async function harness({ partial, final=finalResponse, maxSeconds=25, rate=16000, previewProvider='whisper', progress=()=>({}) }={}){
+  let nextTimer=1,node,streamRequests=0,trackStopped=false,nextFrame=1,source,analyser;const frames=new Map(),avatarEvents=[];
   const timers=new Map(),elements=new Map(),windowEvents=new Map(),requests=[],trackEvents=new Map();
   const element=id=>{
     if(!elements.has(id))elements.set(id,{hidden:false,disabled:false,textContent:'',value:'',checked:false,
@@ -24,8 +24,11 @@ async function harness({ partial, final=finalResponse, maxSeconds=25 }={}){
   const track={stop(){trackStopped=true;},addEventListener(name,callback){trackEvents.set(name,callback);}};
   const connection=()=>({connect(){},disconnect(){}});
   class AudioContext {
-    constructor(){this.sampleRate=16000;this.state='running';this.destination={};this.audioWorklet={addModule:async()=>{}};}
+    constructor(){this.sampleRate=rate;this.state='running';this.destination={};this.audioWorklet={addModule:async()=>{}};}
     createMediaStreamSource(){return connection();}
+    async decodeAudioData(){return {};}
+    createBufferSource(){source={onended:null,stopped:false,disconnected:false,connect(){},start(){},stop(){this.stopped=true;},disconnect(){this.disconnected=true;}};return source;}
+    createAnalyser(){analyser={fftSize:0,frequencyBinCount:512,connect(){},disconnected:false,disconnect(){this.disconnected=true;},getFloatTimeDomainData(samples){samples.fill(.1);},getByteFrequencyData(spectrum){spectrum.fill(100);}};return analyser;}
   }
   class AudioWorkletNode {
     constructor(){node=this;this.events=new Map();this.port={onmessage:null,postMessage:(message)=>{
@@ -38,20 +41,20 @@ async function harness({ partial, final=finalResponse, maxSeconds=25 }={}){
     constructor(_channels,length){this.length=length;this.destination={};}
     createBuffer(){return {copyToChannel:samples=>{this.samples=samples;}};}
     createBufferSource(){return {...connection(),start(){}};}
-    async startRendering(){return {getChannelData:()=>this.samples};}
+    async startRendering(){return {getChannelData:()=>Float32Array.from({length:this.length},(_,i)=>this.samples[Math.floor(i*rate/16000)]||0)};}
   }
   const document={hidden:false,getElementById:element,querySelector:()=>({content:'test-token'}),createElement:()=>({})};
-  const window={addEventListener:(name,callback)=>windowEvents.set(name,callback)};
+  const window={addEventListener:(name,callback)=>windowEvents.set(name,callback),localAvatar:{setState:state=>avatarEvents.push(state),setMouth:value=>avatarEvents.push('mouth:'+value),setSpeechSamples:()=>avatarEvents.push('speech-samples'),setListeningSamples:()=>avatarEvents.push('listening-samples'),prefersReducedMotion:()=>false}};
   const fetch=async(url,options={})=>{
     requests.push({url,options,body:options.body&&JSON.parse(options.body)});
-    if(url==='/api/status')return response(200,{max_recording_seconds:maxSeconds,max_input_chars:2000,voice:'off',model:'test'});
-    if(url==='/api/progress')return response(200,{});
+    if(url==='/api/status')return response(200,{max_recording_seconds:maxSeconds,max_input_chars:2000,voice:'off',model:'test',preview_provider:previewProvider});
+    if(url==='/api/progress')return response(200,progress());
     if(url==='/api/partial')return partial?partial(options):provisional('Live version');
-    if(url==='/api/turn')return final(options);
+    if(url==='/api/turn')return final(options); if(url==='/api/partial/reset')return response(200,{ok:true});
     throw new Error('Unexpected fetch '+url);
   };
   vm.runInNewContext(app,{document,window,fetch,AudioContext,AudioWorkletNode,OfflineAudioContext,
-    AbortController,Float32Array,btoa,atob,performance,cancelAnimationFrame(){},
+    AbortController,Float32Array,btoa,atob,performance,crypto:require('node:crypto').webcrypto,cancelAnimationFrame:id=>frames.delete(id),requestAnimationFrame:fn=>{const id=nextFrame++;frames.set(id,fn);return id;},
     navigator:{mediaDevices:{getUserMedia:async()=>{streamRequests++;return {getTracks:()=>[track]};}}},
     setTimeout:(fn,ms)=>{const id=nextTimer++;timers.set(id,{fn,ms});return id;},
     clearTimeout:id=>timers.delete(id),setInterval:()=>0,clearInterval(){}});
@@ -61,11 +64,11 @@ async function harness({ partial, final=finalResponse, maxSeconds=25 }={}){
     assert.ok(next,'Expected scheduled timer '+ms);
     timers.delete(next[0]);next[1].fn();await drain();
   };
-  return {element,requests,timers,runTimer,
+  return {element,requests,timers,runTimer,frames,avatarEvents, get source(){return source;},get analyser(){return analyser;},tickFrame(now){const callbacks=[...frames.values()];frames.clear();callbacks.forEach(fn=>fn(now));},
     get streamRequests(){return streamRequests;},get trackStopped(){return trackStopped;},
     partials:()=>requests.filter(r=>r.url==='/api/partial'),turns:()=>requests.filter(r=>r.url==='/api/turn'),
     click:()=>element('mic').events.get('click')(),
-    samples:count=>node.port.onmessage?.({data:new Float32Array(count)}),
+    samples:count=>node.port.onmessage?.({data:new Float32Array(count)}), sampleWave:samples=>node.port.onmessage?.({data:samples}),
     pagehide:()=>windowEvents.get('pagehide')(),
     disconnect:()=>trackEvents.get('ended')()
   };
@@ -217,4 +220,58 @@ test('microphone disconnect cancels capture without sending a final turn',async(
   assert.equal(h.turns().length,0);
   assert.equal(h.element('live-caption').hidden,true);
   assert.match(h.element('warning').textContent,/disconnected/);
+});
+
+test('Sherpa snapshots preserve exact PCM prefix at 44.1kHz and advance per-recording ID/sequence',async()=>{
+  const h=await harness({previewProvider:'sherpa',rate:44100});
+  await h.click();
+  h.sampleWave(Float32Array.from({length:42001},(_,i)=>.3*Math.sin(i*.031)));
+  await h.runTimer(900);const first=h.partials()[0].body;
+  assert.match(first.recording_id,/^[a-f0-9]{32}$/);assert.equal(first.sequence,1);
+  h.sampleWave(Float32Array.from({length:22049},(_,i)=>.2*Math.cos(i*.044)));
+  await h.runTimer(1100);const second=h.partials()[1].body;
+  assert.equal(second.recording_id,first.recording_id);assert.equal(second.sequence,2);
+  const a=Buffer.from(first.recording,'base64').subarray(44),b=Buffer.from(second.recording,'base64').subarray(44);
+  assert.ok(b.length>a.length);assert.deepEqual(b.subarray(0,a.length),a);
+  await h.click();assert.equal(h.turns().length,1);
+  assert.equal(h.turns()[0].body.recording_id,undefined);
+  await h.click();h.samples(42001);await h.runTimer(900);
+  assert.notEqual(h.partials()[2].body.recording_id,first.recording_id);
+  assert.equal(h.partials()[2].body.sequence,1);
+  await h.click();
+});
+test('Sherpa cancellation waits on the active preview before resetting only its ID',async()=>{
+  const pending=deferred(),h=await harness({previewProvider:'sherpa',partial:()=>pending.promise});
+  await h.click();h.samples(16000);await h.runTimer(900);h.disconnect();await drain();
+  assert.equal(h.trackStopped,true);
+  assert.equal(h.requests.filter(r=>r.url==='/api/partial/reset').length,0);
+  pending.resolve(provisional('discarded'));await drain();
+  const resets=h.requests.filter(r=>r.url==='/api/partial/reset');
+  assert.equal(resets.length,1);assert.equal(resets[0].body.recording_id,h.partials()[0].body.recording_id);
+  assert.equal(h.turns().length,0);
+});
+test('preload status separates startup result from current model residency',async()=>{
+  let snapshot={preload:{state:'loading',elapsed_ms:4500,load_ms:null},model:{state:'not_loaded'}};
+  const h=await harness({progress:()=>snapshot});
+  assert.equal(h.element('state').textContent,'Preparing local model');
+  assert.match(h.element('preload-status').textContent,/in progress \(4.5 s\)/);
+  snapshot={preload:{state:'ready',elapsed_ms:7200,load_ms:7000},model:{state:'not_loaded'}};
+  await h.runTimer(2500);
+  assert.equal(h.element('state').textContent,'Ready');
+  assert.match(h.element('preload-status').textContent,/completed \(7.0 s\)/);
+  assert.equal(h.element('model-residency').textContent,'Model not resident');
+  snapshot={preload:{state:'failed',elapsed_ms:1000,reason:'Test failure'}};
+  await h.runTimer(2500);assert.match(h.element('preload-status').textContent,/failed.*Test failure/);
+});
+
+test('avatar receives listening samples and playback spectral samples, then stops cleanly',async()=>{
+  const h=await harness({final:()=>response(200,{transcript:'Final',reply:'Spoken',audio_b64:'AA==',timing:{stt_ms:1,brain_ms:2,voice_ms:3}})});
+  await h.click();assert.equal(h.avatarEvents.at(-1),'listening');
+  h.samples(16000);assert.equal(h.avatarEvents.at(-1),'listening-samples');
+  await h.click();
+  assert.equal(h.avatarEvents.at(-1),'speaking');assert.equal(h.frames.size,1);
+  h.tickFrame(100);assert.equal(h.avatarEvents.at(-1),'speech-samples');
+  h.element('stop').events.get('click')();
+  assert.equal(h.source.stopped,true);assert.equal(h.source.disconnected,true);assert.equal(h.analyser.disconnected,true);
+  assert.equal(h.frames.size,0);assert.equal(h.avatarEvents.at(-1),'idle');
 });

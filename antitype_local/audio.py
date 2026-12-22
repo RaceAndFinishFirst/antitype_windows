@@ -1,6 +1,8 @@
 """Bounded local PCM validation, transcription and speech synthesis."""
 from __future__ import annotations
 
+import base64
+import json
 from io import BytesIO
 import os
 from pathlib import Path
@@ -197,6 +199,45 @@ def find_voice_reference(cfg: LocalConfig) -> tuple[Path, Path] | None:
     return None
 
 
+# The browser saves both voice inputs in a single atomic private file. Manual
+# pairs remain supported, but never mix an enrolled sample with a manual transcript.
+ENROLLMENT_FILE = "voice-reference.json"
+
+
+def enrollment_path(cfg: LocalConfig) -> Path:
+    from .face import private_folder
+    return private_folder(cfg) / ENROLLMENT_FILE
+
+
+def has_voice_reference(cfg: LocalConfig) -> bool:
+    return enrollment_path(cfg).is_file() or find_voice_reference(cfg) is not None
+
+
+def load_voice_reference(cfg: LocalConfig) -> tuple[bytes, str]:
+    enrolled = enrollment_path(cfg)
+    if enrolled.is_file():
+        try:
+            with enrolled.open("rb") as file:
+                body = json.loads(file.read(1_400_001))
+            if set(body) != {"recording", "transcript"} or not isinstance(body["transcript"], str):
+                raise ValueError
+            wav = base64.b64decode(body["recording"], validate=True)
+            text = body["transcript"]
+        except (ValueError, TypeError, KeyError, UnicodeError, RecursionError) as exc:
+            raise ValueError("Invalid saved voice sample. Record and save it again in Clone setup.") from exc
+    else:
+        reference = find_voice_reference(cfg)
+        if reference is None:
+            raise RuntimeError("Record an authorized voice in Clone setup, or save voice_ref.wav and voice_ref.txt in the private folder.")
+        ref, transcript_path = reference
+        if ref.stat().st_size > 4_000_000 or transcript_path.stat().st_size > 4000:
+            raise ValueError("Reference audio or transcript exceeds its limit.")
+        wav, text = ref.read_bytes(), transcript_path.read_text(encoding="utf-8")
+    if len(wav) > 4_000_000 or not 0 < len(text.strip()) <= 4000:
+        raise ValueError("Reference audio or transcript is missing or exceeds its limit.")
+    return wav, text.strip()
+
+
 class QwenVoice:
     """Voice cloning on the GPU. Stays loaded between turns unless release_after_turn is set."""
 
@@ -216,20 +257,10 @@ class QwenVoice:
         checkpoint = cfg.path(cfg.qwen_path)
         if not (checkpoint / "config.json").is_file():
             raise RuntimeError("Local Qwen TTS weights missing. Run prefetch --qwen first.")
-        reference = find_voice_reference(cfg)
-        if reference is None:
-            from .face import private_folder
-            raise RuntimeError("Save your authorized recording as voice_ref.wav and its exact words as voice_ref.txt, "
-                               f"both in {private_folder(cfg)}.")
-        ref, transcript_path = reference
-        if ref.stat().st_size > 4_000_000 or transcript_path.stat().st_size > 4000:
-            raise ValueError("Reference audio or transcript exceeds its limit.")
-        pcm, rate = read_wav(ref.read_bytes(), 30, force_16k=False)
+        wav, ref_text = load_voice_reference(cfg)
+        pcm, rate = read_wav(wav, 30, force_16k=False)
         if len(pcm) / 2 / rate < 3:
             raise ValueError("Voice reference must be at least 3 seconds; 8–12 seconds recommended.")
-        ref_text = transcript_path.read_text(encoding="utf-8").strip()
-        if not ref_text:
-            raise ValueError("Voice reference transcript is empty.")
         offline_environment()
         # Ollama unload is asynchronous on some builds. Give the driver a short grace period.
         for attempt in range(6):

@@ -27,7 +27,9 @@ Setup creates a separate `.venv-face`, so nothing changes in `.venv-local`. It d
 
 ## Use your own face
 
-Save a photo as `%LOCALAPPDATA%\Antitype\face.jpg` and restart. Paste `%LOCALAPPDATA%\Antitype` into the File Explorer address bar to open the folder, which setup creates. Use a sharp, front-facing photo with the mouth closed and even light.
+Click **Set up my clone → Your face** on the local browser page, open the camera and take a selfie (or choose an existing picture), confirm permission and save. Enable Lifelike face in Extras if needed and restart Antitype to load the portrait. See the [setup walkthrough](docs/EASY_START.md#make-it-your-clone).
+
+For manual setup, save a photo as `%LOCALAPPDATA%\Antitype\face.jpg` and restart. Paste `%LOCALAPPDATA%\Antitype` into the File Explorer address bar to open the folder, which setup creates. Use a sharp, front-facing photo with the mouth closed and even light.
 
 `data\face.jpg` in the project folder also works, and is used only when the first file does not exist. Git ignores it, but if the project folder is inside OneDrive, the photo is copied to the cloud.
 

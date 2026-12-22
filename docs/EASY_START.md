@@ -32,6 +32,17 @@ The robot's eyes are green when Antitype is running, yellow while it starts, gre
 
 Changing a voice or an extra restarts Antitype, which clears the current conversation.
 
+## Make it your clone
+
+1. Open the local browser page, finish any conversation and turn Hands-free off. Click **Set up my clone** in the header.
+2. Under **Voice training**, choose a reading passage, click **Record voice sample**, and read it naturally for 8–12 seconds. Click Stop (recording ends automatically at 15 seconds). Listen to the result and edit the text to match exactly what you said. Check the permission/accuracy box, then click **Save voice sample**.
+3. Under **Your face**, click **Open camera**, allow camera access, and click **Take selfie**. You can also choose an existing picture. Review the preview, confirm permission and click **Save portrait**.
+4. In the tray, install the optional Qwen voice and Lifelike face under **Extras** if needed. Select **Voice → Your cloned voice (Qwen)** and enable **Extras → Lifelike face**. If already enabled, Stop and Start Antitype to load replacement samples.
+
+The browser asks for access only when you click a capture button. If there is no webcam, selecting an existing portrait works. If there is no microphone, the manual WAV/transcript option in [LOCAL.md](../LOCAL.md#2-enable-cuda-voice-cloning) still works. Chrome or Edge on the exact local loopback URL is recommended.
+
+The app saves the voice recording and its words together in `%LOCALAPPDATA%\Antitype\voice-reference.json` and the portrait in `face.jpg` in the same folder. Saved enrollment replaces the previous browser-enrolled sample; older manually placed recording files are not deleted. To remove personal data, stop Antitype and remove the relevant files from that folder (also check for older manually placed files). Closing setup discards unsaved captures. The page does not send enrollment to a chat, a cloud provider, GitHub, or Global Connect. Other processes/accounts that can reach the local page remain a known limitation. Actual clone quality still depends on the optional local models, GPU, recording and portrait.
+
 ## Updates
 
 Antitype only looks for updates when you choose **Check for updates**. It downloads the newest version from this repository, installs anything new it needs, and starts again.
@@ -52,4 +63,4 @@ The same things work from a terminal: `Antitype.cmd setup`, `setup --with voice-
 
 ## Remove it
 
-Quit Antitype, turn off **Start with Windows**, then delete the folder and the two shortcuts. Ollama and Python are separate programs, so uninstall them in Windows Settings if nothing else uses them. Language models are in `.ollama` in your user folder, and your saved personality and memory are in `%LOCALAPPDATA%\Antitype`.
+Quit Antitype, turn off **Start with Windows**, then delete the folder and the two shortcuts. Ollama and Python are separate programs, so uninstall them in Windows Settings if nothing else uses them. Language models are in `.ollama` in your user folder, and your saved personality, memory, voice enrollment and portrait are in `%LOCALAPPDATA%\Antitype`.

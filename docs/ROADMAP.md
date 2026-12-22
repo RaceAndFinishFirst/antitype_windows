@@ -13,6 +13,10 @@ Antitype Windows is a modular AI clone. The active, no-AI-API-fee local implemen
 
 Use radio buttons for exclusive provider choices and switches for optional capabilities. A change in provider must not silently enable a network connection, paid service or desktop action. Show installation/readiness state, estimated resource use, and explicit cloud opt-in. Prefer a settings screen that saves a typed configuration and keeps the current tray controls as a convenient shortcut.
 
+### Personal enrollment
+
+The local browser includes a modular **Set up my clone** dialog for guided voice reference capture, review and consent, and webcam selfie or photo selection. The optional Qwen and face engines remain independently selectable. Next: validate actual microphones and webcams, add in-app provider readiness and optional engine switching, and improve sample-quality feedback. No enrollment crosses Global Connect or activates cloud providers.
+
 ### Proposed module boundaries
 
 - Speech recognition: Whisper, optional streaming caption provider; future hosted provider interface.

@@ -1,0 +1,2 @@
+# Optional NVIDIA TensorRT for the lifelike face, under NVIDIA's own license.
+tensorrt==11.5.0.63

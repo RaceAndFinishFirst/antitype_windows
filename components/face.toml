@@ -4,5 +4,18 @@ download_mb = 6000
 needs_nvidia = true
 # Also installs NVIDIA TensorRT, which has NVIDIA's own license. See FACE_LOCAL.md.
 scripts = [["setup-face-windows.ps1", "-SkipCheck"]]
-ready_files = ["{face_env}/Scripts/python.exe", "{face_weights}/MANIFEST.json"]
+ready_files = [
+    "{face_env}/Scripts/python.exe",
+    "{face_weights}/MANIFEST.json",
+    "{face_weights}/common/face_landmarker.task",
+    "{face_weights}/onnx/decoder_b4.onnx",
+    "{face_weights}/onnx/warp_b1.onnx",
+    "{face_weights}/realtime/renderer.pt",
+    "{face_weights}/web/appearance.onnx",
+    "{face_weights}/web/hubert_body.onnx",
+    "{face_weights}/web/hubert_out.onnx",
+    "{face_weights}/web/lmdm.onnx",
+    "{face_weights}/web/motion_extractor.onnx",
+    "{face_weights}/web/stitch.onnx",
+]
 serve_args = ["--face"]

@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
+import hashlib
 from io import BytesIO
 import json
 import math
@@ -29,6 +30,8 @@ FPS = 25
 IDLE_SECONDS = 6
 MAX_MESSAGE = 32 * 1024 * 1024
 JPEG_QUALITY = 88
+# MANIFEST.json of the model revision that the pinned talkinghead package names. It lists the SHA-256 of every model file.
+MANIFEST_SHA256 = "69037b7b107f7a36934e28e9b7d13ed7ba39c22396434fca232d488bc8776c60"
 
 
 class Cancelled(Exception):
@@ -374,13 +377,28 @@ def check(make_face, wav: bytes, output: Path) -> dict:
 
 
 def download(folder: Path) -> None:
-    """Setup only: fetch the pinned model revision. Skips the renderers this app does not use."""
+    """Setup only: fetch and verify the pinned model revision. Skips the renderers this app does not use."""
     from ampixa_talkinghead import weights
     from huggingface_hub import snapshot_download
-    snapshot_download(weights.HF_REPO, revision=weights.HF_REVISION, local_dir=str(folder),
+    snapshot_download(weights.HF_REPO, revision=weights.HF_REVISION, local_dir=str(folder), token=False,
                       allow_patterns=["MANIFEST.json", "common/defaults.*", "common/face_landmarker.task", "onnx/*", "realtime/*",
                                       *(f"web/{name}.onnx" for name in ("appearance", "hubert_body", "hubert_out", "lmdm",
                                                                         "motion_extractor", "stitch"))])
+    verify(folder)
+    print("Verified the lifelike face models.", flush=True)
+
+
+def verify(folder: Path) -> None:
+    """Refuse files that differ from the published ones; the hub library does not check them itself."""
+    listed = (folder / "MANIFEST.json").read_bytes()
+    if hashlib.sha256(listed).hexdigest() != MANIFEST_SHA256:
+        raise RuntimeError("The list of face model files is not the expected one. Delete the talkinghead model folder and run setup again.")
+    for entry in json.loads(listed)["files"]:
+        path = folder / entry["file"]
+        if path.is_file():
+            with path.open("rb") as file:
+                if hashlib.file_digest(file, "sha256").hexdigest() != entry["sha256"]:
+                    raise RuntimeError(f"{path} does not match the published model. Delete that file and run setup again.")
 
 
 def starter_photo() -> Path:

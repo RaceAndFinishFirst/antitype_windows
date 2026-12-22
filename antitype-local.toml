@@ -22,6 +22,8 @@ preload_brain = false
 whisper_path = "data/local-models/whisper-small"
 whisper_repo = "Systran/faster-whisper-small"
 max_recording_seconds = 25
+# Processor threads for Whisper (0-32). 0 uses its own default of 4.
+whisper_threads = 0
 # Hands-free mode: a pause this long (milliseconds, 300-2000) ends your turn.
 end_silence_ms = 700
 # Whisper snapshots remain the default; install Sherpa and stage its model before enabling.

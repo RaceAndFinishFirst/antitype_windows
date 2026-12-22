@@ -1,5 +1,7 @@
 """Pinned downloads, and exclusive use of the local port."""
 import hashlib
+from io import StringIO
+import json
 from pathlib import Path
 import re
 import socket
@@ -9,7 +11,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from antitype_local import pinned_models
+from antitype_local import face_worker, pinned_models
 from antitype_local.config import LocalConfig
 from antitype_local.runtime import Conversation
 from antitype_local.server import LocalServer
@@ -49,15 +51,33 @@ class PinnedModelTests(unittest.TestCase):
         self.assertIsNone(self.download("someone/else")["revision"])
 
 
+class FaceModelTests(unittest.TestCase):
+    def test_changed_files_are_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "renderer.pt").write_bytes(b"weights")
+            listed = json.dumps({"files": [{"file": "renderer.pt", "sha256": hashlib.sha256(b"weights").hexdigest()},
+                                           {"file": "not-downloaded.pt", "sha256": "0" * 64}]}).encode()
+            (folder / "MANIFEST.json").write_bytes(listed)
+            with self.assertRaisesRegex(RuntimeError, "not the expected one"):
+                face_worker.verify(folder)
+            with patch.object(face_worker, "MANIFEST_SHA256", hashlib.sha256(listed).hexdigest()):
+                face_worker.verify(folder)
+                (folder / "renderer.pt").write_bytes(b"changed")
+                with self.assertRaisesRegex(RuntimeError, "does not match"):
+                    face_worker.verify(folder)
+
+
 class LockFileTests(unittest.TestCase):
     def test_every_package_has_an_exact_version_and_hash(self):
-        for name in ("requirements-local", "requirements-local-optional", "requirements-local-qwen"):
+        for name in ("requirements-local", "requirements-local-optional", "requirements-local-qwen",
+                     "requirements-local-face", "requirements-local-face-tensorrt"):
             with self.subTest(name=name):
                 text = (ROOT / f"{name}.lock.txt").read_text(encoding="utf-8")
                 packages = re.split(r"\n(?=[a-z])", text)[1:]
                 self.assertTrue(packages)
                 for package in packages:
-                    self.assertRegex(package, r"^[a-z0-9.-]+==\S+ \\\n    --hash=sha256:[0-9a-f]{64}")
+                    self.assertRegex(package, r"^[a-z0-9.-]+(==\S+| @ https://github\.com/\S+/[0-9a-f]{40}\.zip) \\\n    --hash=sha256:[0-9a-f]{64}")
 
 
 class PortTests(unittest.TestCase):
@@ -77,6 +97,19 @@ class PortTests(unittest.TestCase):
             for _ in range(20):
                 waiting = socket.create_connection(("127.0.0.1", server.server_port), timeout=2)
                 self.addCleanup(waiting.close)
+
+
+class DroppedConnectionTests(unittest.TestCase):
+    def test_a_closed_page_is_not_an_error_but_a_fault_is(self):
+        conversation = Conversation(LocalConfig(ROOT, voice_provider="off"), brain=Mock(), stt=Mock())
+        with LocalServer(conversation, 0) as server:
+            for error, reported in ((ConnectionAbortedError(), False), (BrokenPipeError(), False), (KeyError("bug"), True)):
+                with self.subTest(error=error), patch("sys.stderr", StringIO()) as output:
+                    try:
+                        raise error
+                    except Exception:
+                        server.handle_error(None, ("127.0.0.1", 1))
+                    self.assertEqual("Traceback" in output.getvalue(), reported)
 
 
 if __name__ == "__main__":

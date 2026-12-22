@@ -1,4 +1,4 @@
-# Antitype Local — phases 1–4
+# Antitype Local
 
 An independent, offline-first Windows runtime for a PC with an RTX 3060 12 GiB. The original Apple/LiveKit/Anthropic/Anam runtime remains unchanged. Replies are spoken while they are being written and can be interrupted, and hands-free mode takes turns by itself. The assistant page has no desktop-control tools or webcam access. A separate, experimental computer-control command is off by default; see [HANDS_WINDOWS.md](HANDS_WINDOWS.md).
 
@@ -42,7 +42,7 @@ The `-Smoke` option starts its own cloud-disabled Ollama process, runs one real 
 powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Voice flite -Preload
 ```
 
-`-Preload` starts a single background, empty local Ollama chat request using the same model and context settings as a normal turn. It does not send a prompt or create conversation history. The dashboard opens while weights load, and displays measured warm-up state/time separately from actual GPU residency. CPU transcription can proceed during the load; a first answer waits only for any remaining warm-up time. Warm-up does not make the actual GPU loading cost disappear or guarantee a faster model-generated answer. It is skipped when model retention is disabled or CUDA Qwen cloning is selected, to leave GPU memory for TTS. Current default retention is 120 seconds; after the model expires, another cold load may be needed. The switch is opt-in (or set `preload_brain=true` in `[brain]`).
+`-Preload` starts a single background, empty local Ollama chat request using the same model and context settings as a normal turn. It does not send a prompt or create conversation history. The dashboard opens while weights load, and displays measured warm-up state/time separately from actual GPU residency. CPU transcription can proceed during the load; a first answer waits only for any remaining warm-up time. Warm-up does not make the actual GPU loading cost disappear or guarantee a faster model-generated answer. It is skipped when model retention is disabled, or when the cloned voice is used with `release_after_turn = true`, to leave GPU memory for the voice. Current default retention is 120 seconds; after the model expires, another cold load may be needed. The switch is opt-in (or set `preload_brain=true` in `[brain]`).
 
 ### Optional basic local voice and synthetic speech test
 
@@ -95,7 +95,7 @@ This installs the pinned Windows sherpa-onnx package, downloads about 350 MB of 
 powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1 -Voice kokoro -Preview sherpa -Preload
 ```
 
-Kokoro speaks using a built-in English preset, without a reference recording. Sherpa maintains one incremental local CPU recognizer per recording and decodes only verified appended PCM samples from each authenticated snapshot. The final Whisper transcription remains authoritative. The faster preview cadence and bounded session identifiers keep hypotheses separate across utterances. These providers are optional. Both have run with their real models on the target PC, using recorded speech; see `VALIDATION_WINDOWS.md`. Without the optional dependencies, continue using `-Voice flite -Preview whisper -Preload`. See `KOKORO_LOCAL.md`, `SHERPA_PREVIEW.md`, and the earlier `LIVE_TRANSCRIPTION_PLAN.md` / `VOICE_PROVIDER_PLAN.md` for model and licensing notes.
+Kokoro speaks using a built-in English preset, without a reference recording. Sherpa maintains one incremental local CPU recognizer per recording and decodes only verified appended PCM samples from each authenticated snapshot. The final Whisper transcription remains authoritative. The faster preview cadence and bounded session identifiers keep hypotheses separate across utterances. These providers are optional. Both have run with their real models on the target PC, using recorded speech; see `VALIDATION_WINDOWS.md`. Without the optional dependencies, continue using `-Voice flite -Preview whisper -Preload`. See [KOKORO_LOCAL.md](KOKORO_LOCAL.md) and [SHERPA_PREVIEW.md](SHERPA_PREVIEW.md) for model and licensing notes.
 
 ## 2. Enable CUDA voice cloning
 
@@ -140,32 +140,18 @@ The model's context is 2,048 tokens and includes room for its reply. Personality
 
 `antitype-local.toml` is independent of `antitype.toml`. The profile allows a locally installed 4B/8B model, but defaults to `qwen3:4b-instruct`, a 2,048-token context and 128 nominal reply tokens. With a reasoning Qwen3 model such as `qwen3:4b`, the Ollama template emits thinking as plain text when thinking is disabled. Antitype requests separated thinking for that model family, adds up to 640 bounded generation tokens for its reasoning, discards the separate thinking field, and fails rather than speaking a truncated answer if the generation limit is reached. Other models retain the nominal reply-token limit. All returned answers remain capped at 800 characters. The endpoint must be an explicit HTTP loopback address. The launcher sets Ollama's official `OLLAMA_NO_CLOUD=1` environment flag; the client also rejects remote-model metadata, disables proxies and redirects, and never submits to a cloud endpoint. If running the Python server directly, manually start a trusted Ollama server with cloud disabled at the configured loopback URL. Do not connect a proxy or unofficial Ollama-compatible server that forwards prompts externally.
 
-Model download is explicit: `python -m antitype_local prefetch` downloads Whisper, `prefetch --qwen` also downloads Qwen. The default Whisper, Qwen, Kokoro and Sherpa models are fixed versions and their large files are checked by SHA-256 when downloaded; a different `whisper_repo` or `qwen_repo` is not checked. The assistant sets Hub/Transformers offline flags for inference and loads weights from local directories; it does not auto-download models. For strict air-gapped operation, install and prefetch first, then disconnect networking while keeping loopback active. Use `ollama ps` while the model is generating to inspect model placement; GPU use is selected by Ollama, not forced to fit an unmeasured budget.
+Model download is explicit: `python -m antitype_local prefetch` downloads Whisper, `prefetch --qwen` also downloads Qwen. The default Whisper, Qwen, Kokoro, Sherpa and lifelike face models are fixed versions and their large files are checked by SHA-256 when downloaded; a different `whisper_repo` or `qwen_repo` is not checked. The assistant sets Hub/Transformers offline flags for inference and loads weights from local directories; it does not auto-download models. For strict air-gapped operation, install and prefetch first, then disconnect networking while keeping loopback active. Use `ollama ps` while the model is generating to inspect model placement; GPU use is selected by Ollama, not forced to fit an unmeasured budget.
 
-The HTTP server binds only to 127.0.0.1, and on Windows no other program can listen on its port at the same time. Starting with `-Phone` adds a second loopback server that your own iPhone can reach through Tailscale; see [PHONE.md](PHONE.md). It rejects unexpected Host and Origin headers, requires a random per-launch token for POSTs, forbids third-party scripts, and limits message lengths and recording size. It never stores recordings. Conversation text is stored only in the saved memory file described in section 3, which you can switch off; Windows SAPI uses a private temporary file for speech output and then removes it. Other local programs with access to your computer may still access local data. Desktop control, photos, cloud endpoints and browser camera access are disabled. This is not a hardened multi-user server.
+The HTTP server binds only to 127.0.0.1, and on Windows no other program can listen on its port at the same time. Starting with `-Phone` adds a second loopback server that your own iPhone can reach through Tailscale; see [PHONE.md](PHONE.md). It rejects unexpected Host and Origin headers, requires a random per-launch token for POSTs, forbids third-party scripts, and limits message lengths and recording size. It never stores recordings. Conversation text is stored only in the saved memory file described in section 3, which you can switch off; Windows SAPI uses a private temporary file for speech output and then removes it. Other local programs with access to your computer may still access local data. The page has no computer control, cloud endpoints or camera access. This is not a hardened multi-user server.
 
 ## 5. Verification and remaining tests
 
-```powershell
-python -m unittest discover -s tests -p test_local_runtime.py -v
-python -m unittest discover -s tests -p test_live_transcription.py -v
-python -m unittest discover -s tests -p test_preload_runtime.py -v
-python -m unittest discover -s tests -p test_streaming_integration.py -v
-python -m unittest discover -s tests -p test_sherpa_preview.py -v
-python -m unittest discover -s tests -p test_kokoro.py -v
-python -m unittest discover -s tests -p test_optional_setup.py -v
-python -m unittest discover -s tests -p test_personal.py -v
-python -m unittest discover -s tests -p test_live_conversation.py -v
-python -m compileall -q antitype_local
-node --test tests/test_live_captions_web.js tests/test_avatar_web.js
-```
-
-Automated checks use mocked model backends to exercise text/voice pipeline behavior, offline model paths, loopback safeguards, request validation, serialized inference and history. JavaScript syntax is checked separately. These tests do **not** prove live NVIDIA inference, an installed Windows speech engine, microphone permission handling or WebGL rendering. A browser smoke test is included in `tests/browser_local_smoke.py` (optional Playwright + installed Chromium) and uses synthetic microphone audio. `tests/browser_hands_free.py` does the same for hands-free mode and interruption. The target Windows PC has passed real CUDA-backed tests for Qwen2.5 3B and Qwen3 4B, and an actual Whisper-to-Qwen3-to-Flite synthetic speech turn. The full dashboard has also passed in headless Chrome with a recorded question, Kokoro and Sherpa. Qwen TTS, Windows SAPI, physical microphone, speaker and network-disconnected gates remain open. See `VALIDATION_WINDOWS.md` for the hardware evidence, performance measurements and blockers.
+The commands that run the automated tests are under [Checks and merging](docs/PROJECT_GUIDE.md#checks-and-merging). Most use stand-ins for the models, so they do not prove that the GPU, real voices or a microphone work. What has run on the RTX 3060 PC, and what nobody has tried yet, is under [What has been tested](docs/PROJECT_GUIDE.md#what-has-been-tested). `VALIDATION_WINDOWS.md` has the measurements.
 
 On the target Windows PC:
 
 1. Launch with the system voice and submit a typed question. Check that Ollama reports a local model.
-2. Click Record voice, speak, check the provisional caption, stop recording and verify the final transcript, answer and audio. Check Stop speaking and Clear.
+2. Click Record voice, speak, check the provisional caption, stop recording and verify the final transcript, answer and audio. Check Interrupt and Clear.
 3. Confirm avatar mouth movement follows audio, and the lightweight rendering maintains a stable framerate.
 4. Disconnect internet (not loopback) after installation and repeat the conversation.
 5. Install Qwen cloning optionally and run the CUDA/voice tests. Note peak VRAM with `nvidia-smi`, first response latency and voice quality. Try a larger model only after benchmarks.

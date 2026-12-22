@@ -1,4 +1,6 @@
-# Windows hardware validation — 2026-12-21
+# Windows hardware validation
+
+This is a log in the order things were tested, from 2026-12-21 on. Early entries describe the app as it was then, so where two entries disagree, the later one is right. For where things stand now, see [What has been tested](docs/PROJECT_GUIDE.md#what-has-been-tested) and [What is still open](docs/PROJECT_GUIDE.md#what-is-still-open).
 
 ## Environment and source recovery
 
@@ -82,7 +84,7 @@ The physical microphone, browser playback, avatar visual rendering, offline netw
 - This is periodically updated, revisable transcription, not a streaming-native ASR model or a verified physical microphone session. The final transcript remains authoritative. The user currently has no microphone or webcam; synthetic testing is not proof of browser microphone capture or live audio quality.
 
 - Final integrated regression: all 41 baseline runtime tests, eight preview endpoint tests and ten Node mocked-browser lifecycle tests passed (59 automated tests), along with Python compilation, JavaScript syntax, and the benchmark harness self-test. Mocked browser cases cover explicit capture, revisable previews, recording limits, legacy server fallback, stopping and disconnect, preview deadline, explicit 409 retry, bounded rejected-audio recovery, and no retry on ambiguous failure.
-- Repeated the actual CPU hardware gate after backend hardening: cold 2-second preview 2.814 s, warm 4-second preview 1.303 s, warm 4.665-second preview 1.464 s, final 1.323 s, correct final phrase. Real browser rendering and capture remain unvalidated. See `LIVE_TRANSCRIPTION_PLAN.md` for the offline streaming-provider benchmark and `VOICE_PROVIDER_PLAN.md` for the reference-free speech synthesis proposal; neither optional provider is installed or approved as a default.
+- Repeated the actual CPU hardware gate after backend hardening: cold 2-second preview 2.814 s, warm 4-second preview 1.303 s, warm 4.665-second preview 1.464 s, final 1.323 s, correct final phrase. Real browser rendering and capture remain unvalidated. See `docs/history/live-transcription-plan.md` for the offline streaming-provider benchmark and `docs/history/voice-provider-plan.md` for the reference-free speech synthesis proposal; neither optional provider is installed or approved as a default.
 
 ## Optional Kokoro voice and Sherpa captions: real models
 

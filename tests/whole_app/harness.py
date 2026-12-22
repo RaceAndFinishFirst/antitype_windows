@@ -159,7 +159,10 @@ class WholeAppTest(unittest.TestCase):
 
     def _note_console(self, message) -> None:
         # Not errors: the page has no icon, and a busy recognizer answers 409 until the page retries.
-        harmless = message.location["url"].endswith("/favicon.ico") or "status of 409" in message.text
+        # GitHub's machines are sometimes short of network buffers; reports to the optional stage may fail by design.
+        url = message.location["url"]
+        harmless = (url.endswith("/favicon.ico") or "status of 409" in message.text
+                    or "ERR_NO_BUFFER_SPACE" in message.text and url.endswith("/api/stage/report"))
         if message.type == "error" and not harmless:
             self.page_errors.append(f"{message.text} ({message.location['url']})")
 

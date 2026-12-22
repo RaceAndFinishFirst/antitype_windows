@@ -238,6 +238,16 @@ class CliSmokeTests(unittest.TestCase):
             self.assertEqual(report["audio_seconds"],1.0)
 
 
+class VoiceTestCommandTests(unittest.TestCase):
+    def test_writes_a_sample_and_reports_its_speed(self):
+        with tempfile.TemporaryDirectory() as folder, patch("antitype_local.__main__.SystemVoice") as voice, redirect_stdout(StringIO()) as output:
+            voice.return_value.synthesize.return_value=pcm_wav(b"\x00\x01"*16000,16000)
+            out=Path(folder)/"sample.wav"
+            self.assertEqual(cli_main(["test-voice","--provider","system","--out",str(out)]),0)
+            self.assertTrue(out.read_bytes().startswith(b"RIFF"))
+            self.assertIn("1.00s audio",output.getvalue())
+
+
 class ConversationTests(unittest.TestCase):
     def setUp(self):
         self.brain=Mock(); self.brain.reply.return_value="Hello from local AI."

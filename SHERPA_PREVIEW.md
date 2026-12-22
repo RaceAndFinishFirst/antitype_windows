@@ -137,7 +137,7 @@ Use the same authorized 16 kHz mono PCM16 WAV and reference words for both
 providers to compare timing/accuracy. Benchmark's virtual audio timeline is not
 microphone/browser latency; repeat a browser smoke test and collect cold/warm
 CPU RAM/RTX VRAM measurements with Ollama resident. See also
-[`LIVE_TRANSCRIPTION_PLAN.md`](LIVE_TRANSCRIPTION_PLAN.md) for additional gates.
+[the original plan](docs/history/live-transcription-plan.md) for additional gates.
 
 Primary implementation references: pinned [PyPI 1.12.28 release](https://pypi.org/project/sherpa-onnx/1.12.28/),
 [sherpa Python online recognition example](https://github.com/k2-fsa/sherpa-onnx/blob/master/python-api-examples/online-decode-files.py),

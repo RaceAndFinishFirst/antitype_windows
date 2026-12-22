@@ -23,6 +23,7 @@ class LocalConfig:
     max_input_chars: int = 2000
     whisper_path: str = "data/local-models/whisper-small"
     whisper_repo: str = "Systran/faster-whisper-small"
+    whisper_threads: int = 0  # 0 leaves the choice to faster-whisper, which uses 4
     max_recording_seconds: int = 25
     # How long a pause ends your turn in hands-free mode.
     end_silence_ms: int = 700
@@ -105,6 +106,7 @@ class LocalConfig:
             "end_silence_ms": (self.end_silence_ms, 300, 2000),
             "max_chunk_chars": (self.max_chunk_chars, 32, 220), "max_new_tokens": (self.max_new_tokens, 32, 512),
             "hands_max_steps": (self.hands_max_steps, 1, 50),
+            "whisper_threads": (self.whisper_threads, 0, 32),
             "sherpa_threads": (self.sherpa_threads, 1, 8), "kokoro_threads": (self.kokoro_threads, 1, 8),
             "face_size": (self.face_size, 256, 1024),
         }
@@ -125,7 +127,7 @@ def load_config(path: Path) -> LocalConfig:
     raw = tomllib.loads(path.read_text(encoding="utf-8"))
     fields = {"assistant": {"system_prompt", "max_history_turns", "max_input_chars"},
               "brain": {"endpoint", "model", "context_tokens", "max_reply_tokens", "keep_alive", "preload_brain"},
-              "speech": {"whisper_path", "whisper_repo", "max_recording_seconds", "end_silence_ms", "preview_provider", "sherpa_path", "sherpa_threads"},
+              "speech": {"whisper_path", "whisper_repo", "whisper_threads", "max_recording_seconds", "end_silence_ms", "preview_provider", "sherpa_path", "sherpa_threads"},
               "voice": {"provider", "qwen_path", "qwen_repo", "reference_audio", "reference_transcript", "min_free_vram_gib", "max_chunk_chars", "max_new_tokens", "release_after_turn", "kokoro_path", "kokoro_speaker", "kokoro_threads"},
               "hands": {"enabled", "model", "max_steps", "blocked_apps"},
               "face": {"enabled", "photo", "env", "weights", "renderer", "size"},

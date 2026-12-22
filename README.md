@@ -19,11 +19,11 @@ https://github.com/user-attachments/assets/04f800ae-2382-404c-a758-7063b24bd3f9
 
 ## Windows (NVIDIA RTX 3060, 12 GB)
 
-This fork adds two Windows versions. Neither can control the computer yet.
+This fork adds two Windows versions. Computer control is written for both, but it is experimental and off by default: see [HANDS_WINDOWS.md](HANDS_WINDOWS.md).
 
 | Version | What it does | Guide |
 |---|---|---|
-| **Local** | Runs entirely on your PC, with no accounts or API keys. Turn-based chat with an animated robot avatar. | [LOCAL.md](LOCAL.md) |
+| **Local** | Runs entirely on your PC, with no accounts or API keys. Spoken conversation you can interrupt, with an animated robot or a talking face made from a photo. | [LOCAL.md](LOCAL.md) |
 | **Cloud** | The original app with your face and voice, using Claude, Anam and LiveKit. Not yet run end to end on Windows. | [WINDOWS.md](WINDOWS.md) |
 
 **To install the local version, download the ZIP, extract it and double-click `Antitype.cmd`.** See [Easy start](docs/EASY_START.md).

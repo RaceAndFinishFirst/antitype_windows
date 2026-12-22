@@ -284,6 +284,19 @@ class SessionTests(TempCase):
         self.write("data/logs/antitype.log", "Phone: https://a\nAntitype Local: http://b\n")
         self.assertEqual(running.announcement("Phone:"), "")
 
+    def test_private_ollama_ignores_websites_allowed_on_this_pc(self):
+        class Group:
+            def start(self, command, log, cwd, env):
+                self.env = env
+                return types.SimpleNamespace(poll=lambda: 1)
+        group = Group()
+        with patch.dict("os.environ", {"OLLAMA_ORIGINS": "https://example.com"}), \
+                patch.object(session, "find_ollama", return_value="ollama"), \
+                patch.object(session, "port_in_use", return_value=False), self.assertRaises(LauncherError):
+            session.start_ollama(group, self.cfg, self.root)
+        self.assertNotIn("OLLAMA_ORIGINS", group.env)
+        self.assertEqual((group.env["OLLAMA_NO_CLOUD"], group.env["OLLAMA_HOST"]), ("1", "127.0.0.1:11435"))
+
     def test_port_belonging_to_something_else(self):
         import socket
         with socket.socket() as other:

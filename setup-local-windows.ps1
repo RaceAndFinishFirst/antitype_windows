@@ -21,7 +21,7 @@ $py = Join-Path $PSScriptRoot '.venv-local\Scripts\python.exe'
 Invoke-Checked -Exe $py -Arguments @('-c',$pythonCheck)
 # The .lock.txt files list exact versions and hashes; pip refuses anything that differs.
 if ($WithQwen) {
-    Invoke-Checked -Exe $py -Arguments @('-m','pip','install','torch==2.8.0','torchaudio==2.8.0','--index-url','https://download.pytorch.org/whl/cu128')
+    Invoke-Checked -Exe $py -Arguments @('-m','pip','install','--no-deps','--require-hashes','-r','requirements-local-qwen-torch.lock.txt')
     # The older qwen-tts package shares its folder with the current one, so it has to go first.
     Invoke-Checked -Exe $py -Arguments @('-m','pip','uninstall','-y','qwen-tts')
     Invoke-Checked -Exe $py -Arguments @('-m','pip','install','--require-hashes','-r','requirements-local-qwen.lock.txt')

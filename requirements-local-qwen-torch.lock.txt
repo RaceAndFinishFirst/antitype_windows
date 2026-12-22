@@ -1,0 +1,8 @@
+# PyTorch with CUDA 12.8 for the cloned voice: 64-bit Windows and Python 3.12. Do not edit by hand.
+# Installed with --no-deps; requirements-local-qwen.lock.txt holds what it needs.
+# To update, see "Pinned downloads" in docs/PROJECT_GUIDE.md.
+--index-url https://download.pytorch.org/whl/cu128
+torch==2.8.0+cu128 \
+    --hash=sha256:0ad925202387f4e7314302a1b4f8860fa824357f9b1466d7992bf276370ebcff
+torchaudio==2.8.0+cu128 \
+    --hash=sha256:cce3a60cd9a97f7360c8f95504ac349311fb7d6b9b826135936764f4de5f782d

@@ -6,7 +6,7 @@ needs_nvidia = true
 # The old package shares its folder with the one that replaced it.
 remove_packages = ["qwen-tts"]
 packages = [
-    ["torch==2.8.0", "torchaudio==2.8.0", "--index-url", "https://download.pytorch.org/whl/cu128"],
+    ["--no-deps", "--require-hashes", "-r", "requirements-local-qwen-torch.lock.txt"],
     ["--require-hashes", "-r", "requirements-local-qwen.lock.txt"],
 ]
 commands = [["prefetch", "--qwen"]]

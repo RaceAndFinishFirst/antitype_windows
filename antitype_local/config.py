@@ -41,6 +41,10 @@ class LocalConfig:
     max_chunk_chars: int = 140
     max_new_tokens: int = 384
     release_after_turn: bool = True
+    hands_enabled: bool = False
+    hands_model: str = "qwen3-vl:8b-instruct"
+    hands_max_steps: int = 15
+    hands_blocked_apps: tuple[str, ...] = ("1Password", "Bitwarden", "Dashlane", "KeePass", "KeePassXC", "LastPass", "Proton Pass")
     face_enabled: bool = False
     face_photo: str = "data/face.jpg"
     face_env: str = ".venv-face"
@@ -56,8 +60,13 @@ class LocalConfig:
         if (url.scheme != "http" or url.hostname != "127.0.0.1" or url.username or url.password
             or url.port is None or url.path not in ("", "/") or url.query or url.fragment):
             raise ValueError("Ollama endpoint must be an explicit loopback URL, e.g. http://127.0.0.1:11435.")
-        if not re.fullmatch(r"[A-Za-z0-9_./:-]{1,100}", self.model) or "cloud" in self.model.lower():
-            raise ValueError("Choose a local Ollama model, not a cloud model.")
+        for model in (self.model, self.hands_model):
+            if not isinstance(model, str) or not re.fullmatch(r"[A-Za-z0-9_./:-]{1,100}", model) or "cloud" in model.lower():
+                raise ValueError("Choose a local Ollama model, not a cloud model.")
+        if type(self.hands_enabled) is not bool:
+            raise ValueError("hands enabled must be a boolean.")
+        if not isinstance(self.hands_blocked_apps, tuple) or not all(isinstance(a, str) and a.strip() for a in self.hands_blocked_apps):
+            raise ValueError("hands blocked_apps must be a list of program names.")
         if self.voice_provider not in ("qwen", "system", "flite", "kokoro", "off"):
             raise ValueError("Voice provider must be qwen, system, flite, kokoro, or off.")
         if self.preview_provider not in ("whisper", "sherpa"):
@@ -90,6 +99,7 @@ class LocalConfig:
             "max_recording_seconds": (self.max_recording_seconds, 3, 30),
             "end_silence_ms": (self.end_silence_ms, 300, 2000),
             "max_chunk_chars": (self.max_chunk_chars, 32, 220), "max_new_tokens": (self.max_new_tokens, 32, 512),
+            "hands_max_steps": (self.hands_max_steps, 1, 50),
             "sherpa_threads": (self.sherpa_threads, 1, 8), "kokoro_threads": (self.kokoro_threads, 1, 8),
             "face_size": (self.face_size, 256, 1024),
         }
@@ -112,6 +122,7 @@ def load_config(path: Path) -> LocalConfig:
               "brain": {"endpoint", "model", "context_tokens", "max_reply_tokens", "keep_alive", "preload_brain"},
               "speech": {"whisper_path", "whisper_repo", "max_recording_seconds", "end_silence_ms", "preview_provider", "sherpa_path", "sherpa_threads"},
               "voice": {"provider", "qwen_path", "qwen_repo", "reference_audio", "reference_transcript", "min_free_vram_gib", "max_chunk_chars", "max_new_tokens", "release_after_turn", "kokoro_path", "kokoro_speaker", "kokoro_threads"},
+              "hands": {"enabled", "model", "max_steps", "blocked_apps"},
               "face": {"enabled", "photo", "env", "weights", "renderer", "size"},
               "server": {"port"}}
     values = {}
@@ -119,6 +130,9 @@ def load_config(path: Path) -> LocalConfig:
         if section not in fields or not isinstance(content, dict) or set(content) - fields[section]:
             raise ValueError(f"Unexpected configuration field in {section}.")
         for key, value in content.items():
+            if section == "hands":
+                key = f"hands_{key}"
+                value = tuple(value) if isinstance(value, list) else value
             if section == "face":
                 key = "face_" + key
             values["voice_provider" if section == "voice" and key == "provider" else key] = value

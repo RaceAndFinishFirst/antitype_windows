@@ -1,0 +1,41 @@
+name: Hands model evaluation
+
+# Lets a local vision model drive a throwaway GitHub Windows machine. Slow (no GPU),
+# so it is started by hand, never by a pull request.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  evaluate:
+    name: ${{ matrix.model }}
+    runs-on: windows-latest
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        model: ["qwen3-vl:4b-instruct", "qwen3-vl:8b-instruct", "qwen3.5:9b"]
+    env:
+      PYTHONUTF8: "1"
+      ANTITYPE_DESKTOP_TESTS: "1"
+      OLLAMA_HOST: 127.0.0.1:11435
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Get Ollama and the model
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://github.com/ollama/ollama/releases/latest/download/ollama-windows-amd64.zip -OutFile $env:RUNNER_TEMP\ollama.zip
+          Expand-Archive $env:RUNNER_TEMP\ollama.zip $env:RUNNER_TEMP\ollama
+          Start-Process "$env:RUNNER_TEMP\ollama\ollama.exe" serve -WindowStyle Hidden
+          Start-Sleep 5
+          & "$env:RUNNER_TEMP\ollama\ollama.exe" --version
+          & "$env:RUNNER_TEMP\ollama\ollama.exe" pull ${{ matrix.model }} 2>&1 | Select-Object -Last 2
+      - name: Evaluate
+        run: python tests/evaluate_hands_model.py --model ${{ matrix.model }}

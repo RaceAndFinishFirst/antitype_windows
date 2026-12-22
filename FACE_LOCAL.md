@@ -4,7 +4,7 @@
 
 **Status:** works on Windows 11 with an RTX 3060 (12 GB). It renders about 62 frames per second and needs 25. In typed conversations with Kokoro, no frame reached the page late, and the face added about 0.3 seconds before the voice started. It used about 0.9 GB of video memory. [VALIDATION_WINDOWS.md](VALIDATION_WINDOWS.md#lifelike-face-real-model-on-the-rtx-3060) has the measurements.
 
-Not tried yet: a real person's photo and judging the lip sync by eye and ear. The face together with the cloned voice works on the RTX 3060, but can leave short silences in long replies; see `VALIDATION_WINDOWS.md`.
+Not tried yet: a real person's photo and judging the lip sync by eye and ear. The face together with the cloned voice works on the RTX 3060, but can leave silences of up to about a second in replies; see `VALIDATION_WINDOWS.md`.
 
 ## Install and run
 

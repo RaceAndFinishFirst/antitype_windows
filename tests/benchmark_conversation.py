@@ -11,7 +11,8 @@ recording to the first playable speech; "without_streaming_ms" adds up all the
 steps, which was the wait before replies were spoken piece by piece.
 "gaps_ms" lists the silences inside a reply, where one piece had been heard
 before the next was ready. It assumes that playback starts as soon as a piece
-arrives. --face renders each piece on the GPU as well, as in the page.
+arrives. --face renders each piece on the GPU as well, as in the page, and then
+"page_gaps_ms" adds the page's wait for the first frames after each silence.
 """
 from __future__ import annotations
 
@@ -66,7 +67,7 @@ def start_face(cfg):
     return face
 
 
-def drain(face, job: int, heard_from: float, late_ms: list[int]) -> None:
+def drain(face, job: int, heard_from: float, late_ms: list[int], piece: dict) -> None:
     """Take the frames as the page does, noting those that miss their moment in the speech."""
     count, done = 0, False
     while not done:
@@ -74,6 +75,21 @@ def drain(face, job: int, heard_from: float, late_ms: list[int]) -> None:
         now = time.perf_counter()
         late_ms.extend(round(late * 1000) for i in range(len(frames)) if (late := now - heard_from - (count + i) / 25) > 0)
         count, done = count + len(frames), header["done"]
+        if count >= 4 or done:
+            piece.setdefault("face_ready", now)
+
+
+def page_gaps(pieces: list[dict]) -> list[int]:
+    """Silences in the page, which waits up to a second for the face whenever nothing is playing."""
+    gaps, until = [], None
+    for piece in pieces:
+        starts = piece["arrived"]
+        if until is None or starts > until:
+            starts = max(starts, min(starts + 1, piece.get("face_ready", starts + 1)))
+        if until is not None and starts > until:
+            gaps.append(round((starts - until) * 1000))
+        until = max(starts, until or starts) + piece["speech_ms"] / 1000
+    return gaps
 
 
 def measure(conversation: Conversation, recordings: list[bytes], face=None) -> list[dict]:
@@ -93,16 +109,20 @@ def measure(conversation: Conversation, recordings: list[bytes], face=None) -> l
             # The page holds the first piece back for about 0.3 s while the face gets ready.
             heard_from = max(now + (0.3 if face is not None and heard_until is None else 0), heard_until or now)
             heard_until = heard_from + len(pcm) / 2 / rate
-            pieces.append({"chars": len(event["text"]), "speech_ms": round(len(pcm) / 2 / rate * 1000)})
+            pieces.append({"chars": len(event["text"]), "speech_ms": round(len(pcm) / 2 / rate * 1000), "arrived": now})
             if face is not None and (job := face.submit(event["audio"])) is not None:
-                threading.Thread(target=drain, args=(face, job, heard_from, late_ms), daemon=True).start()
+                threading.Thread(target=drain, args=(face, job, heard_from, late_ms, pieces[-1]), daemon=True).start()
         for piece, seconds in zip(pieces, conversation.voice.seconds):
             piece["voice_ms"] = round(seconds * 1000)
         turns.append({**event["timing"], "without_streaming_ms": sum(event["timing"][key] for key in ("stt_ms", "brain_ms", "voice_ms")),
                       "gaps_ms": gaps, "pieces": pieces, "reply_chars": len(event["reply"])})
         if face is not None:  # The face finishes one reply before the next question, as when listening to it.
             time.sleep(max(0, heard_until - time.perf_counter()))
-            turns[-1].update(late_frames=len(late_ms), latest_frame_ms=max(late_ms, default=0))
+            turns[-1].update(late_frames=len(late_ms), latest_frame_ms=max(late_ms, default=0),
+                             page_gaps_ms=page_gaps(pieces))
+        for piece in pieces:
+            piece.pop("arrived")
+            piece.pop("face_ready", None)
     return turns
 
 
@@ -125,6 +145,7 @@ def main() -> None:
     parser.add_argument("--model", action="append", help="Installed Ollama model; repeat to compare several")
     parser.add_argument("--kokoro-threads", type=int)
     parser.add_argument("--face", action="store_true", help="Render the lifelike face at the same time")
+    parser.add_argument("--question", action="append", help="Ask this instead; repeat for several. The first one is a cold start")
     args = parser.parse_args()
     cfg = replace(load_config(args.config), voice_provider=args.voice)
     if args.face:
@@ -132,7 +153,7 @@ def main() -> None:
     if args.kokoro_threads:
         cfg = replace(cfg, kokoro_threads=args.kokoro_threads)
     first = Conversation(cfg)
-    recordings = [to_16k(first.voice.synthesize(question)) for question in QUESTIONS]
+    recordings = [to_16k(first.voice.synthesize(question)) for question in args.question or QUESTIONS]
     face = start_face(cfg) if args.face else None
     report = {"voice": args.voice, "kokoro_threads": cfg.kokoro_threads, "face": args.face, "models": {}}
     for model in args.model or [cfg.model]:

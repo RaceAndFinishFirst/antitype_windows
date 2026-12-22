@@ -107,7 +107,7 @@ Local version:
 - Calling from a real iPhone through Tailscale. It passes in Chromium with stand-ins.
 - The [lifelike face](../FACE_LOCAL.md) with a real person's photo, and its lip sync judged by eye and ear.
 - Cloning a real person's recording (`-Voice qwen`). Only a synthetic voice has been cloned so far, and nobody has judged the sound by ear.
-- The cloned voice together with computer control on one 12 GB card. With the lifelike face it fits, but long replies can still have short silences.
+- The cloned voice together with computer control on one 12 GB card. With the lifelike face it fits, but replies can still have silences of up to about a second.
 
 Cloud Windows version:
 

@@ -210,6 +210,7 @@ Run on 2026-12-22 on the same PC with `tests/benchmark_conversation.py --model q
 
 - **Why there were silences.** The second piece was often much longer than the first. With the face on, the cloned voice also takes about as long to prepare a piece as the piece takes to hear, against about half that without it.
 - **What changed.** Pieces are now sized by how much speech is still to be heard. The first piece is longer when the face shares the GPU with the cloned voice.
-- **Still open:** with the face on, long replies can still catch up with the voice. A lighter face renderer would fix that. Making the renderer wait for the speech was tried: it did not close the silences and made more frames late.
+- **Still open: silences with the face on.** Longer replies leave more of them than the table shows, because the voice falls a little further behind with each piece. In 5 questions about karting and racing, asked twice, 7 of 10 replies had a silence, and 4 of 10 with the version in the table. The longest was 0.6 s, or 0.8 s with the page's wait for the face added. A separate check in the real page found silences of 0.85 and 1.13 s.
+- **A lighter face closes them.** Rendering every second frame and showing it twice left no silence in 15 replies (3 runs), and 2 to 6 late frames in a reply instead of 21 to 406. That was an experiment, and nobody has looked at the result. Making the renderer wait for the speech was tried too: it did not close the silences and made more frames late.
 - **Memory:** the whole GPU peaked at about 9.3 GB with the cloned voice, the face and the language model together, including about 1.5 GB for the desktop.
-- "Now" was measured at `a8c9783`. A later change avoids breaking a phrase between two words, and has not been timed.
+- "Now" was measured at `a8c9783`. A later change avoids breaking a phrase between two words. Two runs of each were too few to tell their silences apart.

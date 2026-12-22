@@ -71,13 +71,14 @@ class FaceModelTests(unittest.TestCase):
 class LockFileTests(unittest.TestCase):
     def test_every_package_has_an_exact_version_and_hash(self):
         for name in ("requirements-local", "requirements-local-optional", "requirements-local-qwen",
-                     "requirements-local-face", "requirements-local-face-tensorrt"):
+                     "requirements-local-face", "requirements-local-face-tensorrt",
+                     "requirements-local-qwen-torch", "requirements-local-face-torch"):
             with self.subTest(name=name):
                 text = (ROOT / f"{name}.lock.txt").read_text(encoding="utf-8")
                 packages = re.split(r"\n(?=[a-z])", text)[1:]
                 self.assertTrue(packages)
                 for package in packages:
-                    self.assertRegex(package, r"^[a-z0-9.-]+(==\S+| @ https://github\.com/\S+/[0-9a-f]{40}\.zip) \\\n    --hash=sha256:[0-9a-f]{64}")
+                    self.assertRegex(package, r"^[a-z0-9.-]+(==\S+| @ https://(?:github\.com/\S+/[0-9a-f]{40}\.zip|pypi\.nvidia\.com/\S+\.whl)) \\\n    --hash=sha256:[0-9a-f]{64}")
 
 
 class PortTests(unittest.TestCase):

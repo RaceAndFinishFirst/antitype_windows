@@ -1,0 +1,6 @@
+# PyTorch with CUDA 12.1 for the lifelike face: 64-bit Windows and Python 3.12. Do not edit by hand.
+# Installed with --no-deps; requirements-local-face.lock.txt holds what it needs.
+# To update, see "Pinned downloads" in docs/PROJECT_GUIDE.md.
+--index-url https://download.pytorch.org/whl/cu121
+torch==2.5.1+cu121 \
+    --hash=sha256:473d76257636c66b22cbfac6f616d6b522ef3d3473c13decb1afda22a7b059eb

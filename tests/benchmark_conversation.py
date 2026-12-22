@@ -28,6 +28,7 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from antitype_local.audio import pcm_wav, read_wav
 from antitype_local.config import load_config
+from antitype_local import runtime
 from antitype_local.runtime import Conversation
 
 QUESTIONS = ("What is a good way to start the morning?", "Why is the sky blue?",
@@ -144,6 +145,8 @@ def main() -> None:
     parser.add_argument("--voice", choices=["system", "flite", "kokoro", "qwen"], default="kokoro")
     parser.add_argument("--model", action="append", help="Installed Ollama model; repeat to compare several")
     parser.add_argument("--kokoro-threads", type=int)
+    parser.add_argument("--whisper-threads", type=int)
+    parser.add_argument("--first-piece", type=int, metavar="CHARS", help="With --voice qwen --face: aim the opening piece at this length instead")
     parser.add_argument("--face", action="store_true", help="Render the lifelike face at the same time")
     parser.add_argument("--question", action="append", help="Ask this instead; repeat for several. The first one is a cold start")
     args = parser.parse_args()
@@ -152,10 +155,16 @@ def main() -> None:
         cfg = replace(cfg, face_enabled=True)
     if args.kokoro_threads:
         cfg = replace(cfg, kokoro_threads=args.kokoro_threads)
-    first = Conversation(cfg)
+    if args.whisper_threads is not None:
+        cfg = replace(cfg, whisper_threads=args.whisper_threads)
+    if args.first_piece:
+        runtime.SHARED_GPU = replace(runtime.SHARED_GPU, first_chars=args.first_piece, min_chars=min(45, args.first_piece - 10),
+                                     first_min=args.first_piece - 10, first_max=args.first_piece + 15)
+    first = Conversation(cfg.validated())
     recordings = [to_16k(first.voice.synthesize(question)) for question in args.question or QUESTIONS]
     face = start_face(cfg) if args.face else None
-    report = {"voice": args.voice, "kokoro_threads": cfg.kokoro_threads, "face": args.face, "models": {}}
+    report = {"voice": args.voice, "kokoro_threads": cfg.kokoro_threads, "whisper_threads": cfg.whisper_threads,
+              "first_piece": args.first_piece, "face": args.face, "models": {}}
     for model in args.model or [cfg.model]:
         # Share the speech models, which are warm by now; the language model is cold.
         conversation = Conversation(replace(cfg, model=model), stt=first.stt, voice=TimedVoice(first.voice))

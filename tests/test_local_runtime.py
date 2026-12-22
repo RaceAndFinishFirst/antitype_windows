@@ -14,7 +14,7 @@ from unittest.mock import MagicMock, Mock, patch
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
-from antitype_local.audio import pcm_wav, read_wav, split_text, cuda_check, find_voice_reference, WhisperSTT, QwenVoice, FliteVoice, GIB
+from antitype_local.audio import pcm_wav, read_wav, split_text, cuda_check, find_voice_reference, WhisperSTT, whisper_threads, QwenVoice, FliteVoice, GIB
 from antitype_local.brain import OllamaBrain
 from antitype_local.config import LocalConfig, load_config
 from antitype_local.runtime import Conversation, BusyError
@@ -236,6 +236,21 @@ class CliSmokeTests(unittest.TestCase):
             self.assertEqual(cli_main(["smoke","--voice","system"]),0)
             report=json.loads(output.getvalue()); self.assertEqual(report["voice_status"],"passed")
             self.assertEqual(report["audio_seconds"],1.0)
+
+
+class WhisperThreadTests(unittest.TestCase):
+    def test_threads_follow_the_processor_within_limits(self):
+        for logical, threads in ((None, 4), (2, 4), (8, 4), (12, 6), (20, 8), (64, 8)):
+            with self.subTest(logical=logical):
+                self.assertEqual(whisper_threads(logical), threads)
+
+    def test_the_setting_wins_and_zero_is_automatic(self):
+        for setting, threads in ((3, 3), (0, 8)):
+            library = Mock()
+            with self.subTest(setting=setting), patch.dict("sys.modules", {"faster_whisper": library}), \
+                    patch("os.cpu_count", return_value=20), patch.object(Path, "is_file", return_value=True):
+                WhisperSTT(cfg(whisper_threads=setting)).warm()
+            self.assertEqual(library.WhisperModel.call_args.kwargs["cpu_threads"], threads)
 
 
 class VoiceTestCommandTests(unittest.TestCase):

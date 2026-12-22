@@ -77,7 +77,7 @@ Then:
 On a Windows PC with an RTX 3060 (12 GB), using recorded or synthetic speech in place of a microphone:
 
 - **Local version, full conversation:** passed. With Kokoro, Sherpa and Qwen3 running together, the spoken reply came 9.8 seconds after recording stopped on the first question, and 6.2 seconds once warmed up. That was before replies were streamed.
-- **Streamed replies:** passed with Kokoro and `qwen3:4b-instruct`. Speech started about 2.2 seconds after the recording ended once warmed up, and after 5.5 to 7.1 seconds on the first question.
+- **Streamed replies:** passed with Kokoro and `qwen3:4b-instruct`. Speech started about 2.2 seconds after the recording ended once warmed up, and after 5.5 to 7.1 seconds on the first question. Later runs the same day took 3.1 to 3.8 seconds.
 - **Voice cloning:** passed with a synthetic voice as the reference. With `qwen3:4b-instruct`, speech started 3.2 to 4.9 seconds after the recording ended once warmed up. Both models fit in video memory together.
 - **Lifelike face:** passed with the sample portrait and Kokoro. It rendered 62 frames per second, needs 25, and used about 0.9 GB of video memory. A jump in the head at each nod was fixed, and a second run confirmed it. With the cloned voice it renders every second frame, and replies had no silences inside them.
 - **Browser page:** passed in Chrome running without a visible window. The page loaded without errors, the avatar rendered, and it made no requests to outside sites.
@@ -167,7 +167,7 @@ If you change `pyproject.toml`, run `uv lock` and commit `uv.lock` too, or insta
 
 The local installer only accepts the exact files that were chosen for it:
 
-- **Python packages:** `requirements-local*.lock.txt` list exact versions with SHA-256 hashes, for 64-bit Windows and Python 3.12. There are two exceptions. The CUDA builds of PyTorch are a fixed version from PyTorch's own site, without a hash. NVIDIA's TensorRT package is checked, but it downloads the library itself from NVIDIA's site while it installs, and that part is not.
+- **Python packages:** `requirements-local*.lock.txt` list exact versions with SHA-256 hashes, for 64-bit Windows and Python 3.12. A few packages come as source and are built while they install. The tools for that, such as `setuptools`, are the exception: pip fetches their newest version from PyPI without a hash.
 - **Models:** the Whisper and Qwen voice pins are in `antitype_local/pinned_models.py`, Kokoro's in `optional_models.py` and Sherpa's in `streaming_stt.py`. Ollama checks its own downloads. When `Antitype.cmd` installs Python or Ollama itself, Windows' `winget` checks the installer's published SHA-256 first. The lifelike face's models are pinned in `antitype_local/face_worker.py`, by the hash of the list of files that comes with them.
 
 After changing a `requirements-local*.txt` file, rebuild the lock files with [uv](https://docs.astral.sh/uv/), Qwen first so that the first three agree. `transformers` is held at 5.15.1, because newer versions break the Qwen voice, so run `tests/hardware_qwen_voice.py` on a GPU after changing it. Keep the comment lines at the top of each file.
@@ -184,10 +184,12 @@ uv pip compile $OPTS requirements-local.txt requirements-local-kokoro.txt requir
 The lifelike face has its own environment and lock files:
 
 ```bash
-printf 'torch==2.5.1\n' > torch.tmp
-uv pip compile $OPTS requirements-local-face.txt -c torch.tmp --no-emit-package torch -o face.tmp
+echo torch==2.5.1 > torch.txt
+uv pip compile $OPTS requirements-local-face.txt torch.txt --no-emit-package torch -o face.tmp
 uv pip compile $OPTS requirements-local-face-tensorrt.txt -o tensorrt.tmp
 ```
+
+When you change the TensorRT version, change the address of NVIDIA's library in `requirements-local-face-tensorrt.txt` too. PyTorch itself is in `requirements-local-qwen-torch.lock.txt` and `requirements-local-face-torch.lock.txt`, which are short enough to edit by hand. Take the hash from the file's link on `https://download.pytorch.org/whl/cu128/torch/` (or `cu121`), then rebuild the lock file that goes with it, because PyTorch is installed without its dependencies.
 
 `requirements-launcher.lock.txt` holds the tray icon's packages; the command to rebuild it is in the file.
 

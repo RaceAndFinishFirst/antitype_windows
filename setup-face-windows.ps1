@@ -14,7 +14,7 @@ if (-not (Test-Path -LiteralPath $local)) { throw 'Run setup-local-windows.ps1 f
 $py = Join-Path $PSScriptRoot '.venv-face\Scripts\python.exe'
 if (-not (Test-Path -LiteralPath $py)) { Invoke-Checked -Exe $local -Arguments @('-m','venv','.venv-face') }
 Invoke-Checked -Exe $py -Arguments @('-m','pip','install','--upgrade','pip')
-Invoke-Checked -Exe $py -Arguments @('-m','pip','install','torch==2.5.1','--index-url','https://download.pytorch.org/whl/cu121')
+Invoke-Checked -Exe $py -Arguments @('-m','pip','install','--no-deps','--require-hashes','-r','requirements-local-face-torch.lock.txt')
 Invoke-Checked -Exe $py -Arguments @('-m','pip','install','--require-hashes','-r','requirements-local-face.lock.txt')
 if (-not $NoTensorRT) {
     Write-Host 'Installing NVIDIA TensorRT, which is proprietary software under NVIDIA''s own license. Use -NoTensorRT to skip it.'

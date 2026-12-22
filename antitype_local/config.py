@@ -23,7 +23,7 @@ class LocalConfig:
     max_input_chars: int = 2000
     whisper_path: str = "data/local-models/whisper-small"
     whisper_repo: str = "Systran/faster-whisper-small"
-    whisper_threads: int = 0  # 0 leaves the choice to faster-whisper, which uses 4
+    whisper_threads: int = 0  # 0 chooses by the number of processor cores
     max_recording_seconds: int = 25
     # How long a pause ends your turn in hands-free mode.
     end_silence_ms: int = 700

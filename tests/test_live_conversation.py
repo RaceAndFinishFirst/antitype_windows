@@ -223,6 +223,27 @@ class StreamedTurnTests(unittest.TestCase):
         self.assertEqual([m["content"] for m in convo.history], ["Spoken question", f"{ONE} {TWO}"])
         self.assertEqual(convo.progress()["phase"], "idle")
 
+    def test_audio_display_offsets_preserve_unicode_and_raw_formatting(self):
+        first = "🎉 **" + ONE + "**"
+        reply = first + "\n  " + TWO
+        convo = conversation(FakeBrain(first + "\n  ", TWO))
+        events = list(convo.stream_turn(turn_id="a", text="Count"))
+        raw = ""
+        offsets = []
+        for event in events:
+            if event["type"] == "text":
+                raw += event["delta"]
+            if event["type"] == "audio":
+                end = event["display_end"]
+                prefix = raw.encode("utf-16-le")[:end * 2].decode("utf-16-le")
+                self.assertTrue(prefix.endswith(first) or prefix.endswith(TWO))
+                self.assertNotIn("🎉", event["text"])
+                self.assertNotIn("**", event["text"])
+                offsets.append(end)
+        self.assertEqual(offsets, [len(first.encode("utf-16-le")) // 2,
+                                   len(reply.encode("utf-16-le")) // 2])
+        self.assertEqual(raw, reply)
+
     def test_interrupting_keeps_only_what_was_heard(self):
         convo = conversation(FakeBrain(f"{ONE} {TWO} Three. ", threading.Event()))
         events = convo.stream_turn(turn_id="a", text="Count")

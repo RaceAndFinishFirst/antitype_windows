@@ -16,7 +16,7 @@ This repository is a public fork of [dominikbraun/antitype](https://github.com/d
 | Voice | Windows voice, Flite, Kokoro, or a Qwen3 clone of an authorized voice | Qwen3 clone of an authorized voice on the GPU |
 | Avatar | Animated robot, or optional [talking face](../FACE_LOCAL.md) made from a photo | Hosted Anam avatar |
 | Personality and memory | Set on the page, saved in `%LOCALAPPDATA%\Antitype` | `data/persona.md`, no saved memory |
-| Conversation | Streaming, interruptible, optional hands-free and Global Connect | Live call through LiveKit |
+| Conversation | Streaming, interruptible, audio-timed word reveal, optional hands-free and Global Connect | Live call through LiveKit |
 | Computer control | Experimental, off by default | Written, off by default, never run end to end |
 | Accounts needed | None for local inference; optional Tailscale for Global Connect | LiveKit, Anam and Anthropic |
 | Status | Works on the test PC, with the open items below | Installer and code written, never run end to end |
@@ -104,8 +104,8 @@ Local version:
 - Running offline with the real Ollama, Kokoro, Sherpa, Qwen voice cloning or the lifelike face. Whisper, the Windows voice and the app itself have passed offline.
 - Windows' built-in voices (`-Voice system`) on the test PC, where they failed in an early restricted session. They work on GitHub's Windows machines.
 - The filming stage in OBS itself. It passes in Chromium with stand-ins (`tests/browser_stage.py`).
-- Global Connect on real mobile and desktop devices through Tailscale. The browser integration has been tested with stand-ins; real network and device validation remain open.
-- Guided clone setup has browser tests using simulated camera and microphone devices; real hardware and voice/face quality still need validation.
+- Global Connect: a successful Android phone connection and voice/photo enrollment was user-reported on Dec 22, 2026. Real-device call, echo, timing and desktop-device tests remain open.
+- Guided clone setup has browser tests using simulated camera and microphone devices, plus a user report of successful real-phone voice and portrait saves. Real voice/face quality still needs validation.
 - The [lifelike face](../FACE_LOCAL.md) with a real person's photo, and its lip sync judged by eye and ear.
 - Cloning a real person's recording (`-Voice qwen`). Only a synthetic voice has been cloned so far, and nobody has judged the sound by ear.
 - The cloned voice together with computer control on one 12 GB card.

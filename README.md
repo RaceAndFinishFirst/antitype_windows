@@ -28,7 +28,7 @@ The local profile is the default. A future hybrid configuration can keep sensiti
 
 | Module | Available today | Next |
 |---|---|---|
-| Conversation | Local Ollama/Qwen3, streaming text and interruptible speech | Provider interface, faster opening replies and more model choices |
+| Conversation | Local Ollama/Qwen3, streaming text, estimated word-by-word reveal timed to audio, and interruptible speech | Provider interface, faster opening replies and more model choices |
 | Speech recognition | Whisper Small; optional Sherpa live captions | Tune live conversation and echo handling with real microphones |
 | Voice | Windows SAPI, Flite, Kokoro, Qwen voice cloning or text only; guided reference recording, playback and confirmation | Real authorized voice validation and quality/latency controls |
 | Avatar | Animated robot or optional local talking face; built-in selfie or picture capture | Validate real photos, lip sync and voice/face performance |
@@ -118,7 +118,7 @@ Reference hardware: Windows, NVIDIA RTX 3060 (12 GB VRAM), Intel Core i7-12700.
 | Local talking face with Kokoro | 62 frames/s in a measured test, above 25 frames/s playback target |
 | Automated Windows checks | PR checks, browser integration, installer/recovery and network-blocked local smoke tests |
 
-See [validation and methods](VALIDATION_WINDOWS.md) for test details. Actual performance depends on models, hardware and workload. Real microphones, a person's authorized voice and photo, real remote calls, OBS, and fully offline runs of every optional model remain to be validated. Not all tests use real models.
+See [validation and methods](VALIDATION_WINDOWS.md) for test details. Actual performance depends on models, hardware and workload. Successful remote voice and portrait enrollment on an Android phone has been user-reported; actual clone quality, remote call performance, OBS, and fully offline runs of every optional model still need systematic validation. Not all tests use real models.
 
 ## Privacy and safety
 

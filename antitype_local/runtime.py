@@ -452,9 +452,19 @@ class Conversation:
             piecewise = not self.cfg.voice_needs_whole_gpu
             sharing = self.cfg.face_enabled and self.cfg.voice_provider == "qwen"
 
+            display_cursor = 0
+
             def add_piece(piece: str) -> None:
+                nonlocal display_cursor
                 turn.pieces.append(piece)
-                speech.put((len(turn.pieces) - 1, piece))
+                # The browser slices the original reply, not the cleaned TTS text.
+                # JavaScript string offsets count UTF-16 code units, including emoji.
+                pos = turn.written.find(piece, display_cursor)
+                display_end = None
+                if pos >= 0:
+                    display_cursor = pos + len(piece)
+                    display_end = len(turn.written[:display_cursor].encode("utf-16-le", errors="surrogatepass")) // 2
+                speech.put((len(turn.pieces) - 1, piece, display_end))
 
             def write() -> None:
                 try:
@@ -480,7 +490,7 @@ class Conversation:
             def say() -> None:
                 working = True
                 while (item := speech.get()) is not None:
-                    index, piece = item
+                    index, piece, display_end = item
                     spoken = speakable(piece)
                     if not working or not spoken or turn.cancel.is_set():
                         continue
@@ -489,7 +499,7 @@ class Conversation:
                     begun = time.perf_counter()
                     try:
                         wave = self.voice.synthesize(spoken)
-                        events.put({"type": "audio", "index": index, "text": spoken, "audio": wave})
+                        events.put({"type": "audio", "index": index, "text": spoken, "display_end": display_end, "audio": wave})
                     except Exception as exc:
                         working = False
                         LOG.warning("Voice synthesis failed: %s", type(exc).__name__)

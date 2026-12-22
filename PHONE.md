@@ -76,7 +76,7 @@ Antitype uses a separate loopback-only server on `127.0.0.1:8791`, rejects unexp
 
 ## Validation
 
-Automated tests verify pairing, authentication, the restricted server routes, enrollment code expiry, revocation, device isolation, and authorized media saves. `tests/browser_phone.py` exercises pairing, calling, interruption and hang-up in Chromium using simulated audio, models and a proxy standing in for Tailscale. It offers mobile-size and desktop-size test modes. Real mobile devices, real Tailscale connections, audio quality, mobile-data delay, echo and real microphone behavior still require testing.
+Automated tests verify pairing, authentication, the restricted server routes, enrollment code expiry, revocation, device isolation, and authorized media saves. `tests/browser_phone.py` exercises pairing, calling, interruption and hang-up in Chromium using simulated audio, models and a proxy standing in for Tailscale. It offers mobile-size and desktop-size test modes. A user reported successful Global Connect access and voice/photo enrollment on an Android phone through Tailscale on Dec 22, 2026. Remote-call quality, mobile-data delay, echo and hands-free behavior still require systematic testing. Spoken replies reveal words progressively on the same playback clock as the voice; per-word timing is estimated, not acoustic alignment.
 
 ## What's next
 

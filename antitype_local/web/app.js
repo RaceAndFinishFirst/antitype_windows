@@ -80,12 +80,26 @@
   function stopSpeech(){
     const playback=playing;playing=null;cancelAnimationFrame(mouthFrame);mouthFrame=0;
     if(playback){
+      clearTimeout(playback.finishTimer);
       window.stageLink?.silence();
       for(const source of playback.sources){source.onended=null;try{source.stop();}catch{}try{source.disconnect();}catch{}}
       try{playback.analyser.disconnect();}catch{}
     }
     window.localAvatar?.setMouth?.(0);window.localFace?.stop?.();$('stop').disabled=!busy;
     if(!busy&&!recording)idle();controls();
+  }
+  function playbackClock(){return audioContext?audioContext.currentTime-(audioContext.outputLatency||0):0;}
+  function reveal(turn,end){
+    if(end<=turn.visibleEnd)return;
+    turn.visibleEnd=end;
+    turn.answer??=append('assistant','');
+    turn.answer.textContent=turn.written.slice(0,end);messages.scrollTop=messages.scrollHeight;
+  }
+  function advanceTranscript(turn,now){
+    if(!turn||turn.interrupted)return;
+    let end=turn.visibleEnd;
+    while(turn.cues.length&&turn.cues[0].at<=now)end=Math.max(end,turn.cues.shift().end);
+    reveal(turn,end);
   }
   function startPlayback(context){
     const analyser=context.createAnalyser();
@@ -94,6 +108,9 @@
     const samples=new Float32Array(analyser.fftSize),spectrum=new Uint8Array(analyser.frequencyBinCount);let last=0;
     function animate(now){
       if(playing!==playback||pageLeaving)return;
+      advanceTranscript(active,playbackClock());
+      if(active)finishSpeech(active);
+      if(playing!==playback)return;
       if(!document.hidden&&!window.localAvatar?.prefersReducedMotion?.()&&now-last>=30){
         last=now;
         try{analyser.getFloatTimeDomainData(samples);analyser.getByteFrequencyData(spectrum);window.localAvatar?.setSpeechSamples?.(samples,spectrum,context.sampleRate);}catch{}
@@ -115,8 +132,20 @@
     const playback=playing||startPlayback(context),source=context.createBufferSource();
     source.buffer=decoded;source.connect(playback.analyser);
     source.onended=()=>{playback.sources.delete(source);try{source.disconnect();}catch{}finishSpeech(turn);};
+    // Offsets preserve formatting removed by TTS; do not reveal future chunks.
+    let end=event.display_end;
+    if(!Number.isInteger(end)){
+      const found=turn.written.indexOf(event.text,turn.scheduledEnd);
+      if(found>=0)end=found+event.text.length;
+    }
+    const valid=Number.isInteger(end)&&end>turn.scheduledEnd&&end<=turn.written.length;
+    const cues=valid?window.wordClock?.wordCues(turn.written.slice(turn.scheduledEnd,end),decoded.getChannelData(0),decoded.sampleRate):null;
     const at=Math.max(context.currentTime+.02,playback.until);
     playback.sources.add(source);source.start(at);playback.until=at+decoded.duration;
+    if(cues?.length){
+      for(const cue of cues)turn.cues.push({at:at+cue.at,end:turn.scheduledEnd+cue.end});
+      turn.scheduledEnd=end;
+    }
     window.stageLink?.speech(decoded,at-context.currentTime+(context.outputLatency||0));
     face?.start(()=>context.currentTime-at-(context.outputLatency||0));
     turn.spoken.push({index:event.index,at});
@@ -124,7 +153,16 @@
     $('stop').disabled=false;status('Speaking');
   }
   function finishSpeech(turn){
-    if(active===turn&&turn.done&&!turn.decoding&&playing&&!playing.sources.size)stopSpeech();
+    if(active!==turn||turn.interrupted||!turn.done||turn.decoding||playing?.sources.size)return;
+    // onended can precede the physical audio output. Wait for that clock, also
+    // in background tabs where requestAnimationFrame may be suspended.
+    if(playing&&playbackClock()<playing.until){
+      clearTimeout(playing.finishTimer);
+      playing.finishTimer=setTimeout(()=>finishSpeech(turn),Math.max(20,(playing.until-playbackClock())*1000));
+      return;
+    }
+    reveal(turn,turn.written.length); // punctuation, or a text/voice failure fallback
+    if(playing)stopSpeech();
   }
   // How many pieces of the reply had started playing. The server keeps only those in history.
   function heardPieces(turn){
@@ -134,13 +172,13 @@
   // Stop the current reply at once, here and on the server. discard also drops
   // the question, for when the user was still talking.
   function interrupt({discard=false}={}){
-    const turn=active;active=null;
+    const turn=active;if(turn)advanceTranscript(turn,playbackClock());active=null;
     if(!turn||(turn.done&&!playing&&!turn.decoding))return;
     const body={turn_id:turn.id,discard};if(turn.speak)body.heard=heardPieces(turn);
     turn.interrupted=true;window.stageLink?.interrupted();
     if(busy){busy=false;hideActivity();}
     stopSpeech();
-    if(discard){turn.question?.remove();turn.answer?.remove();}else turn.answer?.classList.add('interrupted');
+    if(discard){turn.question?.remove();turn.answer?.remove();}else{if(turn.written&&!turn.answer)turn.answer=append('assistant','');turn.answer?.classList.add('interrupted');}
     // The next turn waits for this, so that the server never sees them out of order.
     pendingInterrupt=api('/api/interrupt',body).catch(()=>{}).then(()=>turn.controller.abort());
     controls();
@@ -187,14 +225,14 @@
       turn.accepted=true;controls();if(!recording)hideCaption();
       if(body.recording)turn.question=append('user',event.text);
     }else if(event.type==='text'){
-      turn.answer??=append('assistant','');turn.answer.textContent+=event.delta;messages.scrollTop=messages.scrollHeight;
+      turn.written+=event.delta;if(!turn.speak)reveal(turn,turn.written.length);
     }else if(event.type==='audio'){
       turn.decoding++;
       turn.queue=turn.queue.then(()=>playChunk(turn,event))
         .catch(err=>{if(!turn.interrupted)warn('Reply ready; audio playback failed: '+err.message);})
         .then(()=>{turn.decoding--;finishSpeech(turn);});
     }else if(event.type==='warning'){
-      warn(event.text);if(!turn.spoken.length&&!turn.decoding)turn.speak=false;
+      warn(event.text);if(!turn.spoken.length&&!turn.decoding){turn.speak=false;reveal(turn,turn.written.length);}
     }else if(event.type==='error')throw new Error(event.error);
     else if(event.type==='done'){turn.done=true;turn.timing=event.timing;}
   }
@@ -210,7 +248,7 @@
     if(busy)return;
     interrupt();stopSpeech();
     const mine={id:createRecordingId()||'turn-'+Date.now(),controller:new AbortController(),speak:$('speak').checked,utterance,
-      startedAt:performance.now(),queue:Promise.resolve(),decoding:0,spoken:[],accepted:false,done:false,interrupted:false};
+      startedAt:performance.now(),queue:Promise.resolve(),decoding:0,spoken:[],written:'',visibleEnd:0,scheduledEnd:0,cues:[],accepted:false,done:false,interrupted:false};
     active=mine;busy=true;controls();warn(null);
     showActivity(body.recording?'Transcribing speech':'Preparing request');status(body.recording?'Transcribing / thinking':'Thinking');$('timing').textContent='';
     if(body.message)mine.question=append('user',body.message);

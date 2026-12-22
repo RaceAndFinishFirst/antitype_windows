@@ -18,6 +18,8 @@ Keep the folder where it is afterwards. The desktop shortcut and Python environm
 
 Double-click **Antitype** on the desktop or in the Start menu. The page opens in your browser when it is ready, and a small robot icon sits near the clock. Windows may hide it behind the **^** arrow.
 
+With speech enabled, reply words appear progressively with the audio playback, on both the Windows dashboard and Global Connect. Timing is estimated from each audio chunk; exact word boundaries may vary. Text-only replies still stream immediately. Stopping a reply stops the word reveal too.
+
 The robot's eyes are green when Antitype is running, yellow while it starts, grey when stopped and red after a problem. Right-click it for:
 
 - **Open Antitype**, **Stop** and **Start**

@@ -40,8 +40,8 @@ class RealSpeech(WholeAppTest):
         self.page.locator("#hands-free").check()
         # The first question also waits for Whisper to load.
         expect(self.page.locator(".message.user")).to_contain_text("capital of France", ignore_case=True, timeout=90000)
-        self.expect_messages("assistant", ["".join(self.ollama.reply)])
         self.expect_state("Speaking", 60)
+        self.expect_messages("assistant", ["".join(self.ollama.reply)], 60)
         self.expect_state("Listening", 60)
         expect(self.page.locator("#warning")).to_be_hidden()
         wait_until(lambda: len(self.sounds()) * 0.025 > 2, "at least two seconds of speech", 5)

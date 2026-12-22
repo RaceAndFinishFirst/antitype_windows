@@ -6,6 +6,7 @@ const vm = require('node:vm');
 
 const app = readFileSync(join(__dirname,'..','antitype_local','web','app.js'),'utf8');
 const vad = readFileSync(join(__dirname,'..','antitype_local','web','vad.js'),'utf8');
+const wordClock = readFileSync(join(__dirname,'..','antitype_local','web','word-clock.js'),'utf8');
 const drain = async () => {for(let i=0;i<5;i++)await new Promise(resolve => setImmediate(resolve));};
 const response = (status, body) => ({ok:status>=200&&status<300,status,json:async()=>body});
 const timing = {stt_ms:1,brain_ms:2,voice_ms:0,first_text_ms:2,first_audio_ms:null,total_ms:3};
@@ -36,7 +37,7 @@ async function harness({ partial, final=finalResponse, maxSeconds=25, rate=16000
     constructor(){this.sampleRate=rate;this.state='running';this.destination={};this.audioWorklet={addModule:async()=>{}};}
     get currentTime(){return clock;}
     createMediaStreamSource(){return connection();}
-    async decodeAudioData(){return {duration:1};}
+    async decodeAudioData(){return {duration:1,sampleRate:rate,getChannelData:()=>new Float32Array(rate).fill(.1)};}
     createBufferSource(){source={onended:null,stopped:false,disconnected:false,connect(){},start(at){this.at=at;},stop(){this.stopped=true;},disconnect(){this.disconnected=true;}};sources.push(source);return source;}
     createAnalyser(){analyser={fftSize:0,frequencyBinCount:512,connect(){},disconnected:false,disconnect(){this.disconnected=true;},getFloatTimeDomainData(samples){samples.fill(.1);},getByteFrequencyData(spectrum){spectrum.fill(100);}};return analyser;}
   }
@@ -68,7 +69,7 @@ async function harness({ partial, final=finalResponse, maxSeconds=25, rate=16000
     navigator:{mediaDevices:{getUserMedia:async()=>{streamRequests++;return {getTracks:()=>[track]};}}},
     setTimeout:(fn,ms)=>{const id=nextTimer++;timers.set(id,{fn,ms});return id;},
     clearTimeout:id=>timers.delete(id),setInterval:()=>0,clearInterval(){}});
-  vm.runInContext(vad,context);vm.runInContext(app,context);
+  vm.runInContext(vad,context);vm.runInContext(wordClock,context);vm.runInContext(app,context);
   await drain();
   const runTimer=async ms=>{
     const next=[...timers].find(([,timer])=>timer.ms===ms);
@@ -289,7 +290,7 @@ test('avatar receives listening samples and playback spectral samples, then stop
   assert.equal(h.frames.size,0);assert.equal(h.avatarEvents.at(-1),'idle');
 });
 
-const audio=index=>({type:'audio',index,audio_b64:'AA=='});
+const audio=(index,end)=>({type:'audio',index,display_end:end,audio_b64:'AA=='});
 async function type(h,text){h.element('message').value=text;const sent=h.element('composer').events.get('submit')({preventDefault(){}});await drain();return sent;}
 
 test('spoken pieces play back to back while the answer is still being written',async()=>{
@@ -297,16 +298,24 @@ test('spoken pieces play back to back while the answer is still being written',a
   h.element('speak').checked=true;
   void type(h,'Hello');await drain();
   await reply.send({type:'transcript',text:'Hello'});
-  await reply.send({type:'text',delta:'One.'});await reply.send(audio(0));
+  await reply.send({type:'text',delta:'One two.'});await reply.send(audio(0,8));
   assert.equal(h.element('state').textContent,'Speaking');
   assert.equal(h.sources.length,1);
-  await reply.send({type:'text',delta:' Two.'});await reply.send(audio(1));
+  await reply.send({type:'text',delta:' Three four.'});await reply.send(audio(1,20));
   assert.ok(Math.abs(h.sources[1].at-h.sources[0].at-1)<1e-9,'the second piece starts when the first ends');
-  assert.equal(h.element('messages').children[1].textContent,'One. Two.');
-  h.sources[0].onended();h.sources[1].onended();
+  assert.equal(h.element('messages').children.length,1,'text waits for audible playback');
+  h.advance(.03);h.tickFrame(30);
+  assert.equal(h.element('messages').children[1].textContent,'One');
+  h.advance(.6);h.tickFrame(630);
+  assert.equal(h.element('messages').children[1].textContent,'One two.');
+  h.advance(.4);h.tickFrame(1030);
+  assert.equal(h.element('messages').children[1].textContent,'One two. Three');
+  h.sources[0].onended();
+  h.advance(1);h.tickFrame(2030);h.sources[1].onended();
   assert.equal(h.analyser.disconnected,false,'a gap between pieces does not end the reply');
-  await reply.send({type:'done',reply:'One. Two.',timing});await reply.end();
+  await reply.send({type:'done',reply:'One two. Three four.',timing});await reply.end();
   assert.equal(h.analyser.disconnected,true);assert.equal(h.element('state').textContent,'Ready');
+  assert.equal(h.element('messages').children[1].textContent,'One two. Three four.');
   assert.match(h.element('timing').textContent,/Voice started after/);
   assert.equal(h.interrupts().length,0);
 });
@@ -316,10 +325,14 @@ test('Interrupt silences the reply, reports what was heard, and ignores late eve
   h.element('speak').checked=true;
   void type(h,'Hello');await drain();
   await reply.send({type:'transcript',text:'Hello'});await reply.send({type:'text',delta:'One. Two. Three.'});
-  for(const i of [0,1,2])await reply.send(audio(i));
+  for(const [i,end] of [[0,4],[1,9],[2,16]])await reply.send(audio(i,end));
   h.advance(1.5);
   h.element('stop').events.get('click')();await drain();
   assert.ok(h.sources.every(source=>source.stopped));
+  assert.equal(h.element('messages').children[1].textContent,'One. Two.');
+  h.advance(4);h.tickFrame(5500);
+  await reply.send({type:'text',delta:' Never spoken.'});await reply.end();
+  assert.equal(h.element('messages').children[1].textContent,'One. Two.');
   assert.deepEqual(h.interrupts().map(b=>[b.heard,b.discard]),[[2,false]]);
   assert.equal(h.interrupts()[0].turn_id,h.turns()[0].body.turn_id);
   assert.equal(h.element('state').textContent,'Ready');assert.equal(h.element('send').disabled,false);

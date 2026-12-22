@@ -8,7 +8,7 @@ Antitype has a page made for the camera: `http://127.0.0.1:8790/stage`. It shows
 
 | Part of the original demo | On Windows now |
 |---|---|
-| Clone in a hologram, reacting live | Ready to try. The robot works now. The lifelike face needs its [speed test](FACE_LOCAL.md) first. |
+| Clone in a hologram, reacting live | Ready to try. The robot works now. The [lifelike face](FACE_LOCAL.md) is fast enough on the RTX 3060, but needs your photo. |
 | Calling it from your phone | Built, not yet tried on a real iPhone. See [PHONE.md](PHONE.md). |
 | Your own voice | Needs your recording and a test. See [LOCAL.md](LOCAL.md). Kokoro works meanwhile. |
 | Clone using the computer by itself | Not ready to film. Show its written conversation in the small window instead. |

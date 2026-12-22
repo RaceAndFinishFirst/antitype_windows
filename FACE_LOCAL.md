@@ -2,7 +2,9 @@
 
 `-Face` replaces the animated robot with a talking face made from one photo. It runs on the NVIDIA GPU of the same PC. Antitype sends no photo, audio or video off the computer. The robot stays the fallback: it is shown while the face loads, if the face is not installed, and if rendering fails.
 
-**Status:** tested with stand-in frames, and the real model has rendered a sample on a CPU, far slower than real time. It has **not** run on an NVIDIA GPU or on Windows yet, so its speed on the RTX 3060 is still unknown.
+**Status:** works on Windows 11 with an RTX 3060 (12 GB). It renders about 62 frames per second and needs 25. In typed conversations with Kokoro, no frame reached the page late, and the face added about 0.3 seconds before the voice started. It used about 0.9 GB of video memory. [VALIDATION_WINDOWS.md](VALIDATION_WINDOWS.md#lifelike-face-real-model-on-the-rtx-3060) has the measurements.
+
+Not tried yet: a real person's photo, judging the lip sync by eye and ear, and the face together with the cloned voice.
 
 ## Install and run
 
@@ -40,7 +42,7 @@ Settings are in the `[face]` section of `antitype-local.toml`: `enabled`, `photo
 
 ## Why this model
 
-Checked in December 2026. The speeds are the projects' own, not ours.
+Checked in December 2026. The published speeds are the projects' own. We measured only talkinghead: 62 fps on an RTX 3060.
 
 | Model | Published speed | Head motion from one photo | License |
 |---|---|---|---|

@@ -121,8 +121,8 @@ class Conversation:
             with self._preload_lock:
                 if self._preload_info["state"] != "disabled":
                     return False
-                if self.cfg.voice_provider == "qwen" or self.cfg.keep_alive == 0:
-                    self._preload_info.update(state="skipped", reason=("CUDA voice cloning requires free VRAM." if self.cfg.voice_provider == "qwen" else "Model retention is disabled."))
+                if self.cfg.voice_needs_whole_gpu or self.cfg.keep_alive == 0:
+                    self._preload_info.update(state="skipped", reason=("Voice cloning is set to use the GPU alone (release_after_turn)." if self.cfg.voice_needs_whole_gpu else "Model retention is disabled."))
                     return False
                 self._preload_started = time.perf_counter()
                 self._preload_info.update(state="loading")
@@ -142,7 +142,7 @@ class Conversation:
             self.lock.release()
 
     def _warm_speech(self) -> None:
-        """Load the CPU speech models too, so the first spoken turn is not a cold one."""
+        """Load the speech models too, so the first spoken turn is not a cold one."""
         for provider in (self.stt, self.voice):
             warm = getattr(provider, "warm", None)
             if warm is None:
@@ -448,8 +448,8 @@ class Conversation:
             events: Queue = Queue()
             speech: Queue = Queue()
             speaking = speak and self.voice is not None
-            # Cloning needs the GPU to itself, so it waits for the whole answer.
-            piecewise = self.cfg.voice_provider != "qwen"
+            # A voice that needs the GPU to itself waits for the whole answer.
+            piecewise = not self.cfg.voice_needs_whole_gpu
 
             def add_piece(piece: str) -> None:
                 turn.pieces.append(piece)

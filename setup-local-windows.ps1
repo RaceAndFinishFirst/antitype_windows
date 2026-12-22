@@ -22,6 +22,8 @@ Invoke-Checked -Exe $py -Arguments @('-c',$pythonCheck)
 # The .lock.txt files list exact versions and hashes; pip refuses anything that differs.
 if ($WithQwen) {
     Invoke-Checked -Exe $py -Arguments @('-m','pip','install','torch==2.8.0','torchaudio==2.8.0','--index-url','https://download.pytorch.org/whl/cu128')
+    # The older qwen-tts package shares its folder with the current one, so it has to go first.
+    Invoke-Checked -Exe $py -Arguments @('-m','pip','uninstall','-y','qwen-tts')
     Invoke-Checked -Exe $py -Arguments @('-m','pip','install','--require-hashes','-r','requirements-local-qwen.lock.txt')
     Invoke-Checked -Exe $py -Arguments @('-m','antitype_local','gpu-check')
 } elseif (-not ($TextOnly -or $OptionalOnly)) {
@@ -64,6 +66,6 @@ if ($TextOnly) {
 } else {
     Write-Host 'Start Antitype with: powershell -NoProfile -ExecutionPolicy Bypass -File .\start-local.ps1'
 }
-Write-Host 'For Qwen cloning, add data\voice_ref.wav and voice_ref.txt; launch start-local.ps1 -Voice qwen.'
+Write-Host 'For Qwen cloning, save voice_ref.wav and voice_ref.txt in %LOCALAPPDATA%\Antitype; launch start-local.ps1 -Voice qwen.'
 if ($WithKokoro) { Write-Host 'Kokoro voice: run .venv-local\Scripts\python.exe -m antitype_local test-voice --provider kokoro, then launch start-local.ps1 -Voice kokoro -Preload.' }
 if ($WithSherpa) { Write-Host 'Sherpa streaming previews: launch start-local.ps1 -Preview sherpa; final transcripts still use English Whisper.' }

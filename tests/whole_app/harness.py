@@ -67,7 +67,7 @@ def wait_until(condition, what: str, seconds: float = 15):
 class App:
     """python -m antitype_local serve, in its own process and an empty project folder."""
 
-    def __init__(self, folder: Path, ollama_port: int, *, whisper: Path | None = None):
+    def __init__(self, folder: Path, ollama_port: int, *, voice: str, whisper: Path | None = None):
         self.network_log = folder / "network.txt"
         text = (ROOT / "antitype-local.toml").read_text(encoding="utf-8")
         text = self._set(text, "endpoint", f'"http://127.0.0.1:{ollama_port}"')
@@ -87,7 +87,7 @@ class App:
         # -X utf8: the app prints and logs the same way whatever the console's code page.
         self.process = subprocess.Popen(
             [sys.executable, "-X", "utf8", str(HERE / "run_app.py"), str(self.network_log), *flags, "--",
-             "--config", str(config), "serve", "--voice", "system", "--no-browser"],
+             "--config", str(config), "serve", "--voice", voice, "--no-browser"],
             cwd=folder, env=environment, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8")
         self.output: list[str] = []
         self._reader = threading.Thread(target=lambda: self.output.extend(self.process.stdout), daemon=True)
@@ -118,6 +118,7 @@ class App:
 
 
 class WholeAppTest(unittest.TestCase):
+    voice = "system"
     whisper: Path | None = None  # set to use real speech recognition and the real Windows voice
 
     def open_app(self, microphone: bytes | None = None):
@@ -127,7 +128,7 @@ class WholeAppTest(unittest.TestCase):
         folder = Path(temporary.name).resolve()
         self.ollama = Ollama(MODEL)
         self.addCleanup(self.ollama.stop)
-        self.app = App(folder, self.ollama.server_port, whisper=self.whisper)
+        self.app = App(folder, self.ollama.server_port, voice=self.voice, whisper=self.whisper)
         self.addCleanup(self.app.stop)
 
         arguments = ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", "--mute-audio",

@@ -55,11 +55,11 @@ def main() -> int:
     from antitype_local.__main__ import main as antitype
     if "--real-speech" not in flags:
         import stand_ins
-        from antitype_local.audio import SystemVoice
+        from antitype_local.audio import QwenVoice, SystemVoice
         whisper = ModuleType("faster_whisper")
         whisper.WhisperModel = stand_ins.WhisperModel
         sys.modules["faster_whisper"] = whisper
-        SystemVoice.synthesize = stand_ins.synthesize
+        SystemVoice.synthesize = QwenVoice.synthesize = stand_ins.synthesize
     return antitype(sys.argv[split + 1:])
 
 

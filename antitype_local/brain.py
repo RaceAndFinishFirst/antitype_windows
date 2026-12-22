@@ -110,8 +110,8 @@ class OllamaBrain:
         context/retention settings to avoid reloading on first use. Return the
         reported load duration in milliseconds when Ollama provides it.
         """
-        if self.cfg.voice_provider == "qwen" or self.cfg.keep_alive == 0:
-            raise ValueError("Preload requires model retention and no CUDA voice cloning.")
+        if self.cfg.voice_needs_whole_gpu or self.cfg.keep_alive == 0:
+            raise ValueError("Preload requires model retention, and release_after_turn off when cloning.")
         self.ensure_local_model()
         result = self._request("/api/chat", {"model": self.cfg.model, "messages": [],
             "stream": False, "keep_alive": self.cfg.keep_alive,
@@ -122,9 +122,9 @@ class OllamaBrain:
         return round(duration / 1_000_000) if type(duration) is int and duration >= 0 else None
 
     def _chat_payload(self, messages: list[dict[str, str]], *, stream: bool) -> dict:
-        # SAPI and Flite are CPU-only. Retain the LLM briefly for natural follow-ups,
-        # but always release it before CUDA Qwen voice cloning.
-        keep_alive = 0 if self.cfg.voice_provider == "qwen" else self.cfg.keep_alive
+        # Retain the LLM briefly for natural follow-ups, unless the cloned voice
+        # is set to have the GPU to itself.
+        keep_alive = 0 if self.cfg.voice_needs_whole_gpu else self.cfg.keep_alive
         # The tested original Qwen3 template starts a thinking block even when
         # think=False, which can expose raw reasoning in message.content. Request
         # separated thinking instead and allow a bounded additional token budget.

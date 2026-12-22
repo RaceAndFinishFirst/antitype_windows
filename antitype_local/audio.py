@@ -180,21 +180,43 @@ class FliteVoice:
             return audio
 
 
+def find_voice_reference(cfg: LocalConfig) -> tuple[Path, Path] | None:
+    """The recording and its transcript, always from the same place: the private
+    folder first, because the project may be in a folder that syncs to the cloud."""
+    from .face import private_folder
+    private = private_folder(cfg)
+    for recording, transcript in ((private / "voice_ref.wav", private / "voice_ref.txt"),
+                                  (cfg.path(cfg.reference_audio), cfg.path(cfg.reference_transcript))):
+        if recording.is_file() and transcript.is_file():
+            return recording, transcript
+    return None
+
+
 class QwenVoice:
+    """Voice cloning on the GPU. Stays loaded between turns unless release_after_turn is set."""
+
     def __init__(self, cfg: LocalConfig):
         self.cfg, self.model, self.prompt, self.torch = cfg, None, None, None
+        self._lock = threading.Lock()
+
+    def warm(self) -> None:
+        """Load the voice before the first reply needs it."""
+        with self._lock:
+            self._load()
 
     def _load(self) -> None:
         if self.model is not None:
             return
         cfg = self.cfg
         checkpoint = cfg.path(cfg.qwen_path)
-        ref = cfg.path(cfg.reference_audio)
-        transcript_path = cfg.path(cfg.reference_transcript)
         if not (checkpoint / "config.json").is_file():
             raise RuntimeError("Local Qwen TTS weights missing. Run prefetch --qwen first.")
-        if not ref.is_file() or not transcript_path.is_file():
-            raise RuntimeError("Provide your authorized voice_ref.wav and exact voice_ref.txt transcript in data/.")
+        reference = find_voice_reference(cfg)
+        if reference is None:
+            from .face import private_folder
+            raise RuntimeError("Save your authorized recording as voice_ref.wav and its exact words as voice_ref.txt, "
+                               f"both in {private_folder(cfg)}.")
+        ref, transcript_path = reference
         if ref.stat().st_size > 4_000_000 or transcript_path.stat().st_size > 4000:
             raise ValueError("Reference audio or transcript exceeds its limit.")
         pcm, rate = read_wav(ref.read_bytes(), 30, force_16k=False)
@@ -215,14 +237,23 @@ class QwenVoice:
                 time.sleep(1)
         self.torch = torch
         import numpy as np
-        from qwen_tts import Qwen3TTSModel
+        from faster_qwen3_tts import FasterQwen3TTS
         dtype = torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
-        model = Qwen3TTSModel.from_pretrained(str(checkpoint), device_map="cuda:0", dtype=dtype, attn_implementation="sdpa")
+        model = FasterQwen3TTS.from_pretrained(str(checkpoint), device="cuda:0", dtype=dtype, attn_implementation="sdpa",
+                                               local_files_only=True)
         audio = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
-        prompt = model.create_voice_clone_prompt(ref_audio=(audio, rate), ref_text=ref_text, x_vector_only_mode=False)
+        # A pause after the recording keeps its last sound out of the reply.
+        audio = np.concatenate([audio, np.zeros(rate // 2, dtype=np.float32)])
+        with torch.inference_mode():
+            prompt = model.model.create_voice_clone_prompt(ref_audio=(audio, rate), ref_text=ref_text, x_vector_only_mode=False)
+        model.warmup()
         self.model, self.prompt = model, prompt
 
     def synthesize(self, text: str) -> bytes:
+        with self._lock:
+            return self._synthesize(text)
+
+    def _synthesize(self, text: str) -> bytes:
         import numpy as np
         try:
             self._load()

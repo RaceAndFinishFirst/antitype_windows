@@ -52,6 +52,20 @@ TASKS = {
 }
 
 
+def minimize_consoles():
+    """Consoles are blocked apps, so they would black out much of the screen."""
+    import ctypes
+    from ctypes import wintypes
+    user32 = ctypes.WinDLL("user32")
+    user32.FindWindowExW.restype = wintypes.HWND
+    user32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR]
+    user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    for kind in ("ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS"):
+        window = None
+        while window := user32.FindWindowExW(None, window, kind, None):
+            user32.ShowWindow(window, 6)
+
+
 def notepad_text():
     import ctypes
     from ctypes import wintypes
@@ -86,22 +100,23 @@ def main():
     desktop = WindowsDesktopController(blocked_apps=list(cfg.hands_blocked_apps), killswitch=switch)
     if not switch.start():
         raise SystemExit("Could not arm the emergency stop.")
+    minimize_consoles()
     results = []
     with tempfile.TemporaryDirectory() as folder:
         for name, (task, check) in TASKS.items():
             for attempt in range(args.repeat):
                 out = Path(folder) / f"{len(results)}.json"
-                process = subprocess.Popen([sys.executable, "-c", FORM, str(out)]) if check else None
+                process = subprocess.Popen([sys.executable, "-c", FORM, str(out)])
                 time.sleep(3)
                 print(f"\n== {name}", flush=True)
                 run = LocalHands(cfg, desktop, approve=None, timeout=args.timeout, report=lambda line: print(line, flush=True)).run(task)
                 time.sleep(0.5)
-                if process:
+                if check:
                     passed = bool(check(json.loads(out.read_text(encoding="utf-8"))))
-                    process.kill()
                 else:
                     passed = (notepad_text() or "").strip() == NOTEPAD_TEXT
                     subprocess.run(["taskkill", "/f", "/im", "notepad.exe"], capture_output=True)
+                process.kill()
                 results.append({"task": name, "passed": passed, "model_said": run.status, "steps": run.steps, "seconds_per_decision": run.seconds_per_decision})
                 print(json.dumps(results[-1]), run.detail, flush=True)
     switch.stop()

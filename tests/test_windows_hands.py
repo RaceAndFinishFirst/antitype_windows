@@ -268,6 +268,13 @@ class LiveDesktopTests(unittest.TestCase):
         """Screen pixels to screenshot pixels."""
         return (round(x * self.desktop._cap_w / self.desktop._screen_w), round(y * self.desktop._cap_h / self.desktop._screen_h))
 
+    def close_start_menu(self):
+        import ctypes
+        if rules.normalize_app(self.desktop.active_app()) in rules.LAUNCHER_APPS:
+            for flag in (0, 2):
+                ctypes.windll.user32.keybd_event(0x1B, 0, flag, 0)
+            time.sleep(1)
+
     def press_stop(self):
         import ctypes
         for flag in (0, 2):
@@ -399,6 +406,7 @@ class LiveDesktopTests(unittest.TestCase):
     def test_start_menu_opens_apps_but_takes_no_commands(self):
         self.open_target()
         self.desktop.hotkey(["win"])
+        self.addCleanup(self.close_start_menu)
         time.sleep(2)
         self.assertIn(rules.normalize_app(self.desktop.active_app()), rules.LAUNCHER_APPS)
         for action in (lambda: self.desktop.type_text("notepad -x"), lambda: self.desktop.type_text("cmd"),

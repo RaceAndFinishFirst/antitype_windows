@@ -34,7 +34,7 @@ Each stage does a little more than the one before. Close anything private first.
    powershell -NoProfile -ExecutionPolicy Bypass -File .\start-hands.ps1 -Task "Open Notepad" -DryRun
    ```
 
-4. **Let it act, one approved step at a time.** Leave out `-DryRun`. Click the window you want it to use during the five-second countdown, because the terminal you started it from is a blocked app.
+4. **Let it act, one approved step at a time.** Leave out `-DryRun`. During the five-second countdown, minimize the terminal and click the window you want it to use. The terminal is a blocked app, so it would hide part of the screen.
 
 To turn it off again, set `enabled = false`.
 

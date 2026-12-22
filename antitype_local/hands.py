@@ -12,6 +12,7 @@ import json
 import time
 
 from antitype.hands.errors import BlockedAppError, DesktopHaltedError
+from antitype.hands.windows_rules import LAUNCHER_APPS, normalize_app
 from .brain import OllamaBrain
 from .config import LocalConfig
 
@@ -129,9 +130,16 @@ class LocalHands:
         self.desktop.hotkey(["win"])
         time.sleep(1.5)
         self.desktop.type_text(name.strip())
-        time.sleep(2.0)
-        self.desktop.hotkey(["enter"])
-        time.sleep(2.0)
+        time.sleep(3.0)
+        # The first search after signing in can be slow, so give Enter a second chance.
+        for _ in range(2):
+            self.desktop.hotkey(["enter"])
+            for _ in range(10):
+                time.sleep(0.5)
+                if normalize_app(self.desktop.target_window()[1]) not in LAUNCHER_APPS:
+                    return
+        self.desktop.hotkey(["escape"])
+        raise ValueError(f"No app opened for {name!r}.")
 
     def _perform(self, step: Step) -> None:
         x, y = self._position(step)
@@ -235,7 +243,7 @@ def run_command(cfg: LocalConfig, *, task: str | None, auto: bool, dry_run: bool
     if not switch.start():
         raise RuntimeError(f"Could not arm the {STOP_KEYS} emergency stop, so nothing was started.")
     try:
-        print(f"Emergency stop: {STOP_KEYS}. Click the window you want to use; starting in 5 seconds.", flush=True)
+        print(f"Emergency stop: {STOP_KEYS}. Minimize this window and click the one to use; starting in 5 seconds.", flush=True)
         for _ in range(50):
             if desktop.is_halted:
                 print("Emergency stop works. Nothing was done.")

@@ -176,8 +176,8 @@ def main(argv=None):
             print(f"{output}: {seconds:.2f}s audio, {elapsed:.2f}s generation; RTF {elapsed/seconds:.2f}")
         elif args.command == "face-check":
             import time
-            from .face import run_check
-            return run_check(cfg, args.out or Path(f"data/face-check-{time.time_ns()}.mp4"), args.wav)
+            from .face import private_folder, run_check
+            return run_check(cfg, args.out or private_folder(cfg) / f"face-check-{time.time_ns()}.mp4", args.wav)
         elif args.command == "serve":
             cfg = replace(cfg, voice_provider=args.voice or cfg.voice_provider, model=args.model or cfg.model,
                           preview_provider=args.preview or cfg.preview_provider,

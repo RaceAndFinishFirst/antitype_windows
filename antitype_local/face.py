@@ -29,6 +29,18 @@ def face_python(cfg: LocalConfig) -> Path:
     return folder / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
+def private_folder(cfg: LocalConfig) -> Path:
+    """Where pictures of the user belong: outside the project, which OneDrive may copy to the cloud."""
+    local = os.environ.get("LOCALAPPDATA")
+    return Path(local) / "Antitype" if local else cfg.path("data")
+
+
+def find_photo(cfg: LocalConfig) -> Path | None:
+    """The private photo outside the project folder first, then the project's own, or None."""
+    places = (private_folder(cfg) / "face.jpg", cfg.path(cfg.face_photo))
+    return next((path for path in places if path.is_file()), None)
+
+
 def face_command(cfg: LocalConfig, *extra: str) -> list[str]:
     python = face_python(cfg)
     if not python.is_file():
@@ -37,8 +49,8 @@ def face_command(cfg: LocalConfig, *extra: str) -> list[str]:
         raise RuntimeError("The lifelike face models are missing. Run setup-face-windows.ps1.")
     # -P: this script's folder must not shadow the packages it imports.
     command = [str(python), "-P", "-u", str(WORKER), "--renderer", cfg.face_renderer, "--size", str(cfg.face_size)]
-    photo = cfg.path(cfg.face_photo)
-    if photo.is_file():
+    photo = find_photo(cfg)
+    if photo is not None:
         command += ["--photo", str(photo)]
     return command + list(extra)
 

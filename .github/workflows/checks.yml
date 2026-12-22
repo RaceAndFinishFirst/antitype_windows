@@ -44,8 +44,13 @@ jobs:
         run: python -m compileall -q antitype spikes tests
 
       # test_core.py covers the original macOS app and runs in the macOS job.
+      # The default temp folder has a short 8.3 path (RUNNER~1), which resolves to
+      # a different string and breaks tests that compare paths.
       - name: Python tests
         shell: bash
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: |
           shopt -s nullglob
           modules=()

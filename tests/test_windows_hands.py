@@ -63,8 +63,11 @@ class RuleTests(unittest.TestCase):
             self.assertIsNone(rules.refused_launcher_text(text, dialog=True))
         for text in ("tool -x", "a/b", "a.exe", "PowerShell", "windows powershell", "x\n", " x", "", "a" * 101):
             self.assertIsNotNone(rules.refused_launcher_text(text, dialog=False), text)
-        for text in ("tool -x", "C:\\x", "cmd.exe", "a\nb", "%x%"):
+        for text in ("tool -x", "C:\\x", "cmd.exe", "a\nb", "%x%", "run.bat", "Go.PS1", "a.vbs", "a.py", "a.js.txt", "a" * 99 + "!"):
             self.assertIsNotNone(rules.refused_launcher_text(text, dialog=True), text)
+        started = time.perf_counter()
+        rules.refused_launcher_text("a" * 99 + "!", dialog=True)
+        self.assertLess(time.perf_counter() - started, 0.5)
         for keys, refused in ((["enter"], False), (["win"], False), (["ctrl", "v"], True), (["a"], True), (["backspace"], True), (["shift", "insert"], True)):
             self.assertEqual(rules.refused_launcher_shortcut(*rules.resolve_shortcut(keys)), refused)
 

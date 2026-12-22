@@ -6,11 +6,12 @@ Antitype can take screenshots, move the mouse and type on Windows. **This is off
 
 - **Emergency stop: Ctrl+Alt+Backspace.** It works in any window. A separate small program holds these keys, so the stop does not depend on Antitype itself. If Antitype does not react within two seconds, that program closes it and releases any held key or mouse button. If the stop program is not running, Antitype cannot click, type or take screenshots.
 - **Blocked apps.** Antitype refuses to click or type in them, and paints them black in screenshots. Password managers are listed in the config files, where you can add more. Terminals, consoles, Task Manager, the registry editor, Windows' password and administrator prompts, and the lock screen are always blocked. So is any program whose name Windows won't reveal.
-- **No typed commands.** In the Start menu, File Explorer and file dialogs, Antitype can type a plain name and press a few keys such as Enter and the arrows. It cannot paste, right-click or drag there. This means it can't rename or move files either.
+- **No typed commands.** In the Start menu, File Explorer and file dialogs, Antitype can type a plain name and press a few keys such as Enter and the arrows. It cannot paste, right-click or drag there, or name a script or program file. This means it can't rename or move files either.
 - **Blocked shortcuts.** Win+R, Win+X, Win+L, Win+V and Ctrl+Shift+Esc are never pressed.
 - **Approval.** The local version asks before every step and names the app that will receive it, unless you start it with `-Auto`. If another window comes to the front while you decide, the step is skipped.
 
-These are guard rails, not a sealed box:
+These are guard rails, not a sealed box. An allowed app that can run code itself, or a script already on your PC, can still do harm. Keep the step-by-step approval on, and use `-Auto` only while you watch.
+
 
 - Blocked apps are recognized by program name. A password manager running inside your browser is not recognized, so close it first.
 - A terminal inside another program, such as a code editor, is not recognized either. Add that program to `blocked_apps`, for example `"Code"`.

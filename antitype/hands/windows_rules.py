@@ -41,7 +41,13 @@ LAUNCHER_APPS = frozenset(
 # Standard dialogs. The ones for opening and saving files have an address bar too.
 DIALOG_CLASS = "#32770"
 _PLAIN_NAME = re.compile(r"[^\W_]+(?: [^\W_]+)*")
-_FILE_NAME = re.compile(r"\w+(?:[ .-]?\w+)*")
+_FILE_NAME = re.compile(r"\w+(?:[ .-]\w+)*")
+# Files that run when opened. Saving one would be a way to write a command.
+_RUNNABLE_ENDINGS = frozenset(
+    "appinstaller appref-ms application appx appxbundle bat chm cmd com cpl exe gadget hta inf jar js jse "
+    "lnk msc msi msix msixbundle msp pif ps1 ps1xml psc1 psd1 psm1 py pyc pyw pyz rb reg scf scr sct sh "
+    "url vb vbe vbs ws wsc wsf wsh xll".split()
+)
 
 VK: dict[str, int] = {
     **{c: ord(c.upper()) for c in "abcdefghijklmnopqrstuvwxyz0123456789"},
@@ -127,6 +133,8 @@ def refused_launcher_text(text: str, *, dialog: bool) -> str | None:
         kind = "a plain file name" if dialog else "a plain app name of letters, digits and spaces"
         return f"Only {kind} can be typed here."
     words = {normalize_app(word) for word in re.split(r"[ .-]", text)}
+    if any(part.lower().strip() in _RUNNABLE_ENDINGS for part in text.split(".")[1:]):
+        return "Scripts and programs can't be saved or opened by name."
     if words & {normalize_app(name) for name in COMMAND_APPS}:
         return "That name belongs to a blocked app."
     return None

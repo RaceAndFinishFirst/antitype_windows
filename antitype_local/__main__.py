@@ -13,6 +13,7 @@ import webbrowser
 from .audio import cuda_check, QwenVoice, SystemVoice, FliteVoice, offline_environment, read_wav
 from .brain import OllamaBrain
 from .config import load_config
+from .personal import Personal
 from .runtime import Conversation
 from .server import LocalServer
 
@@ -172,7 +173,7 @@ def main(argv=None):
             cfg = replace(cfg, voice_provider=args.voice or cfg.voice_provider, model=args.model or cfg.model,
                           preview_provider=args.preview or cfg.preview_provider,
                           preload_brain=cfg.preload_brain if args.preload_brain is None else args.preload_brain).validated()
-            with LocalServer(Conversation(cfg)) as server:
+            with LocalServer(Conversation(cfg, personal=Personal(cfg))) as server:
                 server.conversation.start_preload()
                 print(f"Antitype Local: {server.origin}\nNo cloud APIs. Ctrl+C stops the server.", flush=True)
                 if not args.no_browser:

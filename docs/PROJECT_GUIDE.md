@@ -15,6 +15,7 @@ This repository is a public fork of [dominikbraun/antitype](https://github.com/d
 | Speech to text | Whisper Small on the CPU, with optional Sherpa live captions | Whisper Small on the CPU | Whisper on Apple MLX |
 | Voice | Windows voice, Flite, Kokoro, or a Qwen3 clone of your voice | Qwen3 clone of your voice on the GPU | Qwen3 clone of your voice on Apple MLX |
 | Avatar | Animated robot in the browser | Your face, through Anam | Your face, through Anam |
+| Personality and memory | Set on the page, saved in `data/` | `data/persona.md`, no saved memory | `data/persona.md`, no saved memory |
 | Conversation | Turn by turn | Live call through LiveKit | Live call through LiveKit |
 | Computer control | No | No | Yes |
 | Accounts needed | None | LiveKit, Anam and Anthropic | LiveKit, Anam and Anthropic |
@@ -115,7 +116,7 @@ To run the tests yourself on Windows, after the local install:
 
 ```powershell
 $env:PYTHONPATH = 'tests'
-.\.venv-local\Scripts\python.exe -m unittest test_local_runtime test_live_transcription test_preload_runtime test_streaming_integration test_sherpa_preview test_kokoro test_kokoro_isolation test_optional_setup test_windows_profile
+.\.venv-local\Scripts\python.exe -m unittest test_local_runtime test_live_transcription test_preload_runtime test_streaming_integration test_sherpa_preview test_kokoro test_kokoro_isolation test_optional_setup test_personal test_windows_profile
 node --test tests/test_live_captions_web.js tests/test_avatar_web.js
 ```
 
@@ -127,4 +128,4 @@ The code is under Apache 2.0, from the original project. The optional Kokoro set
 
 ## Keep out of the repository
 
-The repository is public. Never commit `.env` files, API keys, voice recordings or their transcripts, photos, or model weights. `.gitignore` already covers `.env`, `data/` and audio files. Also, never run the checks on your own computer as a self-hosted runner, because anyone can open a pull request here.
+The repository is public. Never commit `.env` files, API keys, voice recordings or their transcripts, photos, personality or saved memory files, or model weights. `.gitignore` already covers `.env`, `data/` and audio files. Also, never run the checks on your own computer as a self-hosted runner, because anyone can open a pull request here.

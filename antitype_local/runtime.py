@@ -1,4 +1,4 @@
-"""Serialized, bounded conversation pipeline; all conversation and audio stay in memory."""
+"""Serialized, bounded conversation pipeline. Audio stays in RAM; only Personal saves text."""
 from __future__ import annotations
 
 import logging
@@ -9,6 +9,7 @@ from .config import LocalConfig
 from .audio import WhisperSTT, QwenVoice, SystemVoice, FliteVoice, offline_environment, read_wav
 from .brain import OllamaBrain
 from .kokoro import KokoroVoice
+from .personal import Personal, style_prompt, style_text
 
 LOG = logging.getLogger(__name__)
 PARTIAL_MIN_INTERVAL_SECONDS = 0.5
@@ -25,7 +26,7 @@ class BusyError(RuntimeError):
 
 
 class Conversation:
-    def __init__(self, cfg: LocalConfig, *, brain=None, stt=None, voice=None, preview_stt=None):
+    def __init__(self, cfg: LocalConfig, *, brain=None, stt=None, voice=None, preview_stt=None, personal: Personal | None = None):
         self.cfg = cfg.validated()
         offline_environment()
         self.brain = brain if brain is not None else OllamaBrain(cfg)
@@ -38,6 +39,7 @@ class Conversation:
                 preview_stt = SherpaPreview(cfg.path(cfg.sherpa_path), cfg.max_recording_seconds,
                                              cfg.max_input_chars, num_threads=cfg.sherpa_threads)
             self.preview_stt = preview_stt
+        self.personal = personal
         self.history: list[dict[str, str]] = []
         self.lock = threading.Lock()
         self._progress_lock = threading.Lock()
@@ -191,6 +193,12 @@ class Conversation:
             except (ValueError, RuntimeError, OSError) as exc:
                 LOG.warning("Preview cleanup failed: %s", type(exc).__name__)
 
+    def _messages(self, text: str) -> list[dict[str, str]]:
+        """The prompt for one turn: system prompt, history, and the new user message."""
+        if self.personal is not None:
+            return self.personal.messages(self.history, text)
+        return [{"role":"system", "content": self.cfg.system_prompt}, *self.history, {"role":"user", "content": text}]
+
     def turn(self, *, text: str | None = None, audio: bytes | None = None, speak: bool = True) -> dict:
         if (text is None) == (audio is None):
             raise ValueError("Provide exactly one of message or recording.")
@@ -206,8 +214,7 @@ class Conversation:
             if not isinstance(text, str) or not text.strip() or len(text) > self.cfg.max_input_chars:
                 raise ValueError(f"Enter 1–{self.cfg.max_input_chars} characters.")
             text = text.strip()
-            messages = [{"role":"system", "content": self.cfg.system_prompt}, *self.history,
-                        {"role":"user", "content": text}]
+            messages = self._messages(text)
             started = time.perf_counter()
             preload_wait_ms = 0
             if not self._preload_finished.is_set():
@@ -221,6 +228,8 @@ class Conversation:
             history = self.history + [{"role":"user", "content":text}, {"role":"assistant", "content":answer}]
             n = self.cfg.max_history_turns * 2
             self.history = history[-n:] if n else []
+            if self.personal is not None:
+                self.personal.record(text, answer)
             wave = None
             warning = None
             started = time.perf_counter()
@@ -233,6 +242,20 @@ class Conversation:
                     LOG.warning("Voice synthesis failed: %s", type(exc).__name__)
             return {"transcript": text, "reply": answer, "audio": wave, "warning": warning,
                     "timing": {"stt_ms": stt_ms, "brain_ms": llm_ms, "preload_wait_ms": preload_wait_ms, "voice_ms": round((time.perf_counter()-started)*1000), "total_ms": round((time.perf_counter()-tick)*1000)}}
+        finally:
+            self._set_phase("idle")
+            self.lock.release()
+
+    def draft_style(self, samples: str) -> str:
+        """Describe a writing style from samples, outside the conversation and its history."""
+        messages = style_prompt(samples)
+        if not self.lock.acquire(blocking=False):
+            raise BusyError("Wait for the current turn before drafting a style.")
+        try:
+            if not self._preload_finished.wait(PRELOAD_WAIT_SECONDS):
+                raise BusyError("Local model preload is still running. Please wait and try again.")
+            self._set_phase("thinking")
+            return style_text(self.brain.reply(messages))
         finally:
             self._set_phase("idle")
             self.lock.release()

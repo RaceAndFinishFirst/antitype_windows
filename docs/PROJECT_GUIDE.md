@@ -72,6 +72,11 @@ On a Windows PC with an RTX 3060 (12 GB), using recorded or synthetic speech in 
 - **Sherpa captions:** passed. The first caption appeared after 4.4 seconds, and 2.1 seconds once warmed up. Captions are in capitals without punctuation and can miss a word. Whisper still writes the final text.
 - **Kokoro voices:** the four American voices passed. The British voice, `bf_emma`, failed until its language code was corrected to `en-gb-x-rp`.
 
+On GitHub's Windows machines, on every pull request (see [Checks and merging](#checks-and-merging)):
+
+- **The whole app in Chrome:** typing, recording, spoken replies, interrupting, hands-free, clearing, and recovering from a stopped Ollama, with a stand-in for each model.
+- **Offline:** a spoken conversation with the real Whisper and the real Windows voice, with Windows Firewall blocking the app. Nothing tried to reach beyond the PC. Ollama was a stand-in, and Kokoro, Sherpa and Qwen voice cloning were not part of it.
+
 [VALIDATION_WINDOWS.md](../VALIDATION_WINDOWS.md) has the measurements and how they were taken.
 
 The cloud Windows version has only passed automated tests with stand-ins for the GPU and cloud services. Its one install attempt stopped while downloading the CUDA packages, on a restricted connection.
@@ -83,8 +88,8 @@ Local version:
 - Streaming speech, interruption and hands-free mode with the real models. They pass in a real browser with stand-in models; `tests/benchmark_conversation.py` takes the timings. The timings above are from before this change.
 - A real microphone. The test PC did not have one, and hands-free mode needs tuning with one.
 - Sound through real speakers.
-- Running with the network disconnected.
-- Windows' built-in voices (`-Voice system`), which failed in an early restricted session and have not been retried.
+- Running offline with the real Ollama, Kokoro, Sherpa and Qwen voice cloning. The rest of the app has passed offline.
+- Windows' built-in voices (`-Voice system`) on the test PC, where they failed in an early restricted session. They work on GitHub's Windows machines.
 - Cloning your voice with Qwen3 on the GPU (`-Voice qwen`), including how much video memory it uses.
 
 Cloud Windows version:
@@ -101,6 +106,8 @@ Shared code:
 ## Checks and merging
 
 [`.github/workflows/checks.yml`](../.github/workflows/checks.yml) runs on every pull request and on every push to `main`. It uses GitHub's own Windows machines to compile the Python code and run the Python and web tests. The tests use stand-ins, so they cannot prove that real voices, models or the GPU work. Test those on an RTX 3060 PC and record the results in `VALIDATION_WINDOWS.md`.
+
+[`.github/workflows/whole-app.yml`](../.github/workflows/whole-app.yml) uses the local app the way a person does, in a real Chrome with a simulated microphone and the network blocked. It fails if the app, its helper programs or the page try to contact anything beyond the PC. The tests are in `tests/whole_app/`. If you add a feature that people see or hear, add a test there.
 
 The original app's tests, `tests/test_core.py`, need macOS and are not part of the Windows check. [Pull request #3](https://github.com/RaceAndFinishFirst/antitype_windows/pull/3) adds a Mac check for them.
 
@@ -119,6 +126,15 @@ $env:PYTHONPATH = 'tests'
 .\.venv-local\Scripts\python.exe -m unittest test_local_runtime test_live_transcription test_live_conversation test_preload_runtime test_streaming_integration test_sherpa_preview test_kokoro test_kokoro_isolation test_optional_setup test_windows_profile
 node --test tests/test_live_captions_web.js tests/test_avatar_web.js
 ```
+
+To run the whole-app tests, with Google Chrome installed (they take about two minutes):
+
+```powershell
+.\.venv-local\Scripts\python.exe -m pip install -r tests/whole_app/requirements.txt
+.\.venv-local\Scripts\python.exe -m unittest discover -s tests/whole_app -v
+```
+
+On your own PC these check the app's Python code and the page for outside contact. The firewall check, which also covers native libraries and helper programs, runs only on GitHub.
 
 If you change `pyproject.toml`, run `uv lock` and commit `uv.lock` too, or installing on a Mac with `uv sync --locked` will fail.
 

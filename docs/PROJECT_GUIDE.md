@@ -68,6 +68,7 @@ Then:
 On a Windows PC with an RTX 3060 (12 GB), using recorded or synthetic speech in place of a microphone:
 
 - **Local version, full conversation:** passed. With Kokoro, Sherpa and Qwen3 running together, the spoken reply came 9.8 seconds after recording stopped on the first question, and 6.2 seconds once warmed up.
+- **Browser page:** passed in Chrome running without a visible window. The page loaded without errors, the avatar rendered, and it made no requests to outside sites.
 - **Sherpa captions:** passed. The first caption appeared after 4.4 seconds, and 2.1 seconds once warmed up. Captions are in capitals without punctuation and can miss a word. Whisper still writes the final text.
 - **Kokoro voices:** the four American voices passed. The British voice, `bf_emma`, failed until its language code was corrected to `en-gb-x-rp`.
 

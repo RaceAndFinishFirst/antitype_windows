@@ -124,6 +124,7 @@
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(refresh, 500);
   }).observe($('timing'), {childList: true});
+  window.addEventListener('focus', refresh);  // The phone may have added something.
   // Typing before the saved personality arrives would be overwritten.
   for (const field of FIELDS) $('persona-' + field).disabled = true;
   refresh();

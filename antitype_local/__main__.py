@@ -50,6 +50,8 @@ def main(argv=None):
     serve.add_argument("--model", help="Use an explicitly selected installed local Ollama model for this session")
     serve.add_argument("--face", action="store_true", default=None, help="Show the optional lifelike face instead of the robot")
     serve.add_argument("--no-browser", action="store_true")
+    serve.add_argument("--phone", action="store_true", help="Also allow your own phone, through Tailscale; see PHONE.md")
+    serve.add_argument("--pair-phone", action="store_true", help="Like --phone, and show a code to pair another phone")
     face = sub.add_parser("face-check", help="Render one sample with the lifelike face and report its speed")
     face.add_argument("--wav", type=Path, help="Speech to use instead of the built-in sample")
     face.add_argument("--out", type=Path, help="New MP4 filename (existing files are never overwritten)")
@@ -191,6 +193,9 @@ def main(argv=None):
                 if face is not None:
                     face.start()
                 print(f"Antitype Local: {server.origin}\nNo cloud APIs. Ctrl+C stops the server.", flush=True)
+                if args.phone or args.pair_phone:
+                    from .phone import start_phone
+                    start_phone(server, new_phone=args.pair_phone)
                 if not args.no_browser:
                     webbrowser.open(server.origin)
                 try:

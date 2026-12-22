@@ -62,6 +62,7 @@
     $('retry-voice').disabled=busy||!retryRecording;$('discard-voice').disabled=busy||!retryRecording;
     mic.classList.toggle('recording',!!recording);
     $('mic-label').textContent=handsFree?'Stop listening':recording?.stopping?'Finishing recording':recording?'Stop recording':'Record voice';
+    window.phoneCall?.update?.();
   }
   function append(role,text){messages.querySelector('.intro')?.remove();const item=document.createElement('div');item.className='message '+role;item.textContent=text;messages.append(item);messages.scrollTop=messages.scrollHeight;return item;}
   async function api(route,body,signal){
@@ -70,7 +71,7 @@
     if(!response.ok){const err=new Error(data.error||'Local request failed.');err.status=response.status;throw err;}
     return data;
   }
-  async function ensureAudio(){if(!audioContext||audioContext.state==='closed')audioContext=new AudioContext();if(audioContext.state==='suspended')await audioContext.resume();return audioContext;}
+  async function ensureAudio(){if(!audioContext||audioContext.state==='closed')audioContext=new AudioContext();if(audioContext.state!=='running')await audioContext.resume();return audioContext;}
   // The one place that silences a reply, whether it ended or was interrupted.
   function stopSpeech(){
     const playback=playing;playing=null;cancelAnimationFrame(mouthFrame);mouthFrame=0;

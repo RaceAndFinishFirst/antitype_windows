@@ -113,3 +113,14 @@ Sherpa's processing time excludes about 2 s of model loading; Whisper's includes
 | Kokoro speech | 3.7 s | 1.5 s |
 
 These are single samples, not performance guarantees. Still open: a physical microphone, audible playback through speakers (Chrome was muted), a run with the network disconnected, and Qwen voice cloning.
+
+## Personality and saved memory: real models
+
+Run on 2026-12-22 on the same RTX 3060 PC with `tests/hardware_personality.py`: typed questions, a made-up person, no speech. Each run asks 11 short questions; "Remember that..." gets a fixed reply, so 10 reach the model.
+
+- **Memory passed.** In every run where the model answered, it recalled the saved note ("When is my sister visiting?") and an earlier exchange ("What kind of engine did we say the boat needs?") after being reloaded from disk.
+- **`qwen3:4b` is not reliable for this.** 8 of 30 model answers ended in the generation-limit error, 2 of them in the 10 without a personality.
+- **`qwen3:4b-instruct` gave no errors** in 80 model answers over two rounds, each taking 0.1 to 0.8 s.
+- **`qwen3:4b-instruct` invents details, and this is still open.** Told only "I have a dog called Biscuit", it gave the dog a breed and habits, and brought it up in 23 of 36 replies that did not ask about pets. A listed catchphrase appeared in 18 of 40 replies. A stricter prompt did not fix either.
+
+Commits tested: `edf7c9e` (both models) and `cb03efe` (`qwen3:4b-instruct` only). Later commits moved the files out of the project folder and merged other work, and were checked with automated tests and a stand-in model only.

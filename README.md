@@ -33,7 +33,7 @@ The local profile is the default. A future hybrid configuration can keep sensiti
 | Voice | Windows SAPI, Flite, Kokoro, Qwen voice cloning or text only; guided reference recording, playback and confirmation | Real authorized voice validation and quality/latency controls |
 | Avatar | Animated robot or optional local talking face; built-in selfie or picture capture | Validate real photos, lip sync and voice/face performance |
 | Personality and memory | Private local persona and saved memory | Reduce invented details; improve memory controls and visibility |
-| Global Connect | Paired HTTPS browser calling over private Tailscale | Real-device tests, installable browser experience and optional transport adapters |
+| Global Connect | Paired HTTPS browser calling and authorized clone enrollment over private Tailscale | Real-device tests, installable browser experience and optional transport adapters |
 | Computer control | Experimental, command line, disabled by default; confirmation required | Reliability and safety testing before any broader interaction |
 | Filming | Watch-only stage for OBS | End-to-end OBS and lip-sync validation |
 | Installation | Double-click installer, tray extras and updater | Finish manual tray checks and improve onboarding |
@@ -59,7 +59,7 @@ The local page is at `http://127.0.0.1:8790`.
 - **[Easy start](docs/EASY_START.md)** — installation, tray, updates.
 - **[Local setup](LOCAL.md)** — profiles, settings and troubleshooting.
 - **[Personal voice and face](docs/EASY_START.md#make-it-your-clone)** — guided browser enrollment; see [voice settings](LOCAL.md#2-enable-cuda-voice-cloning) and [face settings](FACE_LOCAL.md) for manual setup.
-- **[Global Connect](PHONE.md)** — use your other devices as a microphone, speaker and avatar display.
+- **[Global Connect](PHONE.md)** — use your other devices for calls, voice sample recording and selfie capture.
 
 ## Modular architecture
 
@@ -102,7 +102,7 @@ See [validation and methods](VALIDATION_WINDOWS.md) for test details. Actual per
 ## Privacy and safety
 
 - The primary profile runs locally, with conversation memory stored outside GitHub.
-- Global Connect is disabled by default. It requires the owner's private Tailscale connection and a device pairing code; it does not expose computer control.
+- Global Connect is disabled by default. It requires the owner's private Tailscale connection and a device pairing code; training requires a separate temporary host-issued code. It does not expose computer control.
 - Experimental desktop control must be explicitly enabled and supervised. Read [HANDS_WINDOWS.md](HANDS_WINDOWS.md).
 - Only use voices and images you own or have permission to use. Never commit photos, recordings, transcripts, private enrollment files, memories, private machine names, model files, credentials or keys.
 - The local page is not a hardened multi-user server; other local programs may access it. The hosted prototype requires separate security and validation before use.

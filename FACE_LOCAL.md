@@ -1,6 +1,6 @@
 # Optional lifelike face
 
-`-Face` replaces the animated robot with a talking face made from one photo. It runs on the NVIDIA GPU of the same PC. Antitype sends no photo, audio or video off the computer. The robot stays the fallback: it is shown while the face loads, if the face is not installed, and if rendering fails.
+`-Face` replaces the animated robot with a talking face made from one photo. It runs on the NVIDIA GPU of the same PC. Face inference runs locally; when using Global Connect, the paired browser receives the animated face and audio over the private connection. The robot stays the fallback: it is shown while the face loads, if the face is not installed, and if rendering fails.
 
 **Status:** works on Windows 11 with an RTX 3060 (12 GB). It renders about 62 frames per second and needs 25. In typed conversations with Kokoro, no frame reached the page late, and the face added about 0.3 seconds before the voice started. It used about 0.9 GB of video memory. [VALIDATION_WINDOWS.md](VALIDATION_WINDOWS.md#lifelike-face-real-model-on-the-rtx-3060) has the measurements.
 
@@ -27,7 +27,7 @@ Setup creates a separate `.venv-face`, so nothing changes in `.venv-local`. It d
 
 ## Use your own face
 
-Click **Set up my clone → Your face** on the local browser page, open the camera and take a selfie (or choose an existing picture), confirm permission and save. Enable Lifelike face in Extras if needed and restart Antitype to load the portrait. See the [setup walkthrough](docs/EASY_START.md#make-it-your-clone).
+Click **Set up my clone → Your face** on the local browser page, open the camera and take a selfie (or choose an existing picture), confirm permission and save. Enable Lifelike face in Extras if needed and restart Antitype to load the portrait. See the [setup walkthrough](docs/EASY_START.md#make-it-your-clone), or use your phone’s camera through [Global Connect training](PHONE.md#train-your-clone-from-another-device).
 
 For manual setup, save a photo as `%LOCALAPPDATA%\Antitype\face.jpg` and restart. Paste `%LOCALAPPDATA%\Antitype` into the File Explorer address bar to open the folder, which setup creates. Use a sharp, front-facing photo with the mouth closed and even light.
 

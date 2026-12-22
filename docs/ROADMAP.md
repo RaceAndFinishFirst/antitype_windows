@@ -15,7 +15,7 @@ Use radio buttons for exclusive provider choices and switches for optional capab
 
 ### Personal enrollment
 
-The local browser includes a modular **Set up my clone** dialog for guided voice reference capture, review and consent, and webcam selfie or photo selection. The optional Qwen and face engines remain independently selectable. Next: validate actual microphones and webcams, add in-app provider readiness and optional engine switching, and improve sample-quality feedback. No enrollment crosses Global Connect or activates cloud providers.
+The local and Global Connect browsers include a modular **Set up my clone** dialog for guided voice reference capture, review and consent, and webcam selfie or photo selection. The optional Qwen and face engines remain independently selectable. Next: validate actual microphones and webcams, add in-app provider readiness and optional engine switching, and improve sample-quality feedback. Global Connect enrollment requires a separate ten-minute, one-device grant from the host; it does not activate cloud providers.
 
 ### Proposed module boundaries
 
@@ -36,7 +36,7 @@ The local browser includes a modular **Set up my clone** dialog for guided voice
 | 3. Unified modular configuration | Planned | Typed provider interfaces, profile presets, readiness/load indicators, settings controls, no automatic cloud activation |
 | 4. Cloud provider adapters | Planned | Evaluate free-tier and paid providers, document data flows/costs, validate opt-in authentication, cancellation and graceful fallback |
 | 5. Global Connect expansion | Planned | Validate cross-device call reliability and echo/interruption; investigate installable browser and self-hosted real-time conferencing if needed |
-| 6. Supervised PC control | Experimental | Independent safety tests, robust confirmation and refusal behavior; keep remote access conversation-only |
+| 6. Supervised PC control | Experimental | Independent safety tests, robust confirmation and refusal behavior; keep computer control unavailable through Global Connect |
 
 ## Architecture decisions
 

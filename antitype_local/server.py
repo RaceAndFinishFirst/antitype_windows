@@ -12,7 +12,7 @@ import socket
 import struct
 import sys
 from urllib.parse import parse_qs, urlsplit
-from . import clone_setup
+from . import clone_setup, remote_enrollment
 from .runtime import Conversation, BusyError
 from .stage import MAX_FRAME_BYTES, StageFullError
 from .telemetry import Telemetry
@@ -56,6 +56,7 @@ class LocalServer(ThreadingHTTPServer):
     def __init__(self, conversation: Conversation, port: int | None = None, face=None):
         self.conversation = conversation
         self.face = face
+        self.enrollment = remote_enrollment.EnrollmentGate()
         self.telemetry = Telemetry(conversation.cfg)
         self.token = secrets.token_urlsafe(32)
         # The stage page gets its own token, which can only watch.
@@ -85,6 +86,27 @@ class Handler(BaseHTTPRequestHandler):
         # Deliberately omit paths/user-supplied text from logs.
         pass
 
+    def _camera_allowed(self):
+        return type(self.server) is LocalServer and urlsplit(self.path).path == "/"
+
+    def _enrollment_info(self):
+        return self.server.enrollment.host_status()
+
+    def _clone_status(self):
+        return clone_setup.snapshot(self.server.conversation.cfg)
+
+    def _clone_save(self, payload):
+        return clone_setup.save(self.server.conversation.cfg, self.path, payload)
+
+    def _enrollment_change(self, payload):
+        if payload:
+            raise ValueError("Unexpected training permission fields.")
+        if self.path == "/api/clone/remote/grant":
+            return self.server.enrollment.grant()
+        if self.path == "/api/clone/remote/revoke":
+            return self.server.enrollment.revoke()
+        raise remote_enrollment.EnrollmentDenied("Only a paired Global Connect device can unlock training.")
+
     def _send_headers(self, code: int, content_type: str, length: int | None) -> None:
         self.send_response(code)
         self.send_header("Content-Type", content_type)
@@ -94,7 +116,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("X-Frame-Options", "DENY")
-        camera = "(self)" if type(self.server) is LocalServer and urlsplit(self.path).path == "/" else "()"
+        camera = "(self)" if self._camera_allowed() else "()"
         self.send_header("Permissions-Policy", f"microphone=(self), camera={camera}, geolocation=()")
         self.send_header("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
         self.end_headers()
@@ -185,11 +207,14 @@ class Handler(BaseHTTPRequestHandler):
             except StageFullError as exc:
                 self._json(409, {"error":str(exc)})
             return
-        if self.path == "/api/clone/status":
+        if self.path in ("/api/clone/status", remote_enrollment.STATUS):
             if self.headers.get_all("Origin", []) not in ([], [self.server.origin]) or not self._valid_token():
                 self._json(403, {"error":"Local request authorization failed."})
                 return
-            self._json(200, clone_setup.snapshot(self.server.conversation.cfg))
+            try:
+                self._json(200, self._enrollment_info() if self.path == remote_enrollment.STATUS else self._clone_status())
+            except remote_enrollment.EnrollmentDenied as exc:
+                self._json(403, {"error":str(exc)})
             return
         if self.path == "/api/personal":
             origins = self.headers.get_all("Origin", [])
@@ -214,7 +239,7 @@ class Handler(BaseHTTPRequestHandler):
         name, content_type = route
         body = (WEB/name).read_bytes()
         if name == "index.html":
-            body = body.replace(b"__LOCAL_TOKEN__", self.server.token.encode("ascii"))
+            body = body.replace(b"__LOCAL_TOKEN__", self.server.token.encode("ascii")).replace(b"__CLONE_SETUP_DIALOG__", (WEB/"clone-setup-dialog.html").read_bytes())
         elif name == "stage.html":
             body = body.replace(b"__STAGE_TOKEN__", self.server.stage_token.encode("ascii"))
         self._send(200, body, content_type)
@@ -289,7 +314,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/stage/frame":
             self._stage_frame()
             return
-        if self.path not in ("/api/stage/report", "/api/turn", "/api/turn/stream", "/api/interrupt", "/api/reset", "/api/partial", "/api/partial/reset", "/api/face/cancel", *PERSONAL_ROUTES, *clone_setup.ROUTES):
+        if self.path not in ("/api/stage/report", "/api/turn", "/api/turn/stream", "/api/interrupt", "/api/reset", "/api/partial", "/api/partial/reset", "/api/face/cancel", *PERSONAL_ROUTES, *clone_setup.ROUTES, *remote_enrollment.HOST_ROUTES, *remote_enrollment.DEVICE_ROUTES):
             self._json(404, {"error":"Not found."})
             return
         if (len(self.headers.get_all("Content-Type", [])) != 1 or
@@ -348,7 +373,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, self.server.conversation.stage.report(payload))
                 return
             if self.path in clone_setup.ROUTES:
-                self._json(200, clone_setup.save(self.server.conversation.cfg, self.path, payload))
+                self._json(200, self._clone_save(payload))
+                return
+            if self.path in remote_enrollment.HOST_ROUTES | remote_enrollment.DEVICE_ROUTES:
+                self._json(200, self._enrollment_change(payload))
                 return
             if self.path in PERSONAL_ROUTES:
                 self._json(200, self._personal(payload))
@@ -383,6 +411,8 @@ class Handler(BaseHTTPRequestHandler):
             result["face_job"] = self.server.face.submit(audio) if audio and self.server.face is not None else None
             result["audio_b64"] = base64.b64encode(audio).decode("ascii") if audio else None
             self._json(200, result)
+        except remote_enrollment.EnrollmentDenied as exc:
+            self._json(403, {"error":str(exc)})
         except BusyError as exc:
             self._json(409, {"error":str(exc)})
         except (ValueError, binascii.Error, UnicodeDecodeError) as exc:

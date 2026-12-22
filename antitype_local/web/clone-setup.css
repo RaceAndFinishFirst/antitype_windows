@@ -30,3 +30,13 @@
 .clone-preview video{transform:scaleX(-1)}
 #clone-photo-file{width:100%;font:inherit;font-size:12px}
 @media(max-width:700px){.clone-grid{grid-template-columns:1fr}#clone-setup{padding:16px}.top-actions{gap:6px}.top-actions .transport{display:none}#clone-setup-open{font-size:12px;padding:8px}}
+.clone-remote{border:1px solid #315a58;background:#11272d;border-radius:14px;padding:14px;margin:0 0 16px}
+.clone-remote h2{font-size:16px;margin:0 0 6px}
+.clone-remote p{color:#b6cbd6;font-size:13px;line-height:1.5;margin:6px 0}
+.clone-remote label{font-size:13px;color:#c8d7e3}
+.clone-code{font-variant-numeric:tabular-nums;letter-spacing:.18em;font-size:26px;font-weight:650;color:#a0e6dd;display:block;padding:4px 0}
+#clone-training-code{font:inherit;font-size:16px;color:inherit;background:#142231;border:1px solid #365266;border-radius:9px;padding:8px;max-width:125px;letter-spacing:.18em}
+.phone .stage-top #clone-setup-open{font-size:12px;padding:7px 8px;white-space:nowrap}
+.phone #clone-setup{max-height:92dvh;width:95vw;overflow:auto}
+.phone #clone-setup .clone-grid{grid-template-columns:1fr}
+@media(max-width:400px){.phone .stage-top{flex-wrap:wrap;gap:6px;justify-content:flex-end}.phone .stage-top .state{margin-right:auto}}

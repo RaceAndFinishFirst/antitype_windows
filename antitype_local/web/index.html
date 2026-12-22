@@ -18,36 +18,4 @@
 <h3>Notes</h3><ul id="memory-notes"></ul>
 <details><summary id="exchange-count">Past conversations</summary><ul id="memory-exchanges"></ul></details>
 <button id="memory-clear" class="quiet" type="button">Erase all saved memory</button></div></div></details></main>
-<dialog id="clone-setup" aria-labelledby="clone-title">
-  <header class="clone-head"><div><h1 id="clone-title">Set up my clone</h1><p>Record a voice sample and add a portrait. Both stay on this PC.</p></div><button id="clone-close" class="quiet" type="button">Close</button></header>
-  <p class="clone-note">Only use your own voice and face or those of a person who has explicitly agreed to be cloned. Antitype uses a short voice reference; it does not train a new model.</p>
-  <div class="clone-grid">
-    <section class="clone-card" aria-labelledby="clone-voice-heading">
-      <div class="clone-card-head"><h2 id="clone-voice-heading">Voice training</h2><span id="clone-voice-saved" class="clone-chip">Checking…</span></div>
-      <p>Read a passage naturally in a quiet room. Aim for 8–12 seconds.</p>
-      <label for="clone-passage">Reading passage</label>
-      <select id="clone-passage"><option value="0">Everyday conversation</option><option value="1">A short story</option><option value="2">Warm welcome</option></select>
-      <label for="clone-transcript">Exact words to read (edit if you say something different)</label>
-      <textarea id="clone-transcript" rows="5" maxlength="1000"></textarea>
-      <div class="clone-meter"><progress id="clone-level" max="1" value="0" aria-label="Microphone audio level"></progress><span id="clone-duration">0.0 s / 15 s</span></div>
-      <div class="clone-buttons"><button id="clone-record" class="primary" type="button">Record voice sample</button><button id="clone-stop" class="quiet" type="button" disabled>Stop</button></div>
-      <audio id="clone-playback" controls hidden aria-label="Listen to your recording"></audio>
-      <label class="clone-consent"><input type="checkbox" id="clone-voice-consent"> I have permission to clone this voice, and the text matches what was spoken.</label>
-      <button id="clone-save-voice" class="primary clone-save" type="button" disabled>Save voice sample</button>
-      <p id="clone-voice-status" class="clone-status" role="status"></p>
-      <p class="clone-next">Use the tray’s Voice menu to select Your cloned voice (Qwen), installing it if needed. Restart Antitype after changing an existing voice sample.</p>
-    </section>
-    <section class="clone-card" aria-labelledby="clone-photo-heading">
-      <div class="clone-card-head"><h2 id="clone-photo-heading">Your face</h2><span id="clone-photo-saved" class="clone-chip">Checking…</span></div>
-      <p>Face the camera in even lighting, keep your mouth closed, and look straight ahead.</p>
-      <div class="clone-preview"><p id="clone-photo-empty">Camera preview or chosen photo</p><video id="clone-camera" autoplay muted playsinline hidden aria-label="Live camera preview"></video><img id="clone-photo-preview" hidden alt="Portrait to use for the animated face"></div>
-      <div class="clone-buttons"><button id="clone-open-camera" class="quiet" type="button">Open camera</button><button id="clone-take-photo" class="primary" type="button" disabled>Take selfie</button><button id="clone-close-camera" class="quiet" type="button" disabled>Stop camera</button></div>
-      <label class="clone-file" for="clone-photo-file">Or choose an existing picture</label><input id="clone-photo-file" type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif">
-      <label class="clone-consent"><input type="checkbox" id="clone-photo-consent"> I have permission to animate this person's face.</label>
-      <button id="clone-save-photo" class="primary clone-save" type="button" disabled>Save portrait</button>
-      <p id="clone-photo-status" class="clone-status" role="status"></p>
-      <p class="clone-next">Enable Lifelike face in the tray’s Extras menu, installing it if needed. Restart Antitype to load a new portrait.</p>
-    </section>
-  </div>
-  <p class="clone-note">Recording and camera preview are not saved until you choose Save. Closing this screen discards unsaved captures. Global Connect does not have access to these setup actions.</p>
-</dialog></body></html>
+__CLONE_SETUP_DIALOG__</body></html>

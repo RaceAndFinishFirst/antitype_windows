@@ -13,11 +13,13 @@ from http.cookies import CookieError, SimpleCookie
 import json
 import os
 from pathlib import Path
+from urllib.parse import urlsplit
 import secrets
 import shutil
 import subprocess
 import threading
 from .server import Handler, LocalServer, STATIC, WEB
+from . import clone_setup, remote_enrollment
 
 # Tailscale Funnel (public internet access) only works on 443, 8443 and 10000,
 # so an address on this port cannot be made public by accident.
@@ -137,6 +139,8 @@ class PhoneServer(LocalServer):
         super().__init__(main.conversation, port, face=main.face)
         self.RequestHandlerClass = PhoneHandler
         self.telemetry = main.telemetry
+        self.enrollment = main.enrollment
+        self.enrollment.connected = True
         self.access, self.pairing = access, pairing
         self.host_value = access.host
         self.origin = f"https://{access.host}"
@@ -160,28 +164,52 @@ class PhoneHandler(Handler):
             return False
         return True
 
-    def _paired(self) -> bool:
+    def _paired_key(self) -> str | None:
         try:
             cookie = SimpleCookie("; ".join(self.headers.get_all("Cookie", []))).get(COOKIE)
         except CookieError:
-            return False
-        return cookie is not None and self.server.pairing.known(cookie.value)
+            return None
+        return cookie.value if cookie is not None and self.server.pairing.known(cookie.value) else None
+
+    def _paired(self) -> bool:
+        return self._paired_key() is not None
+
+    def _camera_allowed(self):
+        return urlsplit(self.path).path == "/" and self._paired()
+
+    def _enrollment_info(self):
+        return self.server.enrollment.device_status(self._paired_key())
+
+    def _clone_status(self):
+        return self.server.enrollment.authorized(self._paired_key(), super()._clone_status)
+
+    def _clone_save(self, payload):
+        parent = super()._clone_save
+        return self.server.enrollment.authorized(self._paired_key(), lambda: parent(payload))
+
+    def _enrollment_change(self, payload):
+        device = self._paired_key()
+        if self.path == "/api/clone/remote/unlock" and set(payload) == {"code"}:
+            return self.server.enrollment.unlock(device, payload["code"])
+        if self.path == "/api/clone/remote/end" and not payload:
+            return self.server.enrollment.end(device)
+        raise ValueError("Unexpected training permission fields.")
 
     def do_GET(self):
         if not self._valid_host():
             return
         paired = self._paired()
-        if self.path == "/":
+        if urlsplit(self.path).path == "/":
             body = (WEB/("phone.html" if paired else "pair.html")).read_bytes()
             if paired:
-                body = body.replace(b"__LOCAL_TOKEN__", self.server.token.encode("ascii"))
+                body = body.replace(b"__LOCAL_TOKEN__", self.server.token.encode("ascii")).replace(b"__CLONE_SETUP_DIALOG__", (WEB/"clone-setup-dialog.html").read_bytes())
             self._send(200, body, "text/html; charset=utf-8")
         elif not paired and self.path not in BEFORE_PAIRING:
             self._json(403, {"error": "Pair this device first."})
         elif self.path in PHONE_STATIC:
             name, content_type = PHONE_STATIC[self.path]
             self._send(200, (WEB/name).read_bytes(), content_type)
-        elif self.path in STATIC or self.path in GET_API or self.path.startswith("/api/face/"):
+        elif self.path in STATIC or self.path in GET_API or self.path in ("/api/clone/status", remote_enrollment.STATUS) or self.path.startswith("/api/face/"):
             super().do_GET()
         else:
             self._json(404, {"error": "Not found."})
@@ -193,7 +221,7 @@ class PhoneHandler(Handler):
             self._pair()
         elif not self._paired():
             self._json(403, {"error": "Pair this device first."})
-        elif self.path in POST_API:
+        elif self.path in POST_API or self.path in clone_setup.ROUTES or self.path in remote_enrollment.DEVICE_ROUTES:
             super().do_POST()
         else:
             self._json(404, {"error": "Not found."})

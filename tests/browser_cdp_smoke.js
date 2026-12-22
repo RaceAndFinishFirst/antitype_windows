@@ -20,7 +20,7 @@ const exe=candidates.find(candidate=>fs.existsSync(candidate));
 if(!exe||typeof WebSocket!=='function')throw Error('Installed Chromium/Edge and Node WebSocket required.');
 const profile=fs.mkdtempSync(path.join(os.tmpdir(),'antitype-smoke-'));
 const token='mock-browser-smoke-token';
-const routes={'/':'index.html','/styles.css':'styles.css','/app.js':'app.js','/avatar.js':'avatar.js','/vad.js':'vad.js','/pcm-worklet.js':'pcm-worklet.js'};
+const routes={'/':'index.html','/styles.css':'styles.css','/app.js':'app.js','/avatar.js':'avatar.js','/vad.js':'vad.js','/pcm-worklet.js':'pcm-worklet.js','/clone-setup.js':'clone-setup.js','/clone-setup.css':'clone-setup.css'};
 const types={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8'};
 const requests=[];
 const server=http.createServer(async(req,res)=>{
@@ -28,7 +28,7 @@ const server=http.createServer(async(req,res)=>{
   const json=(code,body)=>send(code,JSON.stringify(body));
   if(req.method==='GET'){
     if(routes[req.url]){
-      const file=path.join(web,routes[req.url]);let body=fs.readFileSync(file,'utf8');if(req.url==='/')body=body.replace('__LOCAL_TOKEN__',token);
+      const file=path.join(web,routes[req.url]);let body=fs.readFileSync(file,'utf8');if(req.url==='/')body=body.replace('__LOCAL_TOKEN__',token).replace('__CLONE_SETUP_DIALOG__',fs.readFileSync(path.join(web,'clone-setup-dialog.html'),'utf8'));
       return send(200,body,types[path.extname(file)]);
     }
     if(req.url==='/api/status')return json(200,{model:'mock-local',voice:'off',max_input_chars:2000,max_recording_seconds:8,preview_provider:'whisper'});

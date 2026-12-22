@@ -103,7 +103,8 @@ class WhisperSTT:
         audio = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
         if float(np.sqrt(np.mean(audio ** 2))) < 0.003:
             raise ValueError("No audible speech detected.")
-        segments, _ = self.model.transcribe(audio, beam_size=1, vad_filter=True, condition_on_previous_text=False)
+        # Antitype is English-only; skip Whisper's automatic language detection.
+        segments, _ = self.model.transcribe(audio, language="en", task="transcribe", beam_size=1, vad_filter=True, condition_on_previous_text=False)
         words = " ".join(s.text.strip() for s in segments if s.text.strip()).strip()
         if not words:
             raise ValueError("No speech detected. Try again.")
@@ -217,7 +218,7 @@ class QwenVoice:
             chunks = []
             for part in split_text(text[:800], self.cfg.max_chunk_chars):
                 with self.torch.inference_mode():
-                    waves, rate = self.model.generate_voice_clone(text=part, language="Auto", voice_clone_prompt=self.prompt,
+                    waves, rate = self.model.generate_voice_clone(text=part, language="English", voice_clone_prompt=self.prompt,
                                                                    max_new_tokens=self.cfg.max_new_tokens)
                 if rate != 24000 or len(waves) != 1:
                     raise RuntimeError("Unexpected audio from Qwen TTS.")

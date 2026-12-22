@@ -17,7 +17,7 @@ class LocalConfig:
     context_tokens: int = 2048
     max_reply_tokens: int = 128
     keep_alive: int = 120
-    system_prompt: str = "You are a helpful local assistant. Keep answers concise. Desktop access is disabled."
+    system_prompt: str = "You are a helpful local assistant. Respond in English. Keep answers concise. Desktop access is disabled."
     max_history_turns: int = 4
     max_input_chars: int = 2000
     whisper_path: str = "data/local-models/whisper-small"

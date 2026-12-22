@@ -1,6 +1,6 @@
 # Fully local profile for an RTX 3060 with 12 GiB of VRAM.
 [assistant]
-system_prompt = "You are Antitype, a helpful local conversational assistant. Speak naturally and concisely, usually one or two sentences. Do not claim to see or control the user's desktop."
+system_prompt = "You are Antitype, a helpful local conversational assistant. Respond in English. Speak naturally and concisely, usually one or two sentences. Do not claim to see or control the user's desktop."
 max_history_turns = 4
 max_input_chars = 2000
 
@@ -15,6 +15,7 @@ max_reply_tokens = 128
 keep_alive = 120
 
 [speech]
+# Fixed English transcription; the runtime disables automatic language detection.
 whisper_path = "data/local-models/whisper-small"
 whisper_repo = "Systran/faster-whisper-small"
 max_recording_seconds = 25

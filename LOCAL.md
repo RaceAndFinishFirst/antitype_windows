@@ -51,6 +51,8 @@ The dashboard's GPU memory meter samples NVIDIA GPU 0 with `nvidia-smi` (total d
 
 Typed chat, spoken replies, and the procedural avatar do not require a microphone or webcam. A microphone is necessary only to validate physical voice input; high-quality cloning can use a separate authorized reference recording.
 
+Antitype's local profile is English-only: Faster-Whisper is given `language="en"` and `task="transcribe"` explicitly, avoiding automatic language detection. The assistant is instructed to answer in English, Windows SAPI selects an enabled English voice, Flite uses its English voice, and optional Qwen voice cloning requests English synthesis. This uses the existing multilingual Whisper weights without requiring an additional download.
+
 ## 2. Enable CUDA voice cloning
 
 Once the basic system voice works, install matched NVIDIA CUDA 12.8 PyTorch and Qwen packages into the same local environment:

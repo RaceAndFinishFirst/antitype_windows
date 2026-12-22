@@ -10,7 +10,7 @@ from pathlib import Path
 import tempfile
 import threading
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import MagicMock, Mock, patch
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
@@ -33,6 +33,7 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(c.model, "qwen3:4b")
         self.assertEqual(c.keep_alive, 120)
         self.assertEqual(c.voice_provider, "system")
+        self.assertIn("Respond in English",c.system_prompt)
 
     def test_remote_endpoint_rejected(self):
         for url in ("https://ollama.com:443", "http://localhost:11434", "http://127.0.0.1:11434/api", "http://127.0.0.1:11434@evil.com:80"):
@@ -97,6 +98,26 @@ class AudioTests(unittest.TestCase):
             c=replace(cfg(),root=Path(d)); stt=WhisperSTT(c)
             with self.assertRaisesRegex(RuntimeError,"weights missing"):
                 stt.transcribe(pcm_wav(b"\x00\x01"*16000,16000))
+
+    def test_whisper_skips_language_detection_with_fixed_english(self):
+        with tempfile.TemporaryDirectory() as d:
+            c=replace(cfg(),root=Path(d)); path=c.path(c.whisper_path); path.mkdir(parents=True); (path/"model.bin").touch()
+            stt=WhisperSTT(c); stt.model=Mock(); stt.model.transcribe.return_value=([Mock(text="Hello")],Mock())
+            np=MagicMock(); np.sqrt.return_value=0.1
+            with patch.dict("sys.modules",{"numpy":np}):
+                self.assertEqual(stt.transcribe(pcm_wav(b"\x00\x01"*16000,16000)),"Hello")
+            self.assertEqual(stt.model.transcribe.call_args.kwargs["language"],"en")
+            self.assertEqual(stt.model.transcribe.call_args.kwargs["task"],"transcribe")
+
+    def test_qwen_voice_requests_english_without_auto_detection(self):
+        voice=QwenVoice(cfg(release_after_turn=False));voice.model=Mock();voice.torch=MagicMock()
+        voice.model.generate_voice_clone.return_value=([object()],24000)
+        np=MagicMock();samples=np.asarray.return_value.reshape.return_value
+        samples.size=24000;np.isfinite.return_value.all.return_value=True
+        np.clip.return_value.__mul__.return_value.astype.return_value.tobytes.return_value=b"\x00\x01"*24000
+        with patch.dict("sys.modules",{"numpy":np}):
+            self.assertTrue(voice.synthesize("Hello").startswith(b"RIFF"))
+        self.assertEqual(voice.model.generate_voice_clone.call_args.kwargs["language"],"English")
 
     def test_missing_qwen_reference_fails_before_gpu(self):
         with tempfile.TemporaryDirectory() as d:

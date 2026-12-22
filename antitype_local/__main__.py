@@ -199,7 +199,7 @@ def main(argv=None):
                 server.conversation.start_preload()
                 if face is not None:
                     face.start()
-                print(f"Antitype Local: {server.origin}\nNo cloud APIs. Ctrl+C stops the server.", flush=True)
+                print(f"Antitype Local: {server.origin}\nStage for OBS:  {server.origin}/stage\nNo cloud APIs. Ctrl+C stops the server.", flush=True)
                 if args.phone or args.pair_phone:
                     from .phone import start_phone
                     start_phone(server, new_phone=args.pair_phone)

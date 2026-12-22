@@ -1,0 +1,38 @@
+[hidden]{display:none!important}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden}
+body{background:#070c13}
+#stage{position:fixed;inset:0;overflow:hidden;background:radial-gradient(ellipse 60% 55% at 50% 46%,#1d3f4c 0%,#122531 45%,#0a121b 78%)}
+body.transparent,body.transparent #stage{background:transparent}
+#avatar,#hologram{position:absolute;inset:0;width:100%;height:100%;display:block}
+/* The hologram canvas draws the avatar itself, enlarged, so the original is made that big and hidden. */
+body.composited #avatar{opacity:0;width:128%;height:128%}
+
+/* Status display. Sizes follow the frame, so it reads the same at 960 or 1920 wide. */
+#hud{--tone:#8fb3bd;position:absolute;left:4vmin;top:4vmin;display:grid;grid-template-columns:auto auto;align-items:center;column-gap:1.1vmin;row-gap:.5vmin;padding:1.5vmin 2vmin;border-left:.35vmin solid var(--tone);background:rgba(6,14,20,.62);color:#e8f6f8;font-family:Bahnschrift,"Segoe UI",system-ui,sans-serif;font-size:2.4vmin;line-height:1.15;transition:border-color .2s}
+body.no-hud #hud{display:none}
+.hud-dot{width:1.2vmin;height:1.2vmin;border-radius:50%;background:var(--tone);transition:background .2s}
+.hud-name{font-weight:600;letter-spacing:.08em}
+#hud-state{grid-column:2;color:var(--tone);font-size:2vmin;letter-spacing:.06em;min-width:13ch}
+.hud-level{grid-column:1/-1;height:.35vmin;background:rgba(255,255,255,.14)}
+.hud-level i{display:block;height:100%;background:var(--tone);transform:scaleX(0);transform-origin:left}
+#hud[data-state=idle]{--tone:#58c9bf}
+#hud[data-state=listening]{--tone:#69efb8}
+#hud[data-state=thinking]{--tone:#edb857}
+#hud[data-state=speaking]{--tone:#45e8e7}
+#hud[data-state=interrupted]{--tone:#ff8e83}
+
+/* Without WebGL: the CSS robot and a plain scan bar. */
+#scan{position:absolute;left:0;right:0;top:0;height:16vh;transform:translateY(100vh);background:linear-gradient(transparent,rgba(110,235,250,.20) 48%,rgba(235,252,255,.6) 50%,rgba(110,235,250,.20) 52%,transparent);pointer-events:none}
+#scan.sweeping{animation:scan .9s linear}
+@keyframes scan{from{transform:translateY(100vh)}to{transform:translateY(-16vh)}}
+.avatar-fallback{--avatar-accent:#58c9bf;--eye:1;--mouth-height:3;--mouth-width:26;--mouth-round:10;--body-light:.35;--drift:0px;position:absolute;left:50%;bottom:0;width:220px;height:240px;transform:translate(-50%,var(--drift)) scale(2.4);transform-origin:50% 100%}
+.avatar-fallback[data-state=listening]{--avatar-accent:#69efb8}.avatar-fallback[data-state=thinking]{--avatar-accent:#edb857}.avatar-fallback[data-state=speaking]{--avatar-accent:#45e8e7}
+.avatar-fallback .face{position:absolute;left:50%;top:0;transform:translateX(-50%);width:154px;height:170px;border-radius:48% 48% 42% 42%;border:2px solid #8eaab6;background:linear-gradient(135deg,#a3bdc2,#64818c 50%,#3b586c)}
+.avatar-fallback .face::before{content:"";position:absolute;inset:24px 12px;border:3px solid #42636b;border-radius:44%;background:#14252f}
+.avatar-fallback .face i{position:absolute;top:62px;left:36px;width:25px;height:10px;border-radius:50%;background:var(--avatar-accent);transform:scaleY(max(.08,var(--eye)))}
+.avatar-fallback .face i:nth-child(2){left:auto;right:36px}
+.avatar-fallback .face b{position:absolute;top:107px;left:50%;transform:translate(-50%,-50%);width:calc(var(--mouth-width)*1px);height:calc(var(--mouth-height)*1px);min-height:3px;border-radius:calc(var(--mouth-round)*1px);background:#0b1d23;border:1.5px solid var(--avatar-accent)}
+.fallback-neck{position:absolute;left:50%;top:151px;width:49px;height:40px;transform:translateX(-50%);border-radius:14px;background:#5d7a85}
+.fallback-body{position:absolute;left:50%;bottom:0;transform:translateX(-50%);width:200px;height:74px;border-radius:50% 50% 0 0;border:1px solid #52707b;background:linear-gradient(145deg,#637f8b,#304756)}
+.fallback-body span{position:absolute;top:20px;left:50%;width:23px;height:23px;transform:translateX(-50%);border:5px solid #233746;border-radius:50%;background:var(--avatar-accent);opacity:max(.2,var(--body-light))}

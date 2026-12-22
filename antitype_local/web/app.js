@@ -6,7 +6,10 @@
   let busySince=0, progressTimer=0, elapsedTimer=0, trackingStopped=false;
   const PREVIEW_INTERVAL_MS=3000, PREVIEW_START_MS=1800, PREVIEW_TIMEOUT_MS=30000;
   let pageLeaving=false, partialSupported=true, previewProvider='whisper', settingsReady=false, retryRecording=null, retryTimer=0;
-  function status(text){state.textContent=text;window.localAvatar?.setState?.(text==='Ready'?'idle':text==='Recording'||text==='Listening'?'listening':text==='Speaking'?'speaking':'thinking');}
+  function status(text){
+    const mode=text==='Ready'?'idle':text==='Recording'||text==='Listening'?'listening':text==='Speaking'?'speaking':'thinking';
+    state.textContent=text;window.localAvatar?.setState?.(mode);window.stageLink?.state(mode);
+  }
   function idle(){status(handsFree?'Listening':'Ready');}
   function showActivity(phase){const panel=$('activity');if(!panel)return;panel.hidden=false;busySince=performance.now();$('activity-phase').textContent=phase;$('activity-elapsed').textContent='0 s';}
   function hideActivity(){if($('activity'))$('activity').hidden=true;busySince=0;}
@@ -76,6 +79,7 @@
   function stopSpeech(){
     const playback=playing;playing=null;cancelAnimationFrame(mouthFrame);mouthFrame=0;
     if(playback){
+      window.stageLink?.silence();
       for(const source of playback.sources){source.onended=null;try{source.stop();}catch{}try{source.disconnect();}catch{}}
       try{playback.analyser.disconnect();}catch{}
     }
@@ -112,6 +116,7 @@
     source.onended=()=>{playback.sources.delete(source);try{source.disconnect();}catch{}finishSpeech(turn);};
     const at=Math.max(context.currentTime+.02,playback.until);
     playback.sources.add(source);source.start(at);playback.until=at+decoded.duration;
+    window.stageLink?.speech(decoded,at-context.currentTime+(context.outputLatency||0));
     face?.start(()=>context.currentTime-at-(context.outputLatency||0));
     turn.spoken.push({index:event.index,at});
     turn.soundMs??=performance.now()-turn.startedAt;
@@ -131,7 +136,7 @@
     const turn=active;active=null;
     if(!turn||(turn.done&&!playing&&!turn.decoding))return;
     const body={turn_id:turn.id,discard};if(turn.speak)body.heard=heardPieces(turn);
-    turn.interrupted=true;
+    turn.interrupted=true;window.stageLink?.interrupted();
     if(busy){busy=false;hideActivity();}
     stopSpeech();
     if(discard){turn.question?.remove();turn.answer?.remove();}else turn.answer?.classList.add('interrupted');

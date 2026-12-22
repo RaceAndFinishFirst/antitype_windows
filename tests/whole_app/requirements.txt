@@ -1,0 +1,3 @@
+# Only for tests/whole_app. The browser itself is the installed Google Chrome.
+playwright==1.63.0
+numpy>=1.26,<3

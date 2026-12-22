@@ -45,6 +45,8 @@ def _unique_object(pairs):
 
 class LocalServer(ThreadingHTTPServer):
     daemon_threads = True
+    # A page load opens many connections at once. Beyond the default queue of 5, Windows refuses them.
+    request_queue_size = 64
     # On Windows this option would let another program listen on the same port.
     allow_reuse_address = sys.platform != "win32"
 

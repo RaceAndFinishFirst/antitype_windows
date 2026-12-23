@@ -147,7 +147,10 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
     assert page.evaluate("isSecureContext && document.documentElement.scrollWidth <= innerWidth && document.documentElement.scrollHeight <= innerHeight")
     call.click()
     page.get_by_text("End call").wait_for(timeout=5000)
+    page.get_by_text("Microphone active — speak now").wait_for(timeout=5000)
+    assert page.locator("#mic-check").is_visible()
     page.get_by_text("Utterance 1").wait_for(timeout=10000)
+    assert page.locator(".message.user").first.inner_text() == "Utterance 1"
     page.locator("#state", has_text="Speaking").wait_for(timeout=5000)
     shoot("call")
     page.locator(".message.interrupted").wait_for(timeout=10000)
@@ -158,6 +161,7 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
     page.evaluate("Object.defineProperty(document,'hidden',{value:true,configurable:true});document.dispatchEvent(new Event('visibilitychange'))")
     page.locator("#call", has_text="Call").wait_for(timeout=5000)
     assert not page.locator("#hands-free").is_checked() and page.locator("#stop").is_disabled()
+    assert not page.locator("#mic-check").is_visible()
     page.evaluate("Object.defineProperty(document,'hidden',{value:false,configurable:true});document.dispatchEvent(new Event('visibilitychange'))")
     page.get_by_text("went to the background").wait_for(timeout=5000)
     shoot("ended")

@@ -41,7 +41,7 @@ The code expires after ten minutes and can unlock only one paired device; restar
 
 ## Make a call
 
-- Open your bookmark while Antitype is running. Select **Call**, grant microphone permission, and speak. A short pause sends your turn; you can speak over a reply or use **Interrupt**.
+- Open your bookmark while Antitype is running. Select **Call**, grant microphone permission, and wait for **Listening**. The microphone indicator shows incoming audio and its level; speak and pause to send the first turn. You do not need to type anything before calling. You can speak over a reply or use **Interrupt**.
 - Select **End call** to stop microphone capture. Keep the page in the foreground during a call; switching tabs or apps ends the call. Wake lock is requested when supported.
 - In a noisy place, use **Type or record instead** and select **Record voice** for manual recording. Headphones can help avoid echo.
 - If the browser asks repeatedly for microphone access, review its site permissions.
@@ -69,7 +69,7 @@ Antitype uses a separate loopback-only server on `127.0.0.1:8791`, rejects unexp
 | Empty page / 502 | Confirm Antitype is running with Connect enabled. |
 | Only the owner's devices can connect | Sign in to Tailscale with the same account on both devices. |
 | Pairing is closed | Restart with `-PairConnect` for a new code. |
-| No microphone | Use HTTPS and grant microphone permission in your browser. |
+| No microphone or no first voice turn | Use HTTPS and grant microphone permission in your browser. Tap **Call** and check the microphone level while speaking. If no audio is received or browser audio is paused, end the call and tap **Call** again. If the level moves but speech is not submitted, try **Record voice** under **Type or record instead** to test transcription without hands-free detection. |
 | Training locked | Generate a fresh training code in **Set up my clone** on the PC. The device pairing code will not unlock training. |
 | No camera | Grant camera permission, or choose an existing photo. |
 | No sound | Check browser playback, volume and selected speaker or headphones. |

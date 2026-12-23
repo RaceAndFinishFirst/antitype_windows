@@ -173,6 +173,12 @@ with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
     shoot("typed")
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth && document.querySelector('#send').getBoundingClientRect().bottom <= innerHeight")
 
+    # Paired devices can inspect health without getting a settings grant.
+    page.locator("#diagnostics-open").click()
+    page.locator("#diagnostics-status", has_text="Host telemetry received").wait_for(timeout=10000)
+    assert page.locator("#diagnostics-recognition").inner_text() == "Whisper Small"
+    page.locator("#diagnostics-close").click()
+
     # Antitype restarting on the PC gives a new token; the page picks it up by itself.
     server.token = "restarted"
     with page.expect_navigation(timeout=5000):

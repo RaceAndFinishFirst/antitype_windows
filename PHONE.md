@@ -91,3 +91,6 @@ Automated tests verify pairing, authentication, the restricted server routes, en
 ## What's next
 
 An installable browser experience, improved live audio and optional private conferencing adapters are roadmap items, not built-in integrations today. See [ROADMAP.md](docs/ROADMAP.md).
+
+
+The **Diagnostics & quality** button on paired Global Connect browsers provides read-only host GPU/RAM and active engine information, plus measurements for calls in that tab. Copying a timing report is optional and contains no speech or transcript. No settings grant is needed to view diagnostics; editing modules still requires its separate grant.

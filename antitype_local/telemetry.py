@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import csv
+import ctypes
+import sys
 import shutil
 import subprocess
 import threading
@@ -32,6 +34,29 @@ def sample_gpu() -> dict | None:
         return None
 
 
+def sample_ram() -> dict | None:
+    """Windows physical memory usage (all apps), with no process names or paths."""
+    if sys.platform != "win32":
+        return None
+    class MemoryStatus(ctypes.Structure):
+        _fields_ = [("length", ctypes.c_uint32), ("load", ctypes.c_uint32),
+                    ("total_phys", ctypes.c_uint64), ("avail_phys", ctypes.c_uint64),
+                    ("total_page", ctypes.c_uint64), ("avail_page", ctypes.c_uint64),
+                    ("total_virtual", ctypes.c_uint64), ("avail_virtual", ctypes.c_uint64),
+                    ("avail_extended", ctypes.c_uint64)]
+    info = MemoryStatus()
+    info.length = ctypes.sizeof(info)
+    try:
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(info)):
+            return None
+        total, available = info.total_phys, info.avail_phys
+        if not 0 <= available <= total or total < 1048576:
+            return None
+        return {"used_mib": (total - available) // 1048576, "total_mib": total // 1048576}
+    except (AttributeError, OSError, ValueError):
+        return None
+
+
 def sample_model(brain: OllamaBrain) -> dict:
     """Residency from the trusted loopback Ollama server; never starts a model."""
     try:
@@ -57,7 +82,7 @@ class Telemetry:
         self.brain = OllamaBrain(config)
         self._lock = threading.Lock()
         self._sampled_at = None
-        self._snapshot = {"gpu":None, "model":{"state":"unavailable"}}
+        self._snapshot = {"gpu":None, "ram":None, "model":{"state":"unavailable"}}
 
     def snapshot(self) -> dict:
         if self._sampled_at is not None and time.monotonic() - self._sampled_at < 2:
@@ -66,7 +91,7 @@ class Telemetry:
             return self._snapshot
         try:
             if self._sampled_at is None or time.monotonic() - self._sampled_at >= 2:
-                self._snapshot = {"gpu":sample_gpu(), "model":sample_model(self.brain)}
+                self._snapshot = {"gpu":sample_gpu(), "ram":sample_ram(), "model":sample_model(self.brain)}
                 self._sampled_at = time.monotonic()
             return self._snapshot
         finally:

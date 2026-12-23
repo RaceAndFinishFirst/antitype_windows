@@ -19,7 +19,7 @@ from antitype_local.brain import OllamaBrain
 from antitype_local.config import LocalConfig, load_config
 from antitype_local.runtime import Conversation, BusyError
 from antitype_local.server import LocalServer
-from antitype_local.telemetry import Telemetry, sample_gpu, sample_model
+from antitype_local.telemetry import Telemetry, sample_gpu, sample_model, sample_ram
 from antitype_local.__main__ import main as cli_main
 
 
@@ -339,6 +339,23 @@ class TelemetryTests(unittest.TestCase):
         b._request.assert_called_once_with('/api/ps',timeout=2)
         b._request.return_value={"models":[]};self.assertEqual(sample_model(b),{"state":"not_loaded"})
         b._request.side_effect=RuntimeError("offline");self.assertEqual(sample_model(b),{"state":"unavailable"})
+
+    def test_ram_telemetry_unavailable_on_other_platforms(self):
+        with patch("antitype_local.telemetry.sys.platform", "linux"):
+            self.assertIsNone(sample_ram())
+
+    def test_ram_telemetry_reports_only_valid_system_bytes(self):
+        def query(ptr):
+            info = ptr._obj
+            info.total_phys = 16 * 1024**3
+            info.avail_phys = 6 * 1024**3
+            return 1
+        with patch("antitype_local.telemetry.sys.platform", "win32"), patch("antitype_local.telemetry.ctypes.windll", create=True) as dll:
+            dll.kernel32.GlobalMemoryStatusEx.side_effect = query
+            self.assertEqual(sample_ram(), {"used_mib":10240,"total_mib":16384})
+            dll.kernel32.GlobalMemoryStatusEx.side_effect = None
+            dll.kernel32.GlobalMemoryStatusEx.return_value = 0
+            self.assertIsNone(sample_ram())
 
     def test_telemetry_cache_and_concurrent_probe(self):
         monitor=Telemetry(cfg())

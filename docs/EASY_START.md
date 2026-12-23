@@ -78,3 +78,10 @@ The same things work from a terminal: `Antitype.cmd setup`, `setup --with voice-
 ## Remove it
 
 Quit Antitype, turn off **Start with Windows**, then delete the folder and the two shortcuts. Ollama and Python are separate programs, so uninstall them in Windows Settings if nothing else uses them. Language models are in `.ollama` in your user folder, and your saved personality, memory, voice enrollment and portrait are in `%LOCALAPPDATA%\Antitype`.
+
+
+## Verify real-world performance
+
+Open **Diagnostics & quality** on the Windows dashboard or a paired Global Connect browser. Take a few typed and spoken turns, then check active models, GPU/host RAM usage, host generation timings and estimated playback start. The last 12 completed turns stay in that browser tab; **Copy timing report** copies only numeric timings and input type. Playback start is an estimate from request submission, not a microphone or speaker measurement. It excludes the hands-free waiting pause. No recordings, transcript, device name or memory contents are copied. The manual checklist requires your own judgment and resets after reloading; it is not an automated certification.
+
+Under **Modules & settings → Performance presets**, choose a starting point and apply it to the sliders. Presets keep your selected engines and do not activate cloud providers. Review the proposed values, save for next start, then restart Antitype. Compare the results in Diagnostics; these presets are not yet hardware-benchmarked.

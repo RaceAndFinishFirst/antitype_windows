@@ -29,6 +29,8 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js",
           "/personal.js": ("personal.js", "application/javascript; charset=utf-8"), "/personal.css": ("personal.css", "text/css; charset=utf-8"),
           "/settings.js": ("settings.js", "application/javascript; charset=utf-8"),
           "/settings.css": ("settings.css", "text/css; charset=utf-8"),
+          "/diagnostics.js": ("diagnostics.js", "application/javascript; charset=utf-8"),
+          "/diagnostics.css": ("diagnostics.css", "text/css; charset=utf-8"),
           "/clone-setup.js": ("clone-setup.js", "application/javascript; charset=utf-8"),
           "/clone-setup.css": ("clone-setup.css", "text/css; charset=utf-8"),
           "/pcm-worklet.js": ("pcm-worklet.js", "application/javascript; charset=utf-8")}
@@ -285,7 +287,7 @@ class Handler(BaseHTTPRequestHandler):
         name, content_type = route
         body = (WEB/name).read_bytes()
         if name == "index.html":
-            body = body.replace(b"__LOCAL_TOKEN__", self.server.token.encode("ascii")).replace(b"__CLONE_SETUP_DIALOG__", (WEB/"clone-setup-dialog.html").read_bytes()).replace(b"__SETTINGS_DIALOG__", (WEB/"settings-dialog.html").read_bytes())
+            body = body.replace(b"__LOCAL_TOKEN__", self.server.token.encode("ascii")).replace(b"__CLONE_SETUP_DIALOG__", (WEB/"clone-setup-dialog.html").read_bytes()).replace(b"__SETTINGS_DIALOG__", (WEB/"settings-dialog.html").read_bytes()).replace(b"__DIAGNOSTICS_DIALOG__", (WEB/"diagnostics-dialog.html").read_bytes())
         elif name == "stage.html":
             body = body.replace(b"__STAGE_TOKEN__", self.server.stage_token.encode("ascii"))
         self._send(200, body, content_type)

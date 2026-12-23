@@ -60,6 +60,7 @@ class LocalServer(ThreadingHTTPServer):
         self.conversation = conversation
         self.face = face
         self.enrollment = remote_enrollment.EnrollmentGate()
+        self.settings_grant = remote_enrollment.EnrollmentGate("module settings")
         self.settings_defaults = settings_defaults or conversation.cfg
         self.telemetry = Telemetry(conversation.cfg)
         self.token = secrets.token_urlsafe(32)
@@ -98,6 +99,24 @@ class Handler(BaseHTTPRequestHandler):
         data["memory_enabled"] = personal.snapshot()["memory"]["enabled"] if personal is not None else None
         data["connect_enabled"] = self.server.enrollment.connected
         return data
+
+    def _settings_snapshot(self):
+        return self._settings_context(web_settings.snapshot(self.server.conversation.cfg, self.server.settings_defaults))
+
+    def _settings_change(self, payload):
+        return self._settings_context(web_settings.change(self.server.conversation.cfg, self.path, payload, self.server.settings_defaults))
+
+    def _settings_permission_info(self):
+        return self.server.settings_grant.host_status()
+
+    def _settings_permission_change(self, payload):
+        if payload:
+            raise ValueError("Unexpected module settings permission fields.")
+        if self.path == "/api/settings/remote/grant":
+            return self.server.settings_grant.grant()
+        if self.path == "/api/settings/remote/revoke":
+            return self.server.settings_grant.revoke()
+        raise remote_enrollment.EnrollmentDenied("Only a paired Global Connect device can unlock module settings.")
 
     def _enrollment_info(self):
         return self.server.enrollment.host_status()
@@ -226,18 +245,20 @@ class Handler(BaseHTTPRequestHandler):
                     body, kind = web_settings.portrait(self.server.conversation.cfg)
                     self._send(200, body, kind)
                 else:
-                    self._json(200, self._settings_context(web_settings.snapshot(self.server.conversation.cfg, self.server.settings_defaults)))
+                    self._json(200, self._settings_snapshot())
+            except remote_enrollment.EnrollmentDenied as exc:
+                self._json(403, {"error":str(exc)})
             except ValueError as exc:
                 self._json(400, {"error":str(exc)})
             except (RuntimeError, OSError):
                 self._json(503, {"error":"Local settings could not be read."})
             return
-        if self.path in ("/api/clone/status", remote_enrollment.STATUS):
+        if self.path in ("/api/clone/status", remote_enrollment.STATUS, remote_enrollment.SETTINGS_STATUS):
             if self.headers.get_all("Origin", []) not in ([], [self.server.origin]) or not self._valid_token():
                 self._json(403, {"error":"Local request authorization failed."})
                 return
             try:
-                self._json(200, self._enrollment_info() if self.path == remote_enrollment.STATUS else self._clone_status())
+                self._json(200, self._settings_permission_info() if self.path == remote_enrollment.SETTINGS_STATUS else self._enrollment_info() if self.path == remote_enrollment.STATUS else self._clone_status())
             except remote_enrollment.EnrollmentDenied as exc:
                 self._json(403, {"error":str(exc)})
             return
@@ -264,7 +285,7 @@ class Handler(BaseHTTPRequestHandler):
         name, content_type = route
         body = (WEB/name).read_bytes()
         if name == "index.html":
-            body = body.replace(b"__LOCAL_TOKEN__", self.server.token.encode("ascii")).replace(b"__CLONE_SETUP_DIALOG__", (WEB/"clone-setup-dialog.html").read_bytes())
+            body = body.replace(b"__LOCAL_TOKEN__", self.server.token.encode("ascii")).replace(b"__CLONE_SETUP_DIALOG__", (WEB/"clone-setup-dialog.html").read_bytes()).replace(b"__SETTINGS_DIALOG__", (WEB/"settings-dialog.html").read_bytes())
         elif name == "stage.html":
             body = body.replace(b"__STAGE_TOKEN__", self.server.stage_token.encode("ascii"))
         self._send(200, body, content_type)
@@ -339,7 +360,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.path == "/api/stage/frame":
             self._stage_frame()
             return
-        if self.path not in ("/api/stage/report", "/api/turn", "/api/turn/stream", "/api/interrupt", "/api/reset", "/api/partial", "/api/partial/reset", "/api/face/cancel", *PERSONAL_ROUTES, *clone_setup.ROUTES, *web_settings.ROUTES, *remote_enrollment.HOST_ROUTES, *remote_enrollment.DEVICE_ROUTES):
+        if self.path not in ("/api/stage/report", "/api/turn", "/api/turn/stream", "/api/interrupt", "/api/reset", "/api/partial", "/api/partial/reset", "/api/face/cancel", *PERSONAL_ROUTES, *clone_setup.ROUTES, *web_settings.ROUTES, *remote_enrollment.HOST_ROUTES, *remote_enrollment.DEVICE_ROUTES, *remote_enrollment.SETTINGS_HOST_ROUTES, *remote_enrollment.SETTINGS_DEVICE_ROUTES):
             self._json(404, {"error":"Not found."})
             return
         if (len(self.headers.get_all("Content-Type", [])) != 1 or
@@ -398,10 +419,13 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, self.server.conversation.stage.report(payload))
                 return
             if self.path in web_settings.ROUTES:
-                self._json(200, self._settings_context(web_settings.change(self.server.conversation.cfg, self.path, payload, self.server.settings_defaults)))
+                self._json(200, self._settings_change(payload))
                 return
             if self.path in clone_setup.ROUTES:
                 self._json(200, self._clone_save(payload))
+                return
+            if self.path in remote_enrollment.SETTINGS_HOST_ROUTES | remote_enrollment.SETTINGS_DEVICE_ROUTES:
+                self._json(200, self._settings_permission_change(payload))
                 return
             if self.path in remote_enrollment.HOST_ROUTES | remote_enrollment.DEVICE_ROUTES:
                 self._json(200, self._enrollment_change(payload))

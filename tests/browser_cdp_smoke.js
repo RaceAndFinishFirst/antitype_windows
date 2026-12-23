@@ -28,7 +28,7 @@ const server=http.createServer(async(req,res)=>{
   const json=(code,body)=>send(code,JSON.stringify(body));
   if(req.method==='GET'){
     if(routes[req.url]){
-      const file=path.join(web,routes[req.url]);let body=fs.readFileSync(file,'utf8');if(req.url==='/')body=body.replace('__LOCAL_TOKEN__',token).replace('__CLONE_SETUP_DIALOG__',fs.readFileSync(path.join(web,'clone-setup-dialog.html'),'utf8'));
+      const file=path.join(web,routes[req.url]);let body=fs.readFileSync(file,'utf8');if(req.url==='/')body=body.replace('__LOCAL_TOKEN__',token).replace('__CLONE_SETUP_DIALOG__',fs.readFileSync(path.join(web,'clone-setup-dialog.html'),'utf8')).replace('__SETTINGS_DIALOG__',fs.readFileSync(path.join(web,'settings-dialog.html'),'utf8'));
       return send(200,body,types[path.extname(file)]);
     }
     if(req.url==='/api/status')return json(200,{model:'mock-local',voice:'off',max_input_chars:2000,max_recording_seconds:8,preview_provider:'whisper'});

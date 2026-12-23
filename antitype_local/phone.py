@@ -19,7 +19,7 @@ import shutil
 import subprocess
 import threading
 from .server import Handler, LocalServer, STATIC, WEB
-from . import clone_setup, remote_enrollment
+from . import clone_setup, remote_enrollment, web_settings
 
 # Tailscale Funnel (public internet access) only works on 443, 8443 and 10000,
 # so an address on this port cannot be made public by accident.
@@ -136,11 +136,13 @@ class PhoneServer(LocalServer):
     """Shares the conversation with the PC page, with its own token and fewer routes."""
 
     def __init__(self, main: LocalServer, access: Access, pairing: Pairing, port: int):
-        super().__init__(main.conversation, port, face=main.face)
+        super().__init__(main.conversation, port, face=main.face, settings_defaults=main.settings_defaults)
         self.RequestHandlerClass = PhoneHandler
         self.telemetry = main.telemetry
         self.enrollment = main.enrollment
         self.enrollment.connected = True
+        self.settings_grant = main.settings_grant
+        self.settings_grant.connected = True
         self.access, self.pairing = access, pairing
         self.host_value = access.host
         self.origin = f"https://{access.host}"
@@ -177,6 +179,30 @@ class PhoneHandler(Handler):
     def _camera_allowed(self):
         return urlsplit(self.path).path == "/" and self._paired()
 
+    def _settings_context(self, data):
+        # The selector is deliberately not an API for personal memory or saved media.
+        data["memory_enabled"] = None
+        data["connect_enabled"] = True
+        return data
+
+    def _settings_snapshot(self):
+        return self.server.settings_grant.authorized(self._paired_key(), super()._settings_snapshot)
+
+    def _settings_change(self, payload):
+        parent = super()._settings_change
+        return self.server.settings_grant.authorized(self._paired_key(), lambda: parent(payload))
+
+    def _settings_permission_info(self):
+        return self.server.settings_grant.device_status(self._paired_key())
+
+    def _settings_permission_change(self, payload):
+        device = self._paired_key()
+        if self.path == "/api/settings/remote/unlock" and set(payload) == {"code"}:
+            return self.server.settings_grant.unlock(device, payload["code"])
+        if self.path == "/api/settings/remote/end" and not payload:
+            return self.server.settings_grant.end(device)
+        raise ValueError("Unexpected module settings permission fields.")
+
     def _enrollment_info(self):
         return self.server.enrollment.device_status(self._paired_key())
 
@@ -202,14 +228,14 @@ class PhoneHandler(Handler):
         if urlsplit(self.path).path == "/":
             body = (WEB/("phone.html" if paired else "pair.html")).read_bytes()
             if paired:
-                body = body.replace(b"__LOCAL_TOKEN__", self.server.token.encode("ascii")).replace(b"__CLONE_SETUP_DIALOG__", (WEB/"clone-setup-dialog.html").read_bytes())
+                body = body.replace(b"__LOCAL_TOKEN__", self.server.token.encode("ascii")).replace(b"__CLONE_SETUP_DIALOG__", (WEB/"clone-setup-dialog.html").read_bytes()).replace(b"__SETTINGS_DIALOG__", (WEB/"settings-dialog.html").read_bytes())
             self._send(200, body, "text/html; charset=utf-8")
         elif not paired and self.path not in BEFORE_PAIRING:
             self._json(403, {"error": "Pair this device first."})
         elif self.path in PHONE_STATIC:
             name, content_type = PHONE_STATIC[self.path]
             self._send(200, (WEB/name).read_bytes(), content_type)
-        elif self.path in STATIC or self.path in GET_API or self.path in ("/api/clone/status", remote_enrollment.STATUS) or self.path.startswith("/api/face/"):
+        elif self.path in STATIC or self.path in GET_API or self.path in ("/api/clone/status", remote_enrollment.STATUS, "/api/settings", remote_enrollment.SETTINGS_STATUS) or self.path.startswith("/api/face/"):
             super().do_GET()
         else:
             self._json(404, {"error": "Not found."})
@@ -221,7 +247,7 @@ class PhoneHandler(Handler):
             self._pair()
         elif not self._paired():
             self._json(403, {"error": "Pair this device first."})
-        elif self.path in POST_API or self.path in clone_setup.ROUTES or self.path in remote_enrollment.DEVICE_ROUTES:
+        elif self.path in POST_API or self.path in clone_setup.ROUTES or self.path in remote_enrollment.DEVICE_ROUTES or self.path in web_settings.ROUTES or self.path in remote_enrollment.SETTINGS_DEVICE_ROUTES:
             super().do_POST()
         else:
             self._json(404, {"error": "Not found."})

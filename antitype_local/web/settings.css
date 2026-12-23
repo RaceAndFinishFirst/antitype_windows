@@ -33,3 +33,5 @@
 @media(max-width:780px){.settings-layout{grid-template-columns:1fr}#model-settings{padding:16px}.top{height:auto;min-height:70px;flex-wrap:wrap;gap:8px;padding-top:10px;padding-bottom:10px}.top-actions{flex-wrap:wrap}.top-actions .quiet{font-size:12px;padding:8px}}
 
 @media(max-width:580px){.settings-profiles{grid-template-columns:1fr}.settings-profile small{font-size:12px}}
+
+.phone #model-settings .host-only{display:none}.phone .phone-modules{min-height:40px;width:100%}#settings-content[hidden]{display:none}

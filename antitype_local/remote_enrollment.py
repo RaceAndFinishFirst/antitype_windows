@@ -17,6 +17,9 @@ MAX_ATTEMPTS = 5
 STATUS = "/api/clone/remote/status"
 HOST_ROUTES = {"/api/clone/remote/grant", "/api/clone/remote/revoke"}
 DEVICE_ROUTES = {"/api/clone/remote/unlock", "/api/clone/remote/end"}
+SETTINGS_STATUS = "/api/settings/remote/status"
+SETTINGS_HOST_ROUTES = {"/api/settings/remote/grant", "/api/settings/remote/revoke"}
+SETTINGS_DEVICE_ROUTES = {"/api/settings/remote/unlock", "/api/settings/remote/end"}
 
 
 class EnrollmentDenied(PermissionError):
@@ -24,8 +27,9 @@ class EnrollmentDenied(PermissionError):
 
 
 class EnrollmentGate:
-    def __init__(self):
+    def __init__(self, label="training"):
         self._lock = threading.Lock()
+        self.label = label
         self.connected = False
         self._clear()
 
@@ -86,15 +90,15 @@ class EnrollmentGate:
         digest = self._digest(device)
         with self._lock:
             if not self._remaining() or self._code is None:
-                raise EnrollmentDenied("Generate a new training code on the host PC.")
+                raise EnrollmentDenied(f"Generate a new {self.label} code on the host PC.")
             if not isinstance(code, str) or not code.isascii() or len(code) != 6 or not code.isdigit():
-                raise ValueError("Enter the six-digit training code shown on your PC.")
+                raise ValueError(f"Enter the six-digit {self.label} code shown on your PC.")
             if not secrets.compare_digest(code, self._code):
                 self._attempts += 1
                 if self._attempts >= MAX_ATTEMPTS:
                     self._clear()
-                    raise EnrollmentDenied("Training code locked. Generate a new one on the host PC.")
-                raise EnrollmentDenied("That training code is not correct.")
+                    raise EnrollmentDenied(f"{self.label.capitalize()} code locked. Generate a new one on the host PC.")
+                raise EnrollmentDenied(f"That {self.label} code is not correct.")
             self._code = None
             self._device = digest
             return self._device_status(device)
@@ -102,7 +106,7 @@ class EnrollmentGate:
     def end(self, device):
         with self._lock:
             if not self._remaining() or not self._matches(device):
-                raise EnrollmentDenied("Training access is not enabled for this device.")
+                raise EnrollmentDenied(f"{self.label.capitalize()} access is not enabled for this device.")
             self._clear()
             return self._device_status(device)
 
@@ -110,5 +114,5 @@ class EnrollmentGate:
         """Re-check after the HTTP body was read. Serialize writes with revoke."""
         with self._lock:
             if not self._remaining() or not self._matches(device):
-                raise EnrollmentDenied("Training is locked. Unlock it with a current code from the host PC.")
+                raise EnrollmentDenied(f"{self.label.capitalize()} is locked. Unlock it with a current code from the host PC.")
             return action()

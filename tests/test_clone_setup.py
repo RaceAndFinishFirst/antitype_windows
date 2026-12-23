@@ -70,9 +70,28 @@ class CloneSetupTests(unittest.TestCase):
         self.assertEqual(self.server.conversation.history,[])
         self.brain.assert_not_called();self.stt.transcribe.assert_not_called()
 
+    def test_extended_reference_keeps_one_previous_sample_and_restores_it(self):
+        original=voice(transcript="The original authorized reference.")
+        self.assertEqual(self.call("/api/clone/voice",original)[0],200)
+        self.assertFalse(json.loads(self.call("/api/clone/status")[1])["voice_previous"])
+        extended=voice(seconds=25,transcript="A longer authorized reference.")
+        self.assertEqual(self.call("/api/clone/voice",extended)[0],200)
+        self.assertEqual(load_voice_reference(self.cfg),(base64.b64decode(extended["recording"]),extended["transcript"]))
+        self.assertTrue(json.loads(self.call("/api/clone/status")[1])["voice_previous"])
+        backup=enrollment_path(self.cfg).with_name("voice-reference.previous.json")
+        first=backup.read_bytes()
+        self.assertEqual(self.call("/api/clone/voice",voice(seconds=26))[0],400)
+        self.assertEqual(backup.read_bytes(),first)
+        for body in ({},{"authorized":False}):
+            self.assertEqual(self.call("/api/clone/voice/restore",body)[0],400)
+        self.assertEqual(self.call("/api/clone/voice/restore",{"authorized":True},**{"X-Local-Token":"bad"})[0],403)
+        self.assertEqual(self.call("/api/clone/voice/restore",{"authorized":True})[0],200)
+        self.assertEqual(load_voice_reference(self.cfg),(base64.b64decode(original["recording"]),original["transcript"]))
+        self.assertEqual(backup.read_bytes(),first)
+
     def test_consent_bounds_silence_path_and_token(self):
         sample=voice()
-        for body in (voice(authorized=False),voice(authorized=1),voice(seconds=2),voice(seconds=16),
+        for body in (voice(authorized=False),voice(authorized=1),voice(seconds=2),voice(seconds=26),
                      voice(pcm=b"\x00\x00"),voice(pcm=b"\x00\x80"),voice(transcript="x"*1001),
                      voice(recording="not WAV"),{**sample,"path":"../../escape"}):
             self.assertEqual(self.call("/api/clone/voice",body)[0],400)

@@ -33,11 +33,20 @@ Use your phone or another computer for voice and portrait capture, even if the W
 
 1. On the Windows PC, open `http://127.0.0.1:8790` and choose **Set up my clone → Generate training code**.
 2. On your paired device, open Global Connect in the browser, end any active call, and select **Set up my clone**. Enter the six-digit training code from the PC and select **Unlock**. This is separate from the pairing code.
-3. Under **Voice training**, record yourself reading the passage naturally for 8–12 seconds. Listen back, edit the transcript to match the exact words, confirm permission, and select **Save voice sample**.
+3. Under **Voice training**, choose a standard 8–12 second passage or extended 18–25 second reference, then read naturally. Listen back, edit the transcript to match the exact words, confirm permission, and select **Save voice sample**.
 4. Under **Your face**, open the camera and take a front-facing selfie, or select a photo from your device. Confirm permission and select **Save portrait**.
 5. Select **End training access** when finished, or **Revoke access** on the PC. Enable the desired voice and lifelike face in the Windows tray and restart Antitype to load the new references. See [Easy start](docs/EASY_START.md#make-it-your-clone).
 
-The code expires after ten minutes and can unlock only one paired device; restarting Antitype also ends the grant. Only explicitly saved samples are sent over the private HTTPS connection to the Windows PC. They replace the corresponding browser-enrolled references in `%LOCALAPPDATA%\Antitype`; they are not sent to GitHub or an AI cloud provider. Revoking permission prevents further saves but does not undo completed ones. Camera and microphone permissions are requested only when you choose to record or capture.
+The code expires after ten minutes and can unlock only one paired device; restarting Antitype also ends the grant. Only explicitly saved samples are sent over the private HTTPS connection to the Windows PC. They replace the corresponding browser-enrolled references in `%LOCALAPPDATA%\Antitype`; a new voice save keeps one previous browser-enrolled sample privately for restoration; they are not sent to GitHub or an AI cloud provider. Revoking permission prevents further saves but does not undo completed ones. Camera and microphone permissions are requested only when you choose to record or capture.
+
+## Edit modules from Global Connect
+
+1. On the Windows dashboard choose **Modules & settings → Generate module settings code**.
+2. End an active call, open **Modules & settings** on the paired device, enter that code and unlock.
+3. Edit the available local voice, avatar, recognition and conversation engine settings. Select **Save for next start**. Restart Antitype on the Windows host to apply them.
+4. End settings access from the device, or revoke it from the host.
+
+The module settings grant is separate from the training grant, expires after 10 minutes and works for one paired device. It cannot view original portrait files or saved memory, change remote access itself, install modules, restart the host, enable computer control or enable cloud services. Only the same validated local preferences as the desktop selector are writable.
 
 ## Make a call
 
@@ -52,7 +61,7 @@ The code expires after ten minutes and can unlock only one paired device; restar
 
 All three requirements must be met: the client is on your Tailscale network, signed in as the same Tailscale user as the PC, and paired with a one-time code from the PC. Other users, shared users and tagged devices are refused. Five wrong code attempts close pairing until you restart with `-PairConnect`.
 
-Antitype uses a separate loopback-only server on `127.0.0.1:8791`, rejects unexpected origins, and restricts what the remote browser can reach. It refuses to start if Tailscale Funnel is publishing it. Remote access permits conversation and separately authorized, time-limited clone enrollment. There is no computer control, direct memory-management endpoint or arbitrary local file access. Local programs on the host are outside this protection boundary. See [LOCAL.md](LOCAL.md) for the remaining local risks.
+Antitype uses a separate loopback-only server on `127.0.0.1:8791`, rejects unexpected origins, and restricts what the remote browser can reach. It refuses to start if Tailscale Funnel is publishing it. Remote access permits conversation and separately authorized, time-limited clone enrollment or local model preference edits. There is no computer control, direct memory-management endpoint or arbitrary local file access. Local programs on the host are outside this protection boundary. See [LOCAL.md](LOCAL.md) for the remaining local risks.
 
 ## Turn it off
 
@@ -70,6 +79,7 @@ Antitype uses a separate loopback-only server on `127.0.0.1:8791`, rejects unexp
 | Only the owner's devices can connect | Sign in to Tailscale with the same account on both devices. |
 | Pairing is closed | Restart with `-PairConnect` for a new code. |
 | No microphone or no first voice turn | Use HTTPS and grant microphone permission in your browser. Tap **Call** and check the microphone level while speaking. If no audio is received or browser audio is paused, end the call and tap **Call** again. If the level moves but speech is not submitted, try **Record voice** under **Type or record instead** to test transcription without hands-free detection. |
+| Modules locked | Generate a separate module settings code on the Windows dashboard. The pairing or training code will not unlock module editing. |
 | Training locked | Generate a fresh training code in **Set up my clone** on the PC. The device pairing code will not unlock training. |
 | No camera | Grant camera permission, or choose an existing photo. |
 | No sound | Check browser playback, volume and selected speaker or headphones. |

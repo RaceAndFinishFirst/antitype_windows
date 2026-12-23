@@ -29,4 +29,5 @@ voice_ref*.txt
 
 # Private browser enrollment includes the voice recording and its exact transcript.
 voice-reference.json
+voice-reference.previous.json
 .enrollment-*.tmp

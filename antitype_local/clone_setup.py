@@ -13,14 +13,17 @@ import numpy as np
 
 from .audio import enrollment_path, has_voice_reference, read_wav, pcm_wav
 from .face import find_photo, private_folder
+from .launcher.state import try_lock
 
-MAX_VOICE_SECONDS = 15
+MAX_VOICE_SECONDS = 25
+MAX_VOICE_BYTES = 810_000
+PREVIOUS_VOICE = "voice-reference.previous.json"
 MAX_JPEG = 600_000
-ROUTES = {"/api/clone/voice", "/api/clone/photo"}
+ROUTES = {"/api/clone/voice", "/api/clone/photo", "/api/clone/voice/restore"}
 
 
 def snapshot(cfg):
-    return {"voice_saved": has_voice_reference(cfg), "photo_saved": find_photo(cfg) is not None,
+    return {"voice_saved": has_voice_reference(cfg), "voice_previous": (private_folder(cfg) / PREVIOUS_VOICE).is_file(), "photo_saved": find_photo(cfg) is not None,
             "voice_active": cfg.voice_provider == "qwen", "face_active": cfg.face_enabled}
 
 
@@ -103,7 +106,7 @@ def save(cfg, route, payload):
         text = payload["transcript"]
         if not isinstance(text, str) or not 1 <= len(text.strip()) <= 1000:
             raise ValueError("Enter the exact words spoken (up to 1,000 characters).")
-        wav = _decode(payload["recording"], 500_000)
+        wav = _decode(payload["recording"], MAX_VOICE_BYTES)
         pcm, rate = read_wav(wav, MAX_VOICE_SECONDS)
         samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32) / 32768
         if len(samples) < rate * 3:
@@ -114,7 +117,40 @@ def save(cfg, route, payload):
             raise ValueError("Recording is clipping. Lower the microphone level and try again.")
         # Re-encode canonical WAV so arbitrary extra chunks are never retained.
         body = {"recording": base64.b64encode(pcm_wav(pcm, rate)).decode("ascii"), "transcript": text.strip()}
-        _atomic(enrollment_path(cfg), json.dumps(body, ensure_ascii=False).encode("utf-8"))
+        target = enrollment_path(cfg)
+        with try_lock(target.with_suffix(".lock")) as acquired:
+            if not acquired:
+                raise RuntimeError("Voice sample is being saved. Try again in a moment.")
+            # Keep one previous *browser-enrolled* reference, privately, before
+            # replacing it. Never copy a manual recording from a project folder.
+            if target.is_file():
+                with target.open("rb") as old:
+                    previous = old.read(1_400_001)
+                if len(previous) <= 1_400_000:
+                    _atomic(target.with_name(PREVIOUS_VOICE), previous)
+            _atomic(target, json.dumps(body, ensure_ascii=False).encode("utf-8"))
+    elif route == "/api/clone/voice/restore":
+        if set(payload) != {"authorized"} or payload["authorized"] is not True:
+            raise ValueError("Confirm that you want to restore the previous reference.")
+        target = enrollment_path(cfg)
+        with try_lock(target.with_suffix(".lock")) as acquired:
+            if not acquired:
+                raise RuntimeError("Voice sample is being saved. Try again in a moment.")
+            old = target.with_name(PREVIOUS_VOICE)
+            if not old.is_file():
+                raise ValueError("No previous browser-enrolled sample is available.")
+            with old.open("rb") as source:
+                previous = source.read(1_400_001)
+            if len(previous) > 1_400_000:
+                raise ValueError("Previous voice sample exceeds its limit.")
+            # Validate the stored sample again before overwriting the active one.
+            body = json.loads(previous)
+            if not isinstance(body, dict) or set(body) != {"recording", "transcript"} or not isinstance(body["transcript"], str) or not 1 <= len(body["transcript"].strip()) <= 1000:
+                raise ValueError("Previous voice sample is invalid.")
+            pcm, rate = read_wav(_decode(body["recording"], MAX_VOICE_BYTES), MAX_VOICE_SECONDS)
+            if len(pcm) < rate * 2 * 3:
+                raise ValueError("Previous voice sample is too short.")
+            _atomic(target, previous)
     elif route == "/api/clone/photo":
         if set(payload) != {"photo", "authorized"} or payload["authorized"] is not True:
             raise ValueError("Confirm permission and supply a photo.")

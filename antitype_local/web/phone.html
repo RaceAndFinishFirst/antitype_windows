@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#0a1019"><meta name="local-token" content="__LOCAL_TOKEN__"><title>Global Connect</title><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/phone.css"><link rel="stylesheet" href="/clone-setup.css"><script src="/avatar.js" defer></script><script src="/face.js" defer></script><script src="/vad.js" defer></script><script src="/stage-link.js" defer></script><script src="/word-clock.js" defer></script><script src="/app.js" defer></script><script src="/phone.js" defer></script><script src="/clone-setup.js" defer></script></head>
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#0a1019"><meta name="local-token" content="__LOCAL_TOKEN__"><title>Global Connect</title><link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/phone.css"><link rel="stylesheet" href="/clone-setup.css"><link rel="stylesheet" href="/settings.css"><script src="/avatar.js" defer></script><script src="/face.js" defer></script><script src="/vad.js" defer></script><script src="/stage-link.js" defer></script><script src="/word-clock.js" defer></script><script src="/app.js" defer></script><script src="/phone.js" defer></script><script src="/clone-setup.js" defer></script><script src="/settings.js" defer></script></head>
 <body class="phone">
 <section class="stage" aria-label="Local animated avatar">
   <div class="stage-top"><span id="state" class="state">Ready</span><button id="face-toggle" class="quiet" type="button" hidden>Show robot</button><button id="clone-setup-open" class="quiet" type="button">Set up my clone</button><button id="clear" class="quiet" type="button">Clear</button></div>
@@ -13,6 +13,7 @@
   <section id="voice-retry" class="voice-retry" aria-label="Unsubmitted recording" hidden><p>Your recording was not sent.</p><div class="retry-controls"><button id="retry-voice" class="quiet" type="button">Try again</button><button id="discard-voice" class="quiet" type="button">Discard</button></div></section>
   <div id="mic-check" class="mic-check" hidden><meter id="mic-level" min="0" max="100" value="0" aria-label="Microphone input level"></meter><span id="mic-status" role="status">Waiting for microphone audio…</span></div>
   <div class="call-row"><button id="call" class="call" type="button">Call</button><button id="stop" class="quiet" type="button" disabled>Interrupt</button></div>
+  <button id="settings-open" class="quiet phone-modules" type="button">Modules &amp; settings</button>
   <details><summary>Type or record instead</summary>
     <form id="composer"><label class="visually-hidden" for="message">Message</label><textarea id="message" placeholder="Type a message" rows="1" maxlength="2000"></textarea>
     <div class="controls"><button id="mic" type="button" class="mic"><span id="mic-label">Record voice</span></button><label class="toggle"><input id="speak" type="checkbox" checked> Speak replies</label><button id="send" type="submit" class="primary">Send</button></div></form>
@@ -21,4 +22,5 @@
   <input id="hands-free" type="checkbox" hidden>
 </main>
 __CLONE_SETUP_DIALOG__
+__SETTINGS_DIALOG__
 </body></html>

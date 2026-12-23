@@ -68,7 +68,7 @@ Use a phone, tablet or computer as the microphone, camera and speaker for your W
 
 - **Talk from another device:** enable Global Connect on the Windows host, connect both devices to your private Tailscale network, and pair the remote browser using the host-issued pairing code.
 - **Train from another device:** on the host, open **Set up my clone → Generate training code**. On the paired browser, choose **Set up my clone**, enter the separate one-time training code and unlock.
-- **Capture your voice:** choose a reading passage, record 8–12 seconds, listen back, confirm the exact words and save.
+- **Capture your voice:** choose a standard 8–12 second passage or extended 18–25 second reference, listen back, confirm the exact words and save. The previous browser-enrolled voice can be restored.
 - **Capture your face:** take a front-facing selfie or upload a portrait, review it, confirm permission and save.
 - **Apply your clone:** enable the optional Qwen voice and lifelike face on the Windows tray and restart Antitype to load the references.
 
@@ -78,7 +78,7 @@ The temporary training grant expires after ten minutes and can be revoked. Only 
 
 ## Module selector
 
-Open **Modules & settings** on the Windows host browser. Select installed local providers and independently tune response length, context, model retention, speech chunk length, Whisper CPU threads, hands-free pause, and avatar rendering resolution and GPU load. The selector shows active settings, pending changes, sample readiness, and shortcuts to enrollment and memory. Selections are saved for the next start so a conversation is never interrupted by an engine change.
+Open **Modules & settings** on the Windows host browser, or on Global Connect with a separate host-issued module settings code. Select installed local providers and independently tune response length, context, model retention, speech chunk length, Whisper CPU threads, hands-free pause, and avatar rendering resolution and GPU load. The selector shows active settings, pending changes, sample readiness, and shortcuts to enrollment and memory. Selections are saved for the next start so a conversation is never interrupted by an engine change.
 
 The free local profile is available now; free-tier cloud, premium cloud and hybrid profiles are shown as planned. Global Connect remains opt-in via the Windows tray, and experimental computer control stays outside the selector. See [module selector setup](docs/EASY_START.md#choose-your-modules).
 

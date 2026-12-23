@@ -80,7 +80,7 @@ class PhoneHttpTests(PhoneCase):
         self.assertIn(b"Pair this device", body)
         self.assertNotIn(self.server.token.encode(), body)
         self.assertEqual(self.request("/pair.js")[0], 200)
-        for path, sent in (("/api/status", None), ("/app.js", None), ("/api/turn/stream", {"message": "Hi", "turn_id": "a"})):
+        for path, sent in (("/api/status", None), ("/app.js", None), ("/word-clock.js", None), ("/api/turn/stream", {"message": "Hi", "turn_id": "a"})):
             for cookie in (None, f"{phone.COOKIE}=wrong", "\x01;;="):
                 self.assertEqual(self.request(path, sent, cookie=cookie)[0], 403)
 
@@ -91,12 +91,13 @@ class PhoneHttpTests(PhoneCase):
         page = self.request("/", cookie=cookie)[1]
         self.assertIn(self.server.token.encode(), page)
         self.assertNotEqual(self.server.token, self.main.token)
-        for path in ("/app.js", "/vad.js", "/phone.js", "/phone.css", "/pcm-worklet.js", "/api/status"):
+        for path in ("/app.js", "/word-clock.js", "/vad.js", "/phone.js", "/phone.css", "/pcm-worklet.js", "/api/status"):
             self.assertEqual(self.request(path, cookie=cookie)[0], 200, path)
         status, body, _ = self.request("/api/turn/stream", {"message": "Hi", "turn_id": "a"}, cookie=cookie)
         events = [json.loads(line) for line in body.splitlines()]
         self.assertEqual((status, events[-1]["reply"]), (200, "Hello from your PC."))
-        self.assertIn("audio", [event["type"] for event in events])
+        audio_event = next(event for event in events if event["type"] == "audio")
+        self.assertEqual(audio_event["display_end"], len("Hello from your PC."))
         # The PC page continues the same conversation.
         self.assertEqual(len(self.main.conversation.history), 2)
 

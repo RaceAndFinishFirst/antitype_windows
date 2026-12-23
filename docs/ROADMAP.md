@@ -15,7 +15,7 @@ Use radio buttons for exclusive provider choices and switches for optional capab
 
 ### Personal enrollment
 
-The local and Global Connect browsers include a modular **Set up my clone** dialog for guided voice reference capture, review and consent, and webcam selfie or photo selection. The optional Qwen and face engines remain independently selectable. Next: validate actual microphones and webcams, validate the new module selector on real GPUs and improve sample-quality feedback. Global Connect enrollment requires a separate ten-minute, one-device grant from the host; it does not activate cloud providers.
+The local and Global Connect browsers include a modular **Set up my clone** dialog for guided voice reference capture, review and consent, and webcam selfie or photo selection. The optional Qwen and face engines remain independently selectable. A user has reported successful remote enrollment with an Android phone; next: evaluate voice and portrait quality, validate the new module selector on real GPUs and improve sample-quality feedback. Global Connect enrollment requires a separate ten-minute, one-device grant from the host; it does not activate cloud providers.
 
 ### Proposed module boundaries
 
@@ -31,7 +31,7 @@ The local and Global Connect browsers include a modular **Set up my clone** dial
 
 | Milestone | Status | Exit criteria |
 |---|---|---|
-| 1. Local foundation | Implemented | Installer, conversation, selectable voices, robot/face, local memory and hosted Windows CI in place |
+| 1. Local foundation | Implemented | Installer, conversation with estimated playback-synchronized word reveal, selectable voices, robot/face, local memory and hosted Windows CI in place |
 | 2. Real-world validation | In progress | Test with real microphone, authorized voice and photo, actual Global Connect devices, OBS and offline real models; document latency and limitations |
 | 3. Unified modular configuration | In progress (local selector implemented) | Typed provider interfaces, profile presets, readiness/load indicators, settings controls, no automatic cloud activation |
 | 4. Cloud provider adapters | Planned | Evaluate free-tier and paid providers, document data flows/costs, validate opt-in authentication, cancellation and graceful fallback |

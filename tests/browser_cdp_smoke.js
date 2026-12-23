@@ -20,7 +20,7 @@ const exe=candidates.find(candidate=>fs.existsSync(candidate));
 if(!exe||typeof WebSocket!=='function')throw Error('Installed Chromium/Edge and Node WebSocket required.');
 const profile=fs.mkdtempSync(path.join(os.tmpdir(),'antitype-smoke-'));
 const token='mock-browser-smoke-token';
-const routes={'/':'index.html','/styles.css':'styles.css','/app.js':'app.js','/avatar.js':'avatar.js','/vad.js':'vad.js','/pcm-worklet.js':'pcm-worklet.js','/clone-setup.js':'clone-setup.js','/clone-setup.css':'clone-setup.css','/settings.js':'settings.js','/settings.css':'settings.css'};
+const routes={'/':'index.html','/styles.css':'styles.css','/app.js':'app.js','/word-clock.js':'word-clock.js','/avatar.js':'avatar.js','/vad.js':'vad.js','/pcm-worklet.js':'pcm-worklet.js','/clone-setup.js':'clone-setup.js','/clone-setup.css':'clone-setup.css','/settings.js':'settings.js','/settings.css':'settings.css'};
 const types={'.html':'text/html; charset=utf-8','.css':'text/css; charset=utf-8','.js':'text/javascript; charset=utf-8'};
 const requests=[];
 const server=http.createServer(async(req,res)=>{

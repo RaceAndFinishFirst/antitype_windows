@@ -32,8 +32,8 @@ class WholeApp(WholeAppTest):
         self.open_app()
         self.ollama.reply = reply_of(3)
         self.ask("Hello there")
-        self.expect_messages("assistant", ["".join(reply_of(3))])
         self.expect_state("Speaking")
+        self.expect_messages("assistant", ["".join(reply_of(3))])
         self.expect_state("Ready")
         self.assertEqual(self.sentences_heard(), [1, 2, 3])
         expect(self.page.locator("#timing")).to_contain_text("Voice started after")
@@ -43,6 +43,22 @@ class WholeApp(WholeAppTest):
         self.expect_messages("assistant", ["".join(reply_of(3)), reply_of(1)[0]])
         self.assertEqual([(m["role"], m["content"]) for m in self.ollama.prompts[1][1:]], [
             ("user", "Hello there"), ("assistant", "".join(reply_of(3)).strip()), ("user", "And again")])
+
+    def test_words_reveal_during_playback(self):
+        self.open_app()
+        self.ollama.reply = reply_of(3)
+        complete = "".join(self.ollama.reply)
+        self.ask("Tell me something")
+        self.expect_state("Speaking")
+        bubble = self.page.locator(".message.assistant")
+        expect(bubble).to_be_visible()
+        first = bubble.text_content()
+        self.assertTrue(first.strip() and complete.startswith(first))
+        self.assertLess(len(first), len(complete))
+        wait_until(lambda: len(bubble.text_content()) > len(first), "more words")
+        self.expect_state("Ready")
+        self.assertEqual(bubble.text_content(), complete)
+        self.assertEqual(self.sentences_heard(), [1, 2, 3])
 
     def test_cloned_voice_speaks_while_the_reply_is_still_being_written(self):
         self.voice = "qwen"
@@ -86,7 +102,10 @@ class WholeApp(WholeAppTest):
         self.expect_state("Ready")
         self.assertTrue(self.ollama.cut_off.wait(5), "The model kept writing after the interruption")
         self.assertEqual(self.ollama.finished, 0)
+        stopped_text = self.page.locator(".message.assistant").text_content()
+        self.assertLess(len(stopped_text), len("".join(self.ollama.reply)))
         self.page.wait_for_timeout(1500)
+        self.assertEqual(self.page.locator(".message.assistant").text_content(), stopped_text)
         self.assertEqual([s for s in self.sounds() if s["at"] > clicked + 300], [])
 
         # Only the part that was heard is remembered.

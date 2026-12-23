@@ -21,6 +21,7 @@ WEB = Path(__file__).with_name("web")
 LOG = logging.getLogger(__name__)
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"), "/app.js": ("app.js", "application/javascript; charset=utf-8"),
           "/face.js": ("face.js", "application/javascript; charset=utf-8"),
+          "/word-clock.js": ("word-clock.js", "application/javascript; charset=utf-8"),
           "/vad.js": ("vad.js", "application/javascript; charset=utf-8"),
           "/avatar.js": ("avatar.js", "application/javascript; charset=utf-8"), "/styles.css": ("styles.css", "text/css; charset=utf-8"),
           "/stage": ("stage.html", "text/html; charset=utf-8"), "/stage.js": ("stage.js", "application/javascript; charset=utf-8"),

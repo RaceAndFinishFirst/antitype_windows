@@ -91,6 +91,8 @@ class PhoneHttpTests(PhoneCase):
         page = self.request("/", cookie=cookie)[1]
         self.assertIn(self.server.token.encode(), page)
         self.assertIn(b'id="mic-level"', page)
+        self.assertIn(b'id="settings-open"', page)
+        self.assertIn(b'id="model-settings"', page)
         self.assertNotEqual(self.server.token, self.main.token)
         for path in ("/app.js", "/word-clock.js", "/vad.js", "/phone.js", "/phone.css", "/pcm-worklet.js", "/api/status"):
             self.assertEqual(self.request(path, cookie=cookie)[0], 200, path)
@@ -125,7 +127,7 @@ class PhoneHttpTests(PhoneCase):
 
     def test_other_routes_are_closed(self):
         cookie, _ = self.pair()
-        for path, body in (("/api/turn", {"message": "Hi"}), ("/api/persona", {}), ("/api/memory/clear", {}), ("/api/personal", None), ("/api/clone/remote/grant", {}), ("/api/clone/remote/revoke", {}), ("/api/settings", None), ("/api/settings/portrait", None), ("/api/settings/save", {}), ("/api/settings/reset", {}), ("/../phone.py", None)):
+        for path, body in (("/api/turn", {"message": "Hi"}), ("/api/persona", {}), ("/api/memory/clear", {}), ("/api/personal", None), ("/api/clone/remote/grant", {}), ("/api/clone/remote/revoke", {}), ("/api/settings/portrait", None), ("/api/settings/remote/grant", {}), ("/api/settings/remote/revoke", {}), ("/../phone.py", None)):
             self.assertEqual(self.request(path, body, cookie=cookie)[0], 404, path)
 
     def test_code_works_once_and_guessing_closes_pairing(self):
@@ -169,6 +171,48 @@ class RemoteEnrollmentTests(PhoneCase):
                 return response.status, json.loads(response.read())
         except HTTPError as error:
             return error.code, json.loads(error.read())
+
+    def test_remote_modules_require_independent_host_grant(self):
+        cookie,_=self.pair()
+        # A training code must not authorize access to module settings.
+        for route,body in (("/api/settings",None),("/api/settings/save",{}),("/api/settings/reset",{})):
+            self.assertEqual(self.request(route,body,cookie=cookie)[0],403)
+        status,training_grant=self.local("/api/clone/remote/grant",{})
+        self.assertEqual(status,200)
+        training=training_grant["code"]
+        self.assertEqual(self.request("/api/clone/remote/unlock",{"code":training},cookie=cookie)[0],200)
+        self.assertEqual(self.request("/api/settings",cookie=cookie)[0],403)
+        self.assertEqual(self.request(remote_enrollment.SETTINGS_STATUS,cookie=cookie,X_Local_Token="invalid")[0],403)
+        self.assertEqual(self.local("/api/settings/remote/grant",{},**{"X-Local-Token":"bad"})[0],403)
+        status,grant=self.local("/api/settings/remote/grant",{})
+        self.assertEqual(status,200)
+        self.assertNotIn("code",json.loads(self.request(remote_enrollment.SETTINGS_STATUS,cookie=cookie)[1]))
+        self.assertEqual(self.request("/api/settings/remote/unlock",{"code":grant["code"]},cookie=cookie,Origin="https://evil.example")[0],403)
+        self.assertEqual(self.request("/api/settings/remote/unlock",{"code":grant["code"]},cookie=cookie)[0],200)
+        with patch("antitype_local.web_settings._models",return_value=([],False)):
+            status,body,_=self.request("/api/settings",cookie=cookie)
+            self.assertEqual(status,200)
+            data=json.loads(body)
+            self.assertIsNone(data["memory_enabled"])
+            old=data["active"]["end_silence_ms"]
+            new=900 if old!=900 else 1000
+            change={"revision":data["revision"],"changes":{"end_silence_ms":new}}
+            self.assertEqual(self.request("/api/settings/save",{**change,"changes":{"hands_enabled":True}},cookie=cookie)[0],400)
+            status,body,_=self.request("/api/settings/save",change,cookie=cookie)
+            self.assertEqual(status,200)
+            saved=json.loads(body)
+            self.assertEqual(saved["pending"]["end_silence_ms"],new)
+            self.assertEqual(self.main.conversation.cfg.end_silence_ms,old)
+            self.assertTrue(saved["restart_required"])
+            # A second paired device cannot use the first device's grant.
+            self.pairing.code="123456"
+            other,_=self.pair()
+            self.assertEqual(self.request("/api/settings",cookie=other)[0],403)
+            self.assertEqual(self.request("/api/settings/portrait",cookie=cookie)[0],404)
+            self.assertEqual(self.request("/api/personal",cookie=cookie)[0],404)
+            self.assertEqual(self.local("/api/settings/remote/revoke",{})[0],200)
+            self.assertEqual(self.request("/api/settings/reset",{"revision":saved["revision"]},cookie=cookie)[0],403)
+            self.assertEqual(self.main.conversation.cfg.end_silence_ms,old)
 
     def test_direct_paired_access_is_locked_until_separate_host_code(self):
         from base64 import b64encode

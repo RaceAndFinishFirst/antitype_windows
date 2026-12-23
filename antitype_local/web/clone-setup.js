@@ -8,6 +8,15 @@
     "A few clouds floated above the quiet town. As the sun came out, we walked down to the river, talked about our plans, and watched the water.",
     "Hello there, it's great to meet you. I hope you're having a wonderful day. Let's take our time, ask good questions, and see what we can discover together."
   ];
+  const extended = [
+    "Every morning I take a moment to think about what matters most. I enjoy learning new things, meeting people, and finding better ways to solve everyday problems. Sometimes the best ideas come from a simple conversation. When things get busy, I try to slow down, stay curious, and take the next step.",
+    "A few clouds floated above the quiet town. As the sun came out, we walked down to the river, talked about our plans, and watched the water. A little farther along, we stopped for coffee and waved to a friend. It was a peaceful morning, and a lovely way to start the day.",
+    "Hello there, it's great to meet you. I hope you're having a wonderful day. Let's take our time, ask good questions, and see what we can discover together. If something is confusing, we can talk through it one step at a time. I'm happy to explore new ideas and hear what you think."
+  ];
+  const length=()=>Number($('clone-length').value)===25?25:15;
+  const passage=()=> (length()===25?extended:passages)[Number($('clone-passage').value)];
+  const duration=(seconds,max=length())=>{$('clone-duration').textContent=seconds.toFixed(1)+' s / '+max+' s';};
+  let previousVoice=false, confirmingRestore=false;
   let generation=0, mode='', capture=null, camera=null, cameraTimer=0, voice='', photo='', audioURL='', saving=false, loaded=false;
   const transcript=$('clone-transcript'), playback=$('clone-playback'), video=$('clone-camera');
   function note(kind,message,error=false){
@@ -18,6 +27,9 @@
     $('clone-record').disabled=!idle||!loaded;
     $('clone-stop').disabled=mode!=='recording'||!!capture?.stopping;
     $('clone-passage').disabled=!idle||!!voice;
+    $('clone-length').disabled=!idle||!!voice;
+    $('clone-restore-voice').hidden=!previousVoice;
+    $('clone-restore-voice').disabled=!idle||!loaded||!!voice||!previousVoice;
     transcript.disabled=mode==='recording'||mode==='mic-opening'||saving;
     $('clone-open-camera').disabled=!idle||!loaded;
     $('clone-take-photo').disabled=mode!=='camera'||!video.videoWidth;
@@ -39,6 +51,7 @@
     $('clone-remote-host').hidden=remote;
   }
   function showStored(data){
+    previousVoice=data.voice_previous===true;confirmingRestore=false;$('clone-restore-voice').textContent='Restore previous voice sample';
     for(const kind of ['voice','photo']){
       const chip=$('clone-'+kind+'-saved'), saved=data[kind+'_saved'];
       chip.textContent=saved?'Saved on PC':'Not set up';chip.classList.toggle('saved',saved);
@@ -51,7 +64,7 @@
   function clearVoice(){
     voice='';playback.pause();playback.removeAttribute('src');playback.load();playback.hidden=true;
     if(audioURL)URL.revokeObjectURL(audioURL);audioURL='';
-    $('clone-level').value=0;$('clone-duration').textContent='0.0 s / 15 s';$('clone-voice-consent').checked=false;
+    $('clone-level').value=0;duration(0);$('clone-voice-consent').checked=false;
   }
   function clearPhoto(){
     photo='';$('clone-photo-preview').removeAttribute('src');$('clone-photo-preview').hidden=true;
@@ -70,8 +83,9 @@
     session++;clearTimeout(permissionTimer);permission=null;permissionBusy=false;polling=false;
     $('clone-training-code').value='';$('clone-remote-code').textContent='';$('clone-remote-code').hidden=true;
     $('clone-remote-host-status').textContent='';$('clone-remote-device-status').textContent='';
+    $('clone-length').value='15';previousVoice=false;confirmingRestore=false;
     generation++;stopCapture();stopCamera();clearVoice();clearPhoto();mode='';loaded=false;
-    $('clone-passage').value='0';transcript.value=passages[0];$('clone-voice-saved').textContent='Checking…';$('clone-photo-saved').textContent='Checking…';
+    $('clone-passage').value='0';transcript.value=passage();$('clone-voice-saved').textContent='Checking…';$('clone-photo-saved').textContent='Checking…';
     $('clone-photo-file').value='';note('voice','');note('photo','');controls();
   }
   function endCaptures(){
@@ -150,8 +164,9 @@
   dialog.addEventListener('close',discard);
   window.addEventListener('pagehide',discard);
   document.addEventListener('visibilitychange',()=>{if(remote&&document.hidden&&dialog.open&&!saving)dialog.close();});
-  $('clone-passage').addEventListener('change',()=>{transcript.value=passages[Number($('clone-passage').value)];controls();});
-  transcript.value=passages[0];
+  $('clone-passage').addEventListener('change',()=>{transcript.value=passage();controls();});
+  $('clone-length').addEventListener('change',()=>{transcript.value=passage();duration(0);controls();});
+  transcript.value=passage();
   for(const id of ['clone-transcript','clone-voice-consent','clone-photo-consent'])$(id).addEventListener('input',controls);
 
   async function finishRecording(){
@@ -163,12 +178,12 @@
       if(rec.frames<rec.rate*3)throw new Error('Record at least 3 seconds. Aim for 8–12 seconds.');
       const samples=new Float32Array(rec.frames);let pos=0;
       for(const chunk of rec.chunks){samples.set(chunk,pos);pos+=chunk.length;}
-      const wav=await recorder.encode({rate:rec.rate,maxSeconds:15},samples);
+      const wav=await recorder.encode({rate:rec.rate,maxSeconds:rec.maxSeconds},samples);
       if(capture!==rec)return;
       voice=wav;
       const bytes=Uint8Array.from(atob(wav),c=>c.charCodeAt(0));
       audioURL=URL.createObjectURL(new Blob([bytes],{type:'audio/wav'}));playback.src=audioURL;playback.hidden=false;
-      $('clone-duration').textContent=(rec.frames/rec.rate).toFixed(1)+' s / 15 s';
+      duration(rec.frames/rec.rate,rec.maxSeconds);
       note('voice','Listen to your sample. Confirm the exact words and save, or record again.');
     }catch(err){if(capture===rec)note('voice',err.message,true);}
     finally{if(capture===rec){stopCapture();mode='';$('clone-level').value=0;controls();}}
@@ -176,20 +191,20 @@
   $('clone-record').addEventListener('click',async()=>{
     if(mode||saving||!loaded||!recorder.available())return;
     clearVoice();mode='mic-opening';controls();note('voice','Allow microphone access to begin.');
-    const rec={chunks:[],frames:0,rate:0,input:null,stopping:false,timer:0};capture=rec;
+    const rec={chunks:[],frames:0,rate:0,input:null,stopping:false,timer:0,maxSeconds:length()};capture=rec;
     try{
       const input=await recorder.open(samples=>{
         if(capture!==rec||!rec.rate)return;
-        const remaining=rec.rate*15-rec.frames, part=samples.subarray(0,remaining);
+        const remaining=rec.rate*rec.maxSeconds-rec.frames, part=samples.subarray(0,remaining);
         if(part.length){rec.chunks.push(part);rec.frames+=part.length;}
         let sum=0;for(const x of part)sum+=x*x;
         $('clone-level').value=Math.min(1,Math.sqrt(sum/Math.max(part.length,1))*4);
-        $('clone-duration').textContent=(rec.frames/rec.rate).toFixed(1)+' s / 15 s';
-        if(rec.frames>=rec.rate*15)void finishRecording();
+        duration(rec.frames/rec.rate,rec.maxSeconds);
+        if(rec.frames>=rec.rate*rec.maxSeconds)void finishRecording();
       },message=>{if(capture===rec){stopCapture();mode='';note('voice',message,true);controls();}});
       if(capture!==rec){if(input)recorder.release(input);return;}
       if(!input)throw new Error('Microphone is unavailable.');
-      rec.input=input;rec.rate=input.rate;mode='recording';rec.timer=setTimeout(finishRecording,15500);
+      rec.input=input;rec.rate=input.rate;mode='recording';rec.timer=setTimeout(finishRecording,rec.maxSeconds*1000+500);
       note('voice','Recording. Read the passage, then press Stop.');controls();
     }catch(err){if(capture===rec){stopCapture();mode='';note('voice','Microphone: '+err.message,true);controls();}}
   });
@@ -252,6 +267,14 @@
     }catch(err){note(kind,err.message,true);if(remote&&err.status===403){endCaptures();$('clone-remote-device-status').textContent=err.message;}}
     finally{saving=false;controls();}
   }
+  $('clone-restore-voice').addEventListener('click',async()=>{
+    if(mode||saving||!loaded||!previousVoice||voice)return;
+    if(!confirmingRestore){confirmingRestore=true;$('clone-restore-voice').textContent='Confirm restore';note('voice','This replaces the current voice reference with the previous saved sample.');return;}
+    saving=true;controls();
+    try{showStored(await api('/api/clone/voice/restore',{authorized:true}));note('voice','Previous voice restored. Restart Antitype to use it.');}
+    catch(err){note('voice',err.message,true);if(remote&&err.status===403)endCaptures();}
+    finally{saving=false;controls();}
+  });
   $('clone-save-voice').addEventListener('click',()=>save('voice'));
   $('clone-save-photo').addEventListener('click',()=>save('photo'));
   controls();

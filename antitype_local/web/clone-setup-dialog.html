@@ -17,7 +17,8 @@
   <div id="clone-grid" class="clone-grid">
     <section class="clone-card" aria-labelledby="clone-voice-heading">
       <div class="clone-card-head"><h2 id="clone-voice-heading">Voice training</h2><span id="clone-voice-saved" class="clone-chip">Checking…</span></div>
-      <p>Read a passage naturally in a quiet room. Aim for 8–12 seconds.</p>
+      <p>Read naturally in a quiet room. Longer recordings may help, but a clean, accurate short sample can sound better.</p>
+      <label for="clone-length">Reference length</label><select id="clone-length"><option value="15">Standard · 8–12 seconds (15 s max)</option><option value="25">Extended · 18–25 seconds (25 s max)</option></select>
       <label for="clone-passage">Reading passage</label>
       <select id="clone-passage"><option value="0">Everyday conversation</option><option value="1">A short story</option><option value="2">Warm welcome</option></select>
       <label for="clone-transcript">Exact words to read (edit if you say something different)</label>
@@ -27,6 +28,7 @@
       <audio id="clone-playback" controls hidden aria-label="Listen to your recording"></audio>
       <label class="clone-consent"><input type="checkbox" id="clone-voice-consent"> I have permission to clone this voice, and the text matches what was spoken.</label>
       <button id="clone-save-voice" class="primary clone-save" type="button" disabled>Save voice sample</button>
+      <button id="clone-restore-voice" class="quiet" type="button" hidden disabled>Restore previous voice sample</button>
       <p id="clone-voice-status" class="clone-status" role="status"></p>
       <p class="clone-next">Use the tray’s Voice menu to select Your cloned voice (Qwen), installing it if needed. Restart Antitype after changing an existing voice sample.</p>
     </section>

@@ -1,5 +1,7 @@
 (() => {
   const $=id=>document.getElementById(id), dialog=$('model-settings'), form=$('settings-form');
+  const remote=document.body.classList.contains('phone'),remoteStatus='/api/settings/remote/status';
+  let permission=null,permissionBusy=false,polling=false,permissionTimer=0;
   const token=document.querySelector('meta[name="local-token"]').content;
   const inputs=[...form.querySelectorAll('[data-field]')];
   const numberFields=new Set(inputs.filter(el=>el.type==='range').map(el=>el.dataset.field));
@@ -18,7 +20,7 @@
     return Object.fromEntries(inputs.map(el=>[el.dataset.field,getField(el)]).filter(([key,value])=>snapshot.pending[key]!==value));
   }
   function controls(){
-    const locked=!snapshot||saving||snapshot.damaged;
+    const locked=!snapshot||saving||snapshot.damaged||(remote&&!permission?.unlocked);
     for(const el of inputs)el.disabled=locked;
     for(const el of form.querySelectorAll('output[data-value]')){
       const field=el.dataset.value;const value=getField($('setting-'+field));el.textContent=field==='whisper_threads'&&value===0?'Auto':value+(units[field]||'');
@@ -34,11 +36,18 @@
     $('settings-enroll').disabled=saving||dirty;
     $('settings-personal').disabled=saving||dirty||snapshot?.memory_enabled==null;
     $('settings-reset').disabled=!snapshot||saving||!snapshot.overrides.length&&!snapshot.damaged;
-    $('settings-close').disabled=saving;$('settings-view-photo').disabled=!snapshot?.photo||saving;
+    $('settings-close').disabled=saving;$('settings-view-photo').disabled=remote||!snapshot?.photo||saving;
+    $('settings-content').hidden=remote&&!permission?.unlocked;
+    $('settings-remote-host').hidden=remote;$('settings-remote-device').hidden=!remote;
+    $('settings-remote-grant').disabled=permissionBusy||polling||saving||!permission?.connected;
+    $('settings-remote-revoke').disabled=permissionBusy||polling||saving||!permission?.remaining_seconds;
+    $('settings-remote-unlock').disabled=permissionBusy||polling||saving||!permission?.available||!/^\d{6}$/.test($('settings-device-code').value);
+    $('settings-remote-end').hidden=!permission?.unlocked;$('settings-remote-end').disabled=permissionBusy||polling||saving;
+    $('settings-remote-unlock').hidden=!!permission?.unlocked;$('settings-device-code').hidden=!!permission?.unlocked;
   }
   async function request(route,body){
     const response=await fetch(route,{signal:AbortSignal.timeout(15000),headers:{'X-Local-Token':token,...(body?{'Content-Type':'application/json'}:{})},...(body?{method:'POST',body:JSON.stringify(body)}:{})});
-    const data=await response.json();if(!response.ok)throw new Error(data.error||'Local settings request failed.');return data;
+    const data=await response.json();if(!response.ok){const err=new Error(data.error||'Local settings request failed.');err.status=response.status;throw err;}return data;
   }
   function modelOptions(data){
     const select=$('setting-model');
@@ -76,24 +85,82 @@
     controls();
   }
   function clearPhoto(){$('settings-photo').removeAttribute('src');$('settings-photo').hidden=true;$('settings-photo-status').textContent='';}
+  const permissionStatus=()=>$(remote?'settings-remote-device-status':'settings-remote-host-status');
+  function renderPermission(data){
+    permission=data;const minutes=Math.ceil((data.remaining_seconds||0)/60);
+    if(remote){
+      if(!data.unlocked){snapshot=null;clearPhoto();}
+      permissionStatus().textContent=data.unlocked?'Module editing unlocked for up to '+minutes+' min. Save changes for the next host restart.':
+        data.available?'Enter the module settings code shown on the PC.':'Module editing is locked. Generate a code on the Windows dashboard.';
+    }else{
+      $('settings-remote-code').textContent=data.code||'';$('settings-remote-code').hidden=!data.code;
+      permissionStatus().textContent=!data.connected?'Enable Global Connect in the Windows tray first.':
+        data.claimed?'Module editing unlocked on one paired device for up to '+minutes+' min.':
+        minutes?'Code expires in about '+minutes+' min.':'Remote module editing is off.';
+    }
+    controls();
+  }
+  function losePermission(err){
+    if(remote&&err.status===403){permission=null;snapshot=null;permissionStatus().textContent=err.message;controls();}
+  }
+  async function loadSettings(id){
+    say('Loading local model settings…');
+    try{const data=await request('/api/settings');if(generation===id&&dialog.open&&(!remote||permission?.unlocked)){say('');show(data);}}
+    catch(err){if(generation===id){say(err.message,true);losePermission(err);}}
+  }
+  async function refreshPermission(id){
+    if(id!==generation||!dialog.open)return;
+    if(!saving&&!permissionBusy&&!polling){
+      polling=true;controls();
+      try{
+        const data=await request(remoteStatus);
+        if(id!==generation||!dialog.open)return;
+        renderPermission(data);
+        if(remote&&data.unlocked&&!snapshot)await loadSettings(id);
+      }catch(err){if(id===generation){permissionStatus().textContent=err.message;if(remote){permission=null;snapshot=null;}}}
+      finally{if(id===generation){polling=false;controls();}}
+    }
+    if(id===generation&&dialog.open){clearTimeout(permissionTimer);permissionTimer=setTimeout(()=>refreshPermission(id),5000);}
+  }
+  async function permissionAction(action,body={}){
+    if(permissionBusy||polling||saving||!dialog.open)return;
+    const id=generation;permissionBusy=true;controls();
+    try{
+      const data=await request('/api/settings/remote/'+action,body);
+      if(id!==generation||!dialog.open)return;
+      $('settings-device-code').value='';renderPermission(data);
+      if(remote&&data.unlocked&&!snapshot)await loadSettings(id);
+    }catch(err){if(id===generation){permissionStatus().textContent=err.message;losePermission(err);}}
+    finally{if(id===generation){permissionBusy=false;controls();}}
+  }
+  $('settings-device-code').addEventListener('input',controls);
+  $('settings-remote-grant').addEventListener('click',()=>permissionAction('grant'));
+  $('settings-remote-revoke').addEventListener('click',()=>permissionAction('revoke'));
+  $('settings-remote-unlock').addEventListener('click',()=>permissionAction('unlock',{code:$('settings-device-code').value}));
+  $('settings-remote-end').addEventListener('click',()=>permissionAction('end'));
   $('settings-open').addEventListener('click',async()=>{
     if(dialog.open||!window.cloneCapture?.available())return;
-    const id=++generation;snapshot=null;confirmingReset=false;$('settings-reset').textContent='Restore launch defaults';clearPhoto();say('Loading local model settings…');dialog.showModal();controls();
-    try{const data=await request('/api/settings');if(generation===id){say('');show(data);}}
-    catch(err){if(generation===id)say(err.message,true);}
+    const id=++generation;snapshot=null;permission=null;confirmingReset=false;$('settings-reset').textContent='Restore launch defaults';clearPhoto();say('');dialog.showModal();controls();
+    if(!remote)void loadSettings(id);
+    void refreshPermission(id);
   });
   $('settings-enroll').addEventListener('click',()=>{if(saving||Object.keys(changes()).length)return;dialog.close();$('clone-setup-open').click();});
-  $('settings-personal').addEventListener('click',()=>{if(saving||Object.keys(changes()).length)return;dialog.close();$('personal').open=true;$('personal').scrollIntoView({block:'start'});});
+  $('settings-personal').addEventListener('click',()=>{if(remote||saving||Object.keys(changes()).length)return;dialog.close();$('personal').open=true;$('personal').scrollIntoView({block:'start'});});
   $('settings-close').addEventListener('click',()=>{if(!saving)dialog.close();});
   dialog.addEventListener('cancel',event=>{if(saving)event.preventDefault();});
-  dialog.addEventListener('close',()=>{generation++;snapshot=null;clearPhoto();controls();});
-  window.addEventListener('pagehide',()=>{generation++;clearPhoto();});
+  function closeSettings(){
+    generation++;clearTimeout(permissionTimer);snapshot=null;permission=null;permissionBusy=polling=false;clearPhoto();
+    $('settings-device-code').value='';$('settings-remote-code').textContent='';$('settings-remote-code').hidden=true;permissionStatus().textContent='';controls();
+  }
+  dialog.addEventListener('close',closeSettings);
+  window.addEventListener('pagehide',closeSettings);
+  document.addEventListener('visibilitychange',()=>{if(remote&&document.hidden&&dialog.open&&!saving)dialog.close();});
   form.addEventListener('input',()=>{confirmingReset=false;$('settings-reset').textContent='Restore launch defaults';controls();});
   form.addEventListener('submit',async event=>{
     event.preventDefault();if(saving||!snapshot||!Object.keys(changes()).length)return;
     saving=true;controls();say('Saving local preferences…');
     try{const data=await request('/api/settings/save',{revision:snapshot.revision,changes:changes()});show(data);say('Saved locally. Stop and Start Antitype from the tray, or restart your PowerShell launch, to apply the changes.');}
-    catch(err){say(err.message,true);}
+    catch(err){say(err.message,true);losePermission(err);}
     finally{saving=false;controls();}
   });
   $('settings-reset').addEventListener('click',async()=>{
@@ -102,10 +169,11 @@
     saving=true;controls();
     try{
       await request('/api/settings/reset',{revision:snapshot.revision});show(await request('/api/settings'));say('Browser preferences cleared. Restart to use original launch and tray settings.');
-    }catch(err){say(err.message,true);}
+    }catch(err){say(err.message,true);losePermission(err);}
     finally{saving=false;confirmingReset=false;$('settings-reset').textContent='Restore launch defaults';controls();}
   });
   $('settings-view-photo').addEventListener('click',async()=>{
+    if(remote)return;
     const id=generation;
     try{
       const response=await fetch('/api/settings/portrait',{headers:{'X-Local-Token':token},signal:AbortSignal.timeout(10000)});

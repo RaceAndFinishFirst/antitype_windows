@@ -1,0 +1,41 @@
+<dialog id="diagnostics" aria-labelledby="diagnostics-title">
+  <header class="settings-head"><div><h1 id="diagnostics-title">Diagnostics &amp; quality</h1><p>Check the Windows host and measure your actual conversations. This panel never records or sends your speech.</p></div><button id="diagnostics-close" class="quiet" type="button">Close</button></header>
+  <p id="diagnostics-status" role="status">Waiting for host telemetry…</p>
+  <div class="diagnostics-grid">
+    <section class="diagnostics-card"><h2>Host resources</h2>
+      <div class="metrics-row"><span>GPU memory</span><strong id="diagnostics-vram">—</strong></div><progress id="diagnostics-vram-bar" max="100" hidden aria-label="Host GPU memory used"></progress>
+      <div class="metrics-row"><span>GPU compute</span><strong id="diagnostics-gpu">—</strong></div>
+      <div class="metrics-row"><span>System RAM</span><strong id="diagnostics-ram">—</strong></div><progress id="diagnostics-ram-bar" max="100" hidden aria-label="Host system RAM used"></progress>
+      <small>System-wide measurements include other applications. GPU readings refer to NVIDIA GPU 0.</small>
+    </section>
+    <section class="diagnostics-card"><h2>Active modules</h2>
+      <dl class="settings-running">
+        <div><dt>Conversation</dt><dd id="diagnostics-brain">—</dd></div>
+        <div><dt>Model residency</dt><dd id="diagnostics-residency">—</dd></div>
+        <div><dt>Startup preload</dt><dd id="diagnostics-preload">—</dd></div>
+        <div><dt>Voice</dt><dd id="diagnostics-voice">—</dd></div>
+        <div><dt>Avatar</dt><dd id="diagnostics-face">—</dd></div>
+        <div><dt>Recognition</dt><dd id="diagnostics-recognition">—</dd></div>
+      </dl>
+      <small>Configured engines are not proof of voice, face or microphone quality.</small>
+    </section>
+  </div>
+  <section class="diagnostics-card"><h2>Conversation timing</h2>
+    <p>Last 12 completed turns in this browser tab. Voice start is an estimate from request submission to scheduled playback, not acoustic measurement. Hands-free silence before submission is not included.</p>
+    <div class="diagnostics-stats"><div><small>Voice start · median</small><strong id="diagnostics-median">—</strong><span id="diagnostics-count">0 voice replies</span></div><div><small>Latest reply start</small><strong id="diagnostics-latest">—</strong><span id="diagnostics-latest-kind">No completed turns</span></div></div>
+    <div class="diagnostics-table"><table><thead><tr><th>Input</th><th>STT</th><th>First text</th><th>First audio</th><th>Playback</th><th>Total host</th></tr></thead><tbody id="diagnostics-turns"></tbody></table></div>
+    <p id="diagnostics-empty">Have a conversation, then return here to see the measurements.</p>
+    <div class="clone-buttons"><button id="diagnostics-copy" class="primary" type="button">Copy timing report</button><button id="diagnostics-clear" class="quiet" type="button">Clear measurements</button></div><p id="diagnostics-report-status" role="status"></p>
+  </section>
+  <section class="diagnostics-card"><h2>Real-world validation checklist</h2><p>These are manual checks, not automated pass results. Check them only after testing. The checklist resets when this tab reloads.</p>
+    <div class="diagnostics-checks">
+      <label><input type="checkbox" value="microphone"> Microphone recognizes speech before typing</label>
+      <label><input type="checkbox" value="hands-free"> Hands-free pauses and interruption work</label>
+      <label><input type="checkbox" value="voice"> Voice sounds like the person enrolled</label>
+      <label><input type="checkbox" value="portrait"> Avatar resembles the portrait and lip-syncs</label>
+      <label><input type="checkbox" value="restart"> Voice and portrait persist after host restart</label>
+      <label><input type="checkbox" value="offline"> Local call works with internet disconnected (Windows only)</label>
+      <label><input type="checkbox" value="obs"> OBS filming stage tested (optional)</label>
+    </div>
+  </section>
+</dialog>

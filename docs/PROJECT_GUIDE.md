@@ -107,7 +107,7 @@ Local version:
 - Global Connect: a successful Android phone connection and voice/photo enrollment was user-reported on Dec 22, 2026. Real-device call, echo, timing and desktop-device tests remain open.
 - Guided clone setup has browser tests using simulated camera and microphone devices, plus a user report of successful real-phone voice and portrait saves. Real voice/face quality still needs validation.
 - The [lifelike face](../FACE_LOCAL.md) with a real person's photo, and its lip sync judged by eye and ear.
-- Cloning a real person's recording (`-Voice qwen`). Only a synthetic voice has been cloned so far, and nobody has judged the sound by ear.
+- Real Qwen clone quality: user reported that the phone-enrolled voice sounds good during longer replies; independently repeat the test after restarts and compare standard vs extended reference length.
 - The cloned voice together with computer control on one 12 GB card.
 
 Cloud Windows version:
@@ -124,6 +124,10 @@ Computer control on Windows:
 Shared code:
 
 - The preserved upstream runtime has not been tested on its original target platform; platform-specific tests skip on Windows.
+
+## Finishing the first two product milestones
+
+The local conversation baseline and phone pairing are working. Use the **Diagnostics & quality** panel after real microphone and typed turns to collect numeric-only timing samples. Compare the voice and avatar by ear and eye, check interruption, persistence after a restart, real offline operation, and OBS if needed. Check the active engines and installed options; compare editable performance presets without changing providers. Record repeatable results in VALIDATION_WINDOWS.md only after real hardware testing, without private media or configuration. An automated pass is not a substitute for subjective likeness, a real microphone, or real device testing.
 
 ## Checks and merging
 

@@ -228,7 +228,7 @@ class PhoneHandler(Handler):
         if urlsplit(self.path).path == "/":
             body = (WEB/("phone.html" if paired else "pair.html")).read_bytes()
             if paired:
-                body = body.replace(b"__LOCAL_TOKEN__", self.server.token.encode("ascii")).replace(b"__CLONE_SETUP_DIALOG__", (WEB/"clone-setup-dialog.html").read_bytes()).replace(b"__SETTINGS_DIALOG__", (WEB/"settings-dialog.html").read_bytes())
+                body = body.replace(b"__LOCAL_TOKEN__", self.server.token.encode("ascii")).replace(b"__CLONE_SETUP_DIALOG__", (WEB/"clone-setup-dialog.html").read_bytes()).replace(b"__SETTINGS_DIALOG__", (WEB/"settings-dialog.html").read_bytes()).replace(b"__DIAGNOSTICS_DIALOG__", (WEB/"diagnostics-dialog.html").read_bytes())
             self._send(200, body, "text/html; charset=utf-8")
         elif not paired and self.path not in BEFORE_PAIRING:
             self._json(403, {"error": "Pair this device first."})

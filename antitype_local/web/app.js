@@ -46,10 +46,12 @@
     }
   }
   async function pollTelemetry(){
-    if(trackingStopped||!$('gpu-memory'))return;
+    if(trackingStopped)return;
+    // The Windows dashboard already polls. A paired browser probes only while the panel is open.
+    if(!$('gpu-memory')&&!window.localDiagnostics?.isOpen()){progressTimer=setTimeout(pollTelemetry,1000);return;}
     const controller=new AbortController(), timeout=setTimeout(()=>controller.abort(),5500);
-    try{const response=await fetch('/api/progress',{headers:{'X-Local-Token':token},signal:controller.signal});if(!response.ok)throw new Error('telemetry unavailable');showTelemetry(await response.json());}
-    catch{showTelemetry({});}
+    try{const response=await fetch('/api/progress',{headers:{'X-Local-Token':token},signal:controller.signal});if(!response.ok)throw new Error('telemetry unavailable');const data=await response.json();showTelemetry(data);window.localDiagnostics?.telemetry(data);}
+    catch{showTelemetry({});window.localDiagnostics?.telemetry(null);}
     finally{clearTimeout(timeout);if(!trackingStopped)progressTimer=setTimeout(pollTelemetry,document.hidden?10000:2500);}
   }
   function warn(text){warning.hidden=!text;warning.textContent=text||'';}
@@ -160,7 +162,7 @@
     window.stageLink?.speech(decoded,at-context.currentTime+(context.outputLatency||0));
     face?.start(()=>context.currentTime-at-(context.outputLatency||0));
     turn.spoken.push({index:event.index,at});
-    turn.soundMs??=performance.now()-turn.startedAt;
+    turn.soundMs??=performance.now()-turn.startedAt+Math.max(0,at-context.currentTime+(context.outputLatency||0))*1000;
     $('stop').disabled=false;status('Speaking');
   }
   function finishSpeech(turn){
@@ -268,7 +270,7 @@
       if(!mine.interrupted&&!pageLeaving){
         if(!mine.done)throw new Error('The local server stopped before finishing the reply.');
         await mine.queue;
-        if(!mine.interrupted)showTiming(mine);
+        if(!mine.interrupted){showTiming(mine);window.localDiagnostics?.record(mine.timing,body.recording?'voice':'text',mine.soundMs);}
       }
     }catch(err){
       if(!mine.interrupted&&!pageLeaving){
@@ -550,7 +552,7 @@
     hideCaption();stopSpeech();
   });
   const settingsController=new AbortController(),settingsTimeout=setTimeout(()=>settingsController.abort(),5000);
-  fetch('/api/status',{signal:settingsController.signal}).then(r=>r.json()).then(config=>{maxSeconds=config.max_recording_seconds||25;voiceType=config.voice;endSilenceMs=config.end_silence_ms||700;previewProvider=config.preview_provider==='sherpa'?'sherpa':'whisper';input.maxLength=config.max_input_chars;$('model').textContent=config.model;if(config.face)window.localFace?.connect?.(token);$('voice-info').textContent=voiceType==='qwen'?'Qwen cloned voice':voiceType==='kokoro'?'Kokoro local voice':voiceType==='system'?'Windows local voice':voiceType==='flite'?'Flite local voice':'Text only';if(voiceType==='off'){$('speak').checked=false;$('speak').disabled=true;}}).catch(err=>warn('Could not load local settings: '+err.message)).finally(()=>{clearTimeout(settingsTimeout);settingsReady=true;controls();});
+  fetch('/api/status',{signal:settingsController.signal}).then(r=>r.json()).then(config=>{window.localDiagnostics?.configure(config);maxSeconds=config.max_recording_seconds||25;voiceType=config.voice;endSilenceMs=config.end_silence_ms||700;previewProvider=config.preview_provider==='sherpa'?'sherpa':'whisper';input.maxLength=config.max_input_chars;$('model').textContent=config.model;if(config.face)window.localFace?.connect?.(token);$('voice-info').textContent=voiceType==='qwen'?'Qwen cloned voice':voiceType==='kokoro'?'Kokoro local voice':voiceType==='system'?'Windows local voice':voiceType==='flite'?'Flite local voice':'Text only';if(voiceType==='off'){$('speak').checked=false;$('speak').disabled=true;}}).catch(err=>warn('Could not load local settings: '+err.message)).finally(()=>{clearTimeout(settingsTimeout);settingsReady=true;controls();});
   controls();
   pollTelemetry();elapsedTimer=setInterval(showElapsed,250);
 })();

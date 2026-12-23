@@ -6,6 +6,13 @@
   const inputs=[...form.querySelectorAll('[data-field]')];
   const numberFields=new Set(inputs.filter(el=>el.type==='range').map(el=>el.dataset.field));
   const boolFields=new Set(['face_enabled','release_after_turn','preload_brain']);
+  // These are editable starting points, not measured performance promises.
+  // Never choose a provider or turn on an engine, cloud profile, or desktop access.
+  const presets={
+    speed:{context_tokens:1536,max_reply_tokens:80,max_chunk_chars:84,keep_alive:120,face_motion:'half'},
+    balanced:{context_tokens:2048,max_reply_tokens:128,max_chunk_chars:140,keep_alive:120,face_motion:'auto'},
+    quality:{context_tokens:3072,max_reply_tokens:192,max_chunk_chars:180,keep_alive:120,face_motion:'auto'}
+  };
   const units={face_size:' px',context_tokens:' tokens',max_reply_tokens:' tokens',keep_alive:' s',end_silence_ms:' ms',max_recording_seconds:' s',max_chunk_chars:' chars',whisper_threads:' threads'};
   const voiceNames={system:'Windows voice',kokoro:'Kokoro',qwen:'Qwen clone',flite:'Flite',off:'Text only'};
   let snapshot=null, saving=false, generation=0, confirmingReset=false;
@@ -22,6 +29,7 @@
   function controls(){
     const locked=!snapshot||saving||snapshot.damaged||(remote&&!permission?.unlocked);
     for(const el of inputs)el.disabled=locked;
+    $('settings-preset').disabled=locked;$('settings-preset-apply').disabled=locked||!Object.hasOwn(presets,$('settings-preset').value);
     for(const el of form.querySelectorAll('output[data-value]')){
       const field=el.dataset.value;const value=getField($('setting-'+field));el.textContent=field==='whisper_threads'&&value===0?'Auto':value+(units[field]||'');
     }
@@ -133,6 +141,14 @@
     }catch(err){if(id===generation){permissionStatus().textContent=err.message;losePermission(err);}}
     finally{if(id===generation){permissionBusy=false;controls();}}
   }
+  $('settings-preset').addEventListener('change',controls);
+  $('settings-preset-apply').addEventListener('click',()=>{
+    const value=$('settings-preset').value;
+    if($('settings-preset-apply').disabled||!snapshot||!Object.hasOwn(presets,value))return;
+    for(const [key,setting] of Object.entries(presets[value]))setField($('setting-'+key),setting);
+    $('settings-preset-note').textContent='Preset staged in sliders. Review changes, then save for next start. Actual speed and quality depend on hardware and models.';
+    confirmingReset=false;$('settings-reset').textContent='Restore launch defaults';controls();
+  });
   $('settings-device-code').addEventListener('input',controls);
   $('settings-remote-grant').addEventListener('click',()=>permissionAction('grant'));
   $('settings-remote-revoke').addEventListener('click',()=>permissionAction('revoke'));
@@ -140,7 +156,7 @@
   $('settings-remote-end').addEventListener('click',()=>permissionAction('end'));
   $('settings-open').addEventListener('click',async()=>{
     if(dialog.open||!window.cloneCapture?.available())return;
-    const id=++generation;snapshot=null;permission=null;confirmingReset=false;$('settings-reset').textContent='Restore launch defaults';clearPhoto();say('');dialog.showModal();controls();
+    const id=++generation;snapshot=null;permission=null;confirmingReset=false;$('settings-preset').value='';$('settings-preset-note').textContent='Nothing changes until you save and restart.';$('settings-reset').textContent='Restore launch defaults';clearPhoto();say('');dialog.showModal();controls();
     if(!remote)void loadSettings(id);
     void refreshPermission(id);
   });

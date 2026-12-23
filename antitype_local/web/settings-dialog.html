@@ -23,6 +23,10 @@
   </section>
   <div class="settings-layout">
     <form id="settings-form">
+      <fieldset><legend>Performance presets</legend><p>Starting points for testing. Presets adjust local performance settings without changing your model, voice, or avatar engine. Review the sliders before saving.</p>
+        <div class="setting-control"><label for="settings-preset">Preset</label><select id="settings-preset"><option value="">Choose a starting point</option><option value="speed">Faster responses</option><option value="balanced">Balanced</option><option value="quality">Longer context and voice chunks</option></select></div>
+        <button id="settings-preset-apply" class="quiet" type="button" disabled>Apply preset to sliders</button><small id="settings-preset-note">Nothing changes until you save and restart.</small>
+      </fieldset>
       <fieldset><legend>Avatar</legend><p>Compare the original portrait to the animated result. Change rendering workload independently of voice.</p>
         <div class="setting-control"><label for="setting-face_enabled">Avatar engine</label><select id="setting-face_enabled" data-field="face_enabled"><option value="false">Animated robot</option><option value="true">TalkingHead · local photo animation</option></select><small id="settings-face-ready"></small></div>
         <div class="setting-control"><label for="setting-face_motion">Animation quality / GPU load</label><select id="setting-face_motion" data-field="face_motion"><option value="auto">Balanced · automatically interpolate with Qwen</option><option value="full">Full motion · render every frame</option><option value="half">Lower load · interpolate alternate frames</option></select><small>Full motion is experimental with the cloned voice; it can make speech stutter.</small></div>

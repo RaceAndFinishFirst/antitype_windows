@@ -37,6 +37,14 @@ class ModelSettings(WholeAppTest):
         expect(page.locator("#setting-voice_provider")).to_have_value("system")
         self.assertFalse(settings.exists())
         self.assertEqual(self.ollama.questions,[])
+        page.locator("#settings-preset").select_option("speed")
+        page.locator("#settings-preset-apply").click()
+        expect(page.locator("#setting-context_tokens")).to_have_value("1536")
+        expect(page.locator("#setting-max_chunk_chars")).to_have_value("84")
+        expect(page.locator("#setting-voice_provider")).to_have_value("system")
+        expect(page.locator("#settings-pending")).to_have_text("Unsaved changes")
+        page.locator("#settings-close").click()
+        self.assertFalse(settings.exists())
 
     def test_preferences_are_applied_when_real_local_process_starts(self):
         with tempfile.TemporaryDirectory() as folder:

@@ -6,6 +6,7 @@ const vm = require('node:vm');
 
 const app = readFileSync(join(__dirname,'..','antitype_local','web','app.js'),'utf8');
 const vad = readFileSync(join(__dirname,'..','antitype_local','web','vad.js'),'utf8');
+const phone = readFileSync(join(__dirname,'..','antitype_local','web','phone.js'),'utf8');
 const wordClock = readFileSync(join(__dirname,'..','antitype_local','web','word-clock.js'),'utf8');
 const drain = async () => {for(let i=0;i<5;i++)await new Promise(resolve => setImmediate(resolve));};
 const response = (status, body) => ({ok:status>=200&&status<300,status,json:async()=>body});
@@ -20,9 +21,9 @@ function openReply(){
 }
 const provisional = transcript => response(200,{transcript,provisional:true});
 
-async function harness({ partial, final=finalResponse, maxSeconds=25, rate=16000, previewProvider='whisper', progress=()=>({}) }={}){
-  let nextTimer=1,node,streamRequests=0,trackStopped=false,nextFrame=1,source,analyser,clock=0;const sources=[],frames=new Map(),avatarEvents=[];
-  const timers=new Map(),elements=new Map(),windowEvents=new Map(),requests=[],trackEvents=new Map();
+async function harness({ partial, final=finalResponse, maxSeconds=25, rate=16000, previewProvider='whisper', progress=()=>({}), isPhone=false, audioMode='normal', permission=null }={}){
+  let nextTimer=1,node,streamRequests=0,trackStopped=false,nextFrame=1,source,analyser,clock=0,contextAudio,resumes=0,awaitPermission;const sources=[],frames=new Map(),avatarEvents=[];
+  const timers=new Map(),elements=new Map(),windowEvents=new Map(),documentEvents=new Map(),requests=[],trackEvents=new Map(),audioEvents=new Map();
   const element=id=>{
     if(!elements.has(id))elements.set(id,{hidden:false,disabled:false,textContent:'',value:'',checked:false,
       children:[],classList:{toggle(){},add(){}},events:new Map(),
@@ -34,7 +35,15 @@ async function harness({ partial, final=finalResponse, maxSeconds=25, rate=16000
   const track={stop(){trackStopped=true;},addEventListener(name,callback){trackEvents.set(name,callback);}};
   const connection=()=>({connect(){},disconnect(){}});
   class AudioContext {
-    constructor(){this.sampleRate=rate;this.state='running';this.destination={};this.audioWorklet={addModule:async()=>{}};}
+    constructor(){contextAudio=this;this.sampleRate=rate;this.state=audioMode==='normal'?'running':'suspended';this.destination={};this.audioWorklet={addModule:async()=>{}};}
+    resume(){
+      resumes++;
+      if(audioMode==='blocked')return new Promise(()=>{});
+      if(audioMode==='permission-first'&&!streamRequests)return new Promise(resolve=>{awaitPermission=resolve;});
+      this.state='running';return Promise.resolve();
+    }
+    addEventListener(name,cb){audioEvents.set(name,cb);}
+    removeEventListener(name,cb){if(audioEvents.get(name)===cb)audioEvents.delete(name);}
     get currentTime(){return clock;}
     createMediaStreamSource(){return connection();}
     async decodeAudioData(){return {duration:1,sampleRate:rate,getChannelData:()=>new Float32Array(rate).fill(.1)};}
@@ -54,7 +63,7 @@ async function harness({ partial, final=finalResponse, maxSeconds=25, rate=16000
     createBufferSource(){return {...connection(),start(){}};}
     async startRendering(){return {getChannelData:()=>Float32Array.from({length:this.length},(_,i)=>this.samples[Math.floor(i*rate/16000)]||0)};}
   }
-  const document={hidden:false,getElementById:element,querySelector:()=>({content:'test-token'}),createElement:()=>({classList:{names:[],add(name){this.names.push(name);}},remove(){this.removed=true;}})};
+  const document={hidden:false,addEventListener:(name,cb)=>documentEvents.set(name,cb),getElementById:element,querySelector:()=>({content:'test-token'}),createElement:()=>({classList:{names:[],add(name){this.names.push(name);}},remove(){this.removed=true;}})};
   const window={addEventListener:(name,callback)=>windowEvents.set(name,callback),localAvatar:{setState:state=>avatarEvents.push(state),setMouth:value=>avatarEvents.push('mouth:'+value),setSpeechSamples:()=>avatarEvents.push('speech-samples'),setListeningSamples:()=>avatarEvents.push('listening-samples'),prefersReducedMotion:()=>false}};
   const fetch=async(url,options={})=>{
     requests.push({url,options,body:options.body&&JSON.parse(options.body)});
@@ -66,10 +75,16 @@ async function harness({ partial, final=finalResponse, maxSeconds=25, rate=16000
   };
   const context=vm.createContext({document,window,fetch,AudioContext,AudioWorkletNode,OfflineAudioContext,
     AbortController,TextDecoder,Float32Array,btoa,atob,performance,crypto:require('node:crypto').webcrypto,cancelAnimationFrame:id=>frames.delete(id),requestAnimationFrame:fn=>{const id=nextFrame++;frames.set(id,fn);return id;},
-    navigator:{mediaDevices:{getUserMedia:async()=>{streamRequests++;return {getTracks:()=>[track]};}}},
+    navigator:{mediaDevices:{getUserMedia:async()=>{
+      streamRequests++;if(permission)await permission;
+      // Simulate an Android audio route switch while permission is acquired:
+      // the first resume settles, but the new route interrupts the context.
+      if(audioMode==='permission-first'){contextAudio.state='interrupted';awaitPermission?.();}
+      return {getTracks:()=>[track]};
+    }}},
     setTimeout:(fn,ms)=>{const id=nextTimer++;timers.set(id,{fn,ms});return id;},
     clearTimeout:id=>timers.delete(id),setInterval:()=>0,clearInterval(){}});
-  vm.runInContext(vad,context);vm.runInContext(wordClock,context);vm.runInContext(app,context);
+  vm.runInContext(vad,context);vm.runInContext(wordClock,context);vm.runInContext(app,context);if(isPhone)vm.runInContext(phone,context);
   await drain();
   const runTimer=async ms=>{
     const next=[...timers].find(([,timer])=>timer.ms===ms);
@@ -79,7 +94,10 @@ async function harness({ partial, final=finalResponse, maxSeconds=25, rate=16000
   return {element,requests,sources,advance:seconds=>{clock+=seconds;},interrupts:()=>requests.filter(r=>r.url==='/api/interrupt').map(r=>r.body),
     toggleHandsFree:()=>element('hands-free').events.get('change')(),
     timers,runTimer,frames,avatarEvents, get source(){return source;},get analyser(){return analyser;},tickFrame(now){const callbacks=[...frames.values()];frames.clear();callbacks.forEach(fn=>fn(now));},
-    get streamRequests(){return streamRequests;},get trackStopped(){return trackStopped;},
+    get streamRequests(){return streamRequests;},get trackStopped(){return trackStopped;},get resumes(){return resumes;},
+    call:async()=>{element('call').events.get('click')();await drain();},
+    audioState:async state=>{contextAudio.state=state;audioEvents.get('statechange')?.();await drain();},
+    visibility:async hidden=>{document.hidden=hidden;documentEvents.get('visibilitychange')?.();await drain();},
     partials:()=>requests.filter(r=>r.url==='/api/partial'),turns:()=>requests.filter(r=>r.url==='/api/turn/stream'),
     click:()=>element('mic').events.get('click')(),
     samples:count=>node.port.onmessage?.({data:new Float32Array(count)}), sampleWave:samples=>node.port.onmessage?.({data:samples}),
@@ -364,6 +382,46 @@ test('an error in the middle of a reply is shown and leaves the page usable',asy
 const speech=seconds=>Float32Array.from({length:Math.round(16000*seconds)},(_,i)=>.2*Math.sin(i*.2));
 const silence=seconds=>new Float32Array(Math.round(16000*seconds)).fill(.001);
 async function say(h,samples){for(let i=0;i<samples.length;i+=2048)h.sampleWave(samples.slice(i,i+2048));await drain();}
+
+test('Global Connect starts the very first voice turn without typing or waiting for the first browser resume',async()=>{
+  const h=await harness({isPhone:true,audioMode:'permission-first'});
+  await h.call();
+  assert.equal(h.streamRequests,1,'permission must be requested even while initial resume is awaiting it');
+  assert.equal(h.resumes,2,'resume the interrupted audio route after permission');
+  assert.equal(h.element('state').textContent,'Listening');
+  assert.equal(h.element('call').textContent,'End call');
+  assert.equal(h.element('mic-check').hidden,false);
+  await h.runTimer(3000);
+  assert.match(h.element('mic-status').textContent,/No audio received/);
+  await say(h,speech(1));await say(h,silence(1));
+  assert.equal(h.turns().length,1);
+  assert.ok(h.turns()[0].body.recording);
+  assert.equal(h.turns()[0].body.message,undefined);
+  assert.match(h.element('mic-status').textContent,/Microphone active/);
+  await h.audioState('interrupted');
+  assert.equal(h.resumes,3,'recover a later mobile audio interruption');
+  await h.call();
+  assert.equal(h.trackStopped,true);
+  assert.equal(h.element('mic-check').hidden,true);
+});
+test('blocked browser audio times out, releases capture and permits a fresh Call',async()=>{
+  const h=await harness({isPhone:true,audioMode:'blocked'});
+  await h.call();
+  assert.equal(h.streamRequests,1);
+  assert.equal(h.element('call').textContent,'Connecting…');
+  await h.runTimer(5000);await h.runTimer(5000);
+  assert.equal(h.trackStopped,true);assert.equal(h.element('call').disabled,false);
+  assert.match(h.element('warning').textContent,/Browser audio is paused/);
+  assert.equal(h.turns().length,0);
+});
+test('backgrounding while permission is pending cannot leave a live microphone',async()=>{
+  const pending=deferred(),h=await harness({isPhone:true,permission:pending.promise});
+  await h.call();assert.equal(h.element('call').textContent,'Connecting…');
+  await h.visibility(true);pending.resolve();await drain();
+  assert.equal(h.element('call').textContent,'Call');
+  assert.equal(h.trackStopped,true);
+  assert.equal(h.turns().length,0);
+});
 
 test('hands-free sends an utterance after a pause and keeps the microphone open',async()=>{
   const h=await harness();

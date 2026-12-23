@@ -22,3 +22,5 @@ body.phone{height:100dvh;min-height:0;display:flex;flex-direction:column;overflo
 .pair label{color:var(--muted);line-height:1.5}
 .pair input{font:inherit;font-size:28px;letter-spacing:.2em;text-align:center;width:100%;padding:12px;color:inherit;background:#0b1420;border:1px solid #36465a;border-radius:12px}
 .phone .stage-top .quiet{background:#0a1019cc}
+
+.phone .mic-check{display:flex;align-items:center;gap:10px;color:var(--muted);font-size:12px;min-height:18px}.phone .mic-check[hidden]{display:none}.phone .mic-check meter{width:72px;flex-shrink:0;height:10px;accent-color:#2fae74}

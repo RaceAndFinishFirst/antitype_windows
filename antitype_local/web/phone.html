@@ -11,6 +11,7 @@
   <section id="live-caption" class="live-caption" aria-label="Live transcription preview" hidden><p id="live-caption-text" class="live-caption-text"></p><p id="live-caption-status" hidden></p></section>
   <div id="warning" class="warning" role="alert" hidden></div>
   <section id="voice-retry" class="voice-retry" aria-label="Unsubmitted recording" hidden><p>Your recording was not sent.</p><div class="retry-controls"><button id="retry-voice" class="quiet" type="button">Try again</button><button id="discard-voice" class="quiet" type="button">Discard</button></div></section>
+  <div id="mic-check" class="mic-check" hidden><meter id="mic-level" min="0" max="100" value="0" aria-label="Microphone input level"></meter><span id="mic-status" role="status">Waiting for microphone audio…</span></div>
   <div class="call-row"><button id="call" class="call" type="button">Call</button><button id="stop" class="quiet" type="button" disabled>Interrupt</button></div>
   <details><summary>Type or record instead</summary>
     <form id="composer"><label class="visually-hidden" for="message">Message</label><textarea id="message" placeholder="Type a message" rows="1" maxlength="2000"></textarea>

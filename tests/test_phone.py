@@ -90,6 +90,7 @@ class PhoneHttpTests(PhoneCase):
             self.assertIn(flag, sent)
         page = self.request("/", cookie=cookie)[1]
         self.assertIn(self.server.token.encode(), page)
+        self.assertIn(b'id="mic-level"', page)
         self.assertNotEqual(self.server.token, self.main.token)
         for path in ("/app.js", "/word-clock.js", "/vad.js", "/phone.js", "/phone.css", "/pcm-worklet.js", "/api/status"):
             self.assertEqual(self.request(path, cookie=cookie)[0], 200, path)

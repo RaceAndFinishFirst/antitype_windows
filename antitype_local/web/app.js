@@ -2,7 +2,7 @@
   const $ = id => document.getElementById(id), token = document.querySelector('meta[name="local-token"]').content;
   const state = $('state'), messages = $('messages'), mic = $('mic'), send = $('send'), clear = $('clear'), input = $('message'), warning = $('warning');
   let busy=false, startingMic=false, recording=null, maxSeconds=25, voiceType='off', audioContext=null, playing=null, mouthFrame=0;
-  let active=null, pendingInterrupt=Promise.resolve(), handsFree=null, endSilenceMs=700;
+  let active=null, pendingInterrupt=Promise.resolve(), handsFree=null, startingLive=null, endSilenceMs=700;
   let busySince=0, progressTimer=0, elapsedTimer=0, trackingStopped=false;
   const PREVIEW_INTERVAL_MS=3000, PREVIEW_START_MS=1800, PREVIEW_TIMEOUT_MS=30000;
   let pageLeaving=false, partialSupported=true, previewProvider='whisper', settingsReady=false, retryRecording=null, retryTimer=0;
@@ -75,7 +75,18 @@
     if(!response.ok){const err=new Error(data.error||'Local request failed.');err.status=response.status;throw err;}
     return data;
   }
-  async function ensureAudio(){if(!audioContext||audioContext.state==='closed')audioContext=new AudioContext();if(audioContext.state!=='running')await audioContext.resume();return audioContext;}
+  function getAudioContext(){if(!audioContext||audioContext.state==='closed')audioContext=new AudioContext();return audioContext;}
+  async function resumeAudio(context){
+    if(context.state==='running')return context;
+    let timeout;
+    try{
+      // A blocked browser resume may never settle. Leave the controls usable.
+      await Promise.race([context.resume(),new Promise((_,reject)=>{timeout=setTimeout(()=>reject(new Error('Browser audio is paused. Tap Call or Record voice again.')),5000);})]);
+      if(context.state!=='running')throw new Error('Browser audio is paused. Tap Call or Record voice again.');
+      return context;
+    }finally{clearTimeout(timeout);}
+  }
+  async function ensureAudio(){return resumeAudio(getAudioContext());}
   // The one place that silences a reply, whether it ended or was interrupted.
   function stopSpeech(){
     const playback=playing;playing=null;cancelAnimationFrame(mouthFrame);mouthFrame=0;
@@ -357,6 +368,7 @@
   }
   function releaseRecorder(rec){
     if(rec.live)return; // Hands-free mode keeps the microphone open between turns.
+    rec.released=true;rec.context?.removeEventListener?.('statechange',rec.recoverAudio);
     rec.stream.getTracks().forEach(t=>t.stop());
     try{rec.node.disconnect();}catch{}try{rec.source.disconnect();}catch{}
     rec.node.port.onmessage=null;rec.done=null;
@@ -410,13 +422,18 @@
   }
   async function openMicrophone(onSamples,onFailure,raw=false){
     if(!navigator.mediaDevices?.getUserMedia)throw new Error('Open the exact local URL in a modern browser to use the microphone.');
-    const context=await ensureAudio();if(pageLeaving)return null;
+    if(pageLeaving)return null;
+    // Start BOTH operations within the real click/tap. A mobile browser may
+    // defer resuming audio until mic permission or a new audio route is ready.
+    const context=getAudioContext();
+    void resumeAudio(context).catch(()=>{}); // checked again after permission
     const stream=await navigator.mediaDevices.getUserMedia({audio:{channelCount:1,echoCancellation:!raw,noiseSuppression:!raw,...(raw?{autoGainControl:false}:{})},video:false});
+    let input=null;
     try{
       if(!pageLeaving)await context.audioWorklet.addModule('/pcm-worklet.js');
       if(pageLeaving){stream.getTracks().forEach(t=>t.stop());return null;}
       const node=new AudioWorkletNode(context,'local-recorder',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]});
-      const source=context.createMediaStreamSource(stream),input={stream,node,source,rate:context.sampleRate,done:null};
+      const source=context.createMediaStreamSource(stream);input={stream,node,source,context,rate:context.sampleRate,done:null};
       node.port.onmessage=event=>{
         if(event.data==='done')input.done?.();
         else if(event.data instanceof Float32Array)onSamples(event.data);
@@ -424,8 +441,18 @@
       node.addEventListener('processorerror',()=>onFailure('Microphone recording failed. Please try again.'));
       stream.getTracks().forEach(track=>track.addEventListener('ended',()=>onFailure('Microphone disconnected. Please try again.')));
       source.connect(node);node.connect(context.destination);
+      // Permission dialogs and switching mobile audio routes can interrupt an
+      // already resumed context. Do not report Listening with paused audio.
+      await resumeAudio(context);
+      if(pageLeaving){releaseRecorder(input);return null;}
+      input.recoverAudio=()=>{
+        if(input.released||pageLeaving||document.hidden||context.state==='running'||input.resuming)return;
+        input.resuming=true;
+        void resumeAudio(context).catch(err=>{if(!input.released&&!pageLeaving)onFailure(err.message);}).finally(()=>{input.resuming=false;});
+      };
+      context.addEventListener?.('statechange',input.recoverAudio);
       return input;
-    }catch(err){stream.getTracks().forEach(t=>t.stop());throw err;}
+    }catch(err){if(input)releaseRecorder(input);else stream.getTracks().forEach(t=>t.stop());throw err;}
   }
   function beginRecording(rec){
     Object.assign(rec,{chunks:[],frames:0,maxSeconds,limit:Math.floor(rec.rate*maxSeconds),lastPreviewFrames:0,previewPending:null,previewController:null});
@@ -442,7 +469,7 @@
   }
   async function startRecording(){
     if(!settingsReady||mic.disabled||startingMic||recording||retryRecording||pageLeaving||handsFree)return;
-    startingMic=true;interrupt();stopSpeech();warn(null);controls();let rec=null;
+    startingMic=true;interrupt();stopSpeech();warn(null);status('Opening microphone');controls();let rec=null;
     try{
       rec=await openMicrophone(samples=>{if(rec)addSamples(rec,samples);},reason=>{if(rec)void cancelRecording(rec,reason);});
       if(!rec)return;
@@ -457,17 +484,20 @@
   const PRE_ROLL_SECONDS=.5;
   async function startHandsFree(){
     if(!settingsReady||startingMic||recording||retryRecording||pageLeaving||handsFree)return;
-    startingMic='hands-free';warn(null);controls();
+    startingMic='hands-free';warn(null);if(!busy&&!playing)status('Opening microphone');controls();
     const live={recent:[],recentFrames:0,wanted:false,ended:false,endUtterance(gaveUp){this.wanted=this.ended=false;if(gaveUp)this.detector.giveUp();}};
+    startingLive=live;
     try{
       live.input=await openMicrophone(samples=>{if(handsFree===live)hear(live,samples);},reason=>{if(handsFree===live)stopHandsFree(reason);});
       if(!live.input)return;
+      if(live.cancelled||pageLeaving){releaseRecorder(live.input);return;}
       live.detector=new window.SpeechDetector(live.input.rate,{endSilenceMs});
       handsFree=live;if(!busy&&!playing)idle();
-    }catch(err){if(!pageLeaving)warn('Microphone: '+err.message);}
-    finally{startingMic=false;controls();}
+    }catch(err){if(!pageLeaving&&!live.cancelled)warn('Microphone: '+err.message);}
+    finally{startingLive=null;startingMic=false;if(!handsFree&&!busy&&!playing&&!pageLeaving)idle();controls();}
   }
   function stopHandsFree(reason=null){
+    if(startingLive)startingLive.cancelled=true;
     const live=handsFree;if(!live)return;
     handsFree=null;releaseRecorder(live.input);
     const rec=recording;
@@ -475,6 +505,7 @@
     controls();
   }
   function hear(live,samples){
+    window.phoneCall?.input?.(samples);
     const event=live.detector.push(samples,!!playing);
     if(event==='start'){live.wanted=true;live.ended=false;}
     if(event==='end'&&live.wanted)live.ended=true;
@@ -506,11 +537,14 @@
     flush:flushRecorder,release:releaseRecorder,encode:encodeRecording,
     available:()=>settingsReady&&!busy&&!playing&&!handsFree&&!startingMic&&!recording&&!retryRecording&&!pageLeaving
   };
+  // Global Connect starts capture directly inside the Call button's user gesture.
+  window.localCall={start:startHandsFree,stop:stopHandsFree};
   mic.addEventListener('click',()=>handsFree?stopHandsFree():recording?stopRecording():startRecording());
   $('hands-free').addEventListener('change',()=>handsFree?stopHandsFree():startHandsFree());
   window.addEventListener('pagehide',()=>{
     pageLeaving=true;trackingStopped=true;clearTimeout(progressTimer);clearInterval(elapsedTimer);clearRetry();
     const rec=recording;if(rec){rec.cancelled=true;rec.stopping=true;clearTimeout(rec.timer);clearTimeout(rec.previewTimer);if(rec.previewId&&rec.sequence&&!rec.previewPending){fetch('/api/partial/reset',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Token':token},body:JSON.stringify({recording_id:rec.previewId}),keepalive:true}).catch(()=>{});}rec.previewController?.abort();releaseRecorder(rec);rec.chunks.length=0;rec.frames=0;}
+    if(startingLive)startingLive.cancelled=true;
     if(handsFree){const live=handsFree;handsFree=null;releaseRecorder(live.input);}
     if(busy&&active)fetch('/api/interrupt',{method:'POST',headers:{'Content-Type':'application/json','X-Local-Token':token},body:JSON.stringify({turn_id:active.id}),keepalive:true}).catch(()=>{});
     hideCaption();stopSpeech();
